@@ -1,7 +1,7 @@
 import type { Song, Chart, Settings, Difficulty } from '../types';
 import type { HostNavigationState } from '../types/multiplayer';
 import { closestChart, DIFFICULTY_ORDER, type SongEntry, type ChartMeta } from '../core/manifest';
-import { buildRows, findRow, groupOf, parseQuery, WHEEL_SORTS, type Plays, type WheelRow, type WheelSort } from '../core/wheel';
+import { buildRows, findRow, groupOf, nextSort, parseQuery, rowAfterSortChange, usableSort, type Plays, type WheelRow, type WheelSort } from '../core/wheel';
 import { loadSong, songDir, assetUrl } from '../core/loader';
 import { audio } from '../audio';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
@@ -40,7 +40,7 @@ const SORT_LABELS: Record<WheelSort, { name: string; groups: string }> = {
   pack: { name: 'Pack', groups: 'pack' },
   level: { name: 'Level', groups: 'level' },
   mine: { name: 'My level', groups: 'my level' },
-  played: { name: 'Most played', groups: 'played · new' },
+  played: { name: 'Most played', groups: 'play count' },
 };
 const totalPlays = (p: Plays) => Object.values(p).reduce((n, s) => n + s.count, 0);
 const PREVIEW_DELAY_MS = 220;
@@ -160,6 +160,13 @@ export class SongSelectScreen {
 
   show(entries: SongEntry[], settings: Settings): void {
     this.settings = settings;
+    // Most played is only offered once a song has been played (saved order, cleared history)
+    const sort = usableSort(this.sort, getPlays());
+    if (sort !== this.sort) {
+      this.sort = sort;
+      this.renderSort();
+      this.applySearch(this.query, false);
+    }
     if (entries !== this.source) {
       this.source = entries;
       this.all = [...entries].sort((a, b) => a.pack.localeCompare(b.pack) || a.title.localeCompare(b.title));
@@ -217,12 +224,14 @@ export class SongSelectScreen {
     return multiplayerClient.getRoom() !== null && !multiplayerClient.isHost();
   }
 
-  private applySearch(q: string, render = true): void {
+  /** `sortChanged`: the order was just switched, the cursor may go to the top (rowAfterSortChange) */
+  private applySearch(q: string, render = true, sortChanged = false): void {
     const keep = this.current;
     this.query = q;
     this.plays = getPlays();
     this.list = buildRows(this.all, parseQuery(q), this.sort, this.plays, myLevelOf);
-    this.index = keep ? Math.max(0, findRow(this.list, keep.entry.id, keep.meta.difficulty)) : 0;
+    const current = keep ? { songId: keep.entry.id, difficulty: keep.meta.difficulty } : null;
+    this.index = sortChanged ? rowAfterSortChange(this.list, this.sort, current) : current ? Math.max(0, findRow(this.list, current.songId, current.difficulty)) : 0;
     this.followRow();
     (this.root.querySelector('.search-count') as HTMLElement).textContent = `${this.list.length}`;
     this.wheelItems.forEach((el) => el.remove());
@@ -358,11 +367,10 @@ export class SongSelectScreen {
   }
 
   private toggleSort(dir: number): void {
-    const n = WHEEL_SORTS.length;
-    this.sort = WHEEL_SORTS[(WHEEL_SORTS.indexOf(this.sort) + dir + n) % n]!;
+    this.sort = nextSort(this.sort, dir, getPlays());
     setWheelSort(this.sort);
     audio.play1('ui-change', { gain: 0.7 });
-    this.applySearch(this.query);
+    this.applySearch(this.query, true, true);
     this.renderSort();
     this.renderOptions();
   }
