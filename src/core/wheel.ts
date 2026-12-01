@@ -135,15 +135,18 @@ export function groupOf(row: WheelRow, sort: WheelSort, plays: Plays = {}, myLev
   return sort === 'level' && row.chart ? row.chart.level : row.entry.pack;
 }
 
-/** The orders G cycles through: Most played only once a song has been played */
-export function availableSorts(plays: Plays): WheelSort[] {
-  const played = Object.values(plays).some((p) => p.count > 0);
+/**
+ * The orders G cycles through: Most played only once a song of this library has been played.
+ * Counts are kept per song id and outlive the songs: those of a pack since removed do not count.
+ */
+export function availableSorts(plays: Plays, songs: readonly SongEntry[]): WheelSort[] {
+  const played = songs.some((s) => (plays[s.id]?.count ?? 0) > 0);
   return WHEEL_SORTS.filter((s) => s !== 'played' || played);
 }
 
 /** The next order G (dir 1) or Shift+G (dir -1) switches to. An order no longer offered starts from the first */
-export function nextSort(current: WheelSort, dir: number, plays: Plays): WheelSort {
-  const sorts = availableSorts(plays);
+export function nextSort(current: WheelSort, dir: number, plays: Plays, songs: readonly SongEntry[]): WheelSort {
+  const sorts = availableSorts(plays, songs);
   const i = sorts.indexOf(current);
   if (i < 0) return sorts[0]!;
   const n = sorts.length;
@@ -151,17 +154,17 @@ export function nextSort(current: WheelSort, dir: number, plays: Plays): WheelSo
 }
 
 /** The saved order, unless it is no longer offered (Most played with nothing played): then by pack */
-export function usableSort(sort: WheelSort, plays: Plays): WheelSort {
-  return availableSorts(plays).includes(sort) ? sort : 'pack';
+export function usableSort(sort: WheelSort, plays: Plays, songs: readonly SongEntry[]): WheelSort {
+  return availableSorts(plays, songs).includes(sort) ? sort : 'pack';
 }
 
 /**
- * Where the cursor lands after switching the wheel order. By pack it stays on the song being looked at.
- * The other orders are rankings: the cursor goes to the top, the most played song or the lowest level,
- * which is what the player switched for.
+ * Where the cursor lands after switching the wheel order. Most played is a ranking opened for its
+ * top: the cursor goes to the most played song. The other orders keep the song being looked at:
+ * by level, its neighbours are the charts of the same level, which is what the player switched for.
  */
 export function rowAfterSortChange(rows: readonly WheelRow[], sort: WheelSort, current: { songId: string; difficulty: Difficulty } | null): number {
-  if (sort !== 'pack' || !current) return 0;
+  if (sort === 'played' || !current) return 0;
   return Math.max(0, findRow(rows, current.songId, current.difficulty));
 }
 

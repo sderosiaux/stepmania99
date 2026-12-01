@@ -160,21 +160,22 @@ export class SongSelectScreen {
 
   show(entries: SongEntry[], settings: Settings): void {
     this.settings = settings;
-    // Most played is only offered once a song has been played (saved order, cleared history)
-    const sort = usableSort(this.sort, getPlays());
-    if (sort !== this.sort) {
-      this.sort = sort;
-      this.renderSort();
-      this.applySearch(this.query, false);
-    }
+    const plays = getPlays();
+    let rebuild = false;
     if (entries !== this.source) {
       this.source = entries;
       this.all = [...entries].sort((a, b) => a.pack.localeCompare(b.pack) || a.title.localeCompare(b.title));
-      this.applySearch(this.query, false);
-    } else if (this.sort === 'played' && totalPlays(getPlays()) !== totalPlays(this.plays)) {
-      // Back from a run that counted: the song may move up
-      this.applySearch(this.query, false);
+      rebuild = true;
     }
+    // Most played is only offered once a song of this library has been played (saved order, cleared history, another library)
+    const sort = usableSort(this.sort, plays, this.all);
+    if (sort !== this.sort) {
+      this.sort = sort;
+      rebuild = true;
+    }
+    // Back from a run that counted: the song may move up
+    if (this.sort === 'played' && totalPlays(plays) !== totalPlays(this.plays)) rebuild = true;
+    if (rebuild) this.applySearch(this.query, false);
     this.visible = true;
     this.previewArmed = false;
     audio.playMenuMusic();
@@ -367,23 +368,41 @@ export class SongSelectScreen {
   }
 
   private toggleSort(dir: number): void {
-    this.sort = nextSort(this.sort, dir, getPlays());
-    setWheelSort(this.sort);
+    // A guest's wheel stays on the host's song, whatever the order
+    const hostSong = this.isGuest ? this.current : null;
+    this.sort = nextSort(this.sort, dir, getPlays(), this.all);
     audio.play1('ui-change', { gain: 0.7 });
-    this.applySearch(this.query, true, true);
+    this.applySearch(this.query, false, !hostSong);
+    // Most played may not list that song: locate() then goes back to by pack
+    if (hostSong) this.locate(hostSong.entry.id, hostSong.meta.difficulty);
+    setWheelSort(this.sort);
     this.renderSort();
     this.renderOptions();
+    this.renderWheel();
+    this.renderDetail();
+    this.queuePreview();
+    // The cursor may have moved (top of Most played): the address bar and the guests follow
+    this.broadcast();
   }
 
   /**
    * Focus a song's chart picked elsewhere (link, host, jukebox), at the browsing difficulty `d`.
+   * Most played does not list a song never played: the wheel goes back to by pack for it.
    * The search is dropped only when it hides the song or that chart.
    */
   private locate(id: string, d: Difficulty): boolean {
     const entry = this.all.find((e) => e.id === id);
     if (!entry) return false;
     const target = closestChart(entry, d).difficulty;
-    if (!this.list.some((r) => r.entry === entry && (!r.chart || r.chart.difficulty === target))) this.applySearch('', false);
+    const hidden = () => !this.list.some((r) => r.entry === entry && (!r.chart || r.chart.difficulty === target));
+    if (hidden() && this.sort === 'played' && !this.plays[id]?.count) {
+      // Not saved: the order the player chose comes back with the next session
+      this.sort = 'pack';
+      this.applySearch(this.query, false);
+      this.renderSort();
+      this.renderOptions();
+    }
+    if (hidden()) this.applySearch('', false);
     this.diff = d;
     const i = findRow(this.list, id, target);
     if (i < 0) return false;

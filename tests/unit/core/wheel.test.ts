@@ -190,11 +190,11 @@ describe('rowAfterSortChange: where the cursor lands after switching the order',
     expect(rowAfterSortChange(rows, 'played', { songId: 'Alpha', difficulty: 'Easy' })).toBe(0);
   });
 
-  it('level and my level: on the lowest level', () => {
+  it('level and my level: stays on the chart being looked at, among the charts of its level', () => {
     for (const sort of ['level', 'mine'] as const) {
       const rows = buildRows(songs, q, sort);
-      const row = rows[rowAfterSortChange(rows, sort, lookingAtBravo)]!;
-      expect(row.chart!.level).toBe(4);
+      expect(rows[rowAfterSortChange(rows, sort, lookingAtBravo)]!.key).toBe('Bravo::Challenge');
+      expect(rowAfterSortChange(rows, sort, null)).toBe(0);
     }
   });
 
@@ -214,20 +214,28 @@ describe('Most played is only offered once a song has been played', () => {
   const played = { Alpha: { count: 1, last: 1 } };
 
   it('G skips it while nothing has been played', () => {
-    expect(availableSorts({})).toEqual(['pack', 'level', 'mine']);
-    expect(nextSort('mine', 1, {})).toBe('pack');
-    expect(nextSort('pack', -1, {})).toBe('mine');
+    expect(availableSorts({}, songs)).toEqual(['pack', 'level', 'mine']);
+    expect(nextSort('mine', 1, {}, songs)).toBe('pack');
+    expect(nextSort('pack', -1, {}, songs)).toBe('mine');
   });
 
   it('G offers it after the first play', () => {
-    expect(availableSorts(played)).toEqual(['pack', 'level', 'mine', 'played']);
-    expect(nextSort('mine', 1, played)).toBe('played');
-    expect(nextSort('played', 1, played)).toBe('pack');
+    expect(availableSorts(played, songs)).toEqual(['pack', 'level', 'mine', 'played']);
+    expect(nextSort('mine', 1, played, songs)).toBe('played');
+    expect(nextSort('played', 1, played, songs)).toBe('pack');
   });
 
   it('a saved Most played with nothing played (history cleared) opens by pack', () => {
-    expect(usableSort('played', {})).toBe('pack');
-    expect(usableSort('played', played)).toBe('played');
-    expect(usableSort('level', {})).toBe('level');
+    expect(usableSort('played', {}, songs)).toBe('pack');
+    expect(usableSort('played', played, songs)).toBe('played');
+    expect(usableSort('level', {}, songs)).toBe('level');
+  });
+
+  it('plays of songs this library does not have do not count: the list would be empty', () => {
+    const elsewhere = { 'Gone/Song': { count: 7, last: 1 } };
+    expect(buildRows(songs, parseQuery(''), 'played', elsewhere)).toEqual([]);
+    expect(availableSorts(elsewhere, songs)).toEqual(['pack', 'level', 'mine']);
+    expect(nextSort('mine', 1, elsewhere, songs)).toBe('pack');
+    expect(usableSort('played', elsewhere, songs)).toBe('pack');
   });
 });
