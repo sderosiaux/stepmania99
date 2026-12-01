@@ -1,0 +1,116 @@
+name: Desktop app
+
+# A tag vX.Y.Z builds the desktop app and publishes it as a GitHub release, at the tag's version.
+# Run by hand, it only builds: the files stay on the run, nothing is published.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac dmg --universal
+          - os: windows-latest
+            target: --win nsis --x64
+          - os: ubuntu-latest
+            target: --linux AppImage --x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run app:build
+
+      - name: Package
+        shell: bash
+        run: |
+          version=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version=("-c.extraMetadata.version=${GITHUB_REF_NAME#v}"); fi
+          npx electron-builder ${{ matrix.target }} --publish never "${version[@]}"
+
+      # What a download gives: the app that goes in the .dmg, the installer's result on Windows, the AppImage on Linux.
+      # Hidden and muted (--background). It has started when it has scanned the songs it ships with
+      - name: Start the packaged app
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS)
+              app="release/mac-universal/StepMania 99.app"
+              # A broken signature is "damaged, move it to the Trash" on Apple Silicon
+              codesign --verify --deep --strict "$app"
+              run=("$app/Contents/MacOS/StepMania 99")
+              ;;
+            Windows)
+              MSYS_NO_PATHCONV=1 release/*.exe /S
+              for _ in $(seq 60); do
+                exe=$(find "$LOCALAPPDATA/Programs" -name 'StepMania 99.exe' 2>/dev/null | head -n 1 || true)
+                [[ -n "$exe" ]] && break
+                sleep 1
+              done
+              run=("$exe")
+              ;;
+            Linux)
+              chmod +x release/*.AppImage
+              # No FUSE on the runner: the AppImage unpacks itself, then runs
+              export APPIMAGE_EXTRACT_AND_RUN=1
+              run=(xvfb-run -a release/*.AppImage)
+              ;;
+          esac
+          "${run[@]}" --background > start.log 2>&1 &
+          pid=$!
+          for _ in $(seq 60); do
+            grep -Eq '[0-9]+ songs in' start.log && break
+            sleep 1
+          done
+          kill "$pid" 2>/dev/null || true
+          cat start.log
+          grep -Eq '^[1-9][0-9]* songs in' start.log
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            release/*.dmg
+            release/*.exe
+            release/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Publish
+        run: |
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --notes "Not signed: the first launch takes one more step, see [Desktop app]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#desktop-app)."
+        env:
+          GH_TOKEN: ${{ github.token }}

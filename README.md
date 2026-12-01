@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://sderosiaux.github.io/stepmania99/"><b>Play in the browser</b></a> ·
-  <a href="#desktop-app">Mac app</a> ·
+  <a href="#desktop-app">Desktop app</a> ·
   <a href="#controls">Controls</a> ·
   <a href="docs/decisions.md">How the timing works</a>
 </p>
@@ -84,11 +84,33 @@ npm run dev                                                   # http://localhost
 
 ### Desktop app
 
-```bash
-npm run app:dist     # builds release/mac-arm64/StepMania 99.app
+Download it from the [latest release](https://github.com/sderosiaux/stepmania99/releases/latest): a `.dmg` for Mac (Apple Silicon and Intel), an installer for Windows, an AppImage for Linux. It runs offline, keeps playing when the window is hidden (handy for the jukebox), and starts the audio without waiting for a key press.
+
+The builds are not signed, so the first launch takes one more step:
+
+- Mac: open the app once, then System Settings → Privacy & Security → Open Anyway
+- Windows: More info → Run anyway
+- Linux: `chmod +x` the AppImage
+
+The app ships with the songs of the online build. For your own packs, list their `Songs` folders in `library.json`, which the first launch creates:
+
+```json
+{ "songDirs": ["D:/StepMania/Songs", "D:/More packs"] }
 ```
 
-The Mac app reads `/Applications/OutFox/Songs` directly; list other folders in `~/Library/Application Support/StepMania 99/library.json`. It runs offline, keeps playing when the window is hidden (handy for the jukebox), and starts the audio without waiting for a key press. `npm run app` runs it from source.
+| | `library.json` is in | |
+|---|---|---|
+| Mac | `~/Library/Application Support/StepMania 99/` | starts with `/Applications/OutFox/Songs` |
+| Windows | `%APPDATA%\StepMania 99\` | write paths with forward slashes |
+| Linux | `~/.config/StepMania 99/` | |
+
+Every release is built on GitHub, and each build has to start before it is published. Only the Mac build has been played so far: if Windows or Linux misbehaves, [open an issue](https://github.com/sderosiaux/stepmania99/issues).
+
+```bash
+npm run app          # runs it from source
+npm run app:dist     # builds release/mac-arm64/StepMania 99.app
+git tag v1.2.3 && git push origin v1.2.3   # builds and publishes a release
+```
 
 ### Multiplayer and tests
 

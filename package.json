@@ -65,12 +65,21 @@
       "package.json"
     ],
     "npmRebuild": false,
+    "artifactName": "StepMania99-${version}-${os}-${arch}.${ext}",
     "mac": {
       "target": "dir",
       "category": "public.app-category.music-games",
       "identity": "-",
       "hardenedRuntime": false,
       "icon": "build/icon.png"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Game",
+      "executableName": "stepmania99"
     }
   },
   "productName": "StepMania 99"
