@@ -155,6 +155,16 @@ export async function scanSongLibrary(roots: readonly string[], opts: ScanOption
   return { library: { manifest, patterns, packRoots, skipped, noAudio }, cache };
 }
 
+/**
+ * The path of `rel` under `root`, or null when it would land outside it.
+ * The root is written by hand in library.json: a trailing slash, or forward slashes on Windows, are the same folder.
+ */
+export function fileUnder(root: string, rel: string, p: typeof path = path): string | null {
+  const base = p.resolve(root);
+  const file = p.resolve(base, rel);
+  return file.startsWith(base + p.sep) ? file : null;
+}
+
 export function describeLibrary(l: SongLibrary): string {
   const packs = new Set(l.manifest.songs.map((s) => s.pack)).size;
   const left = [l.skipped && `${l.skipped} without a playable dance-single chart`, l.noAudio && `${l.noAudio} without audio`].filter(Boolean);

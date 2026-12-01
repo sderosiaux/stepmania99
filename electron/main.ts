@@ -2,14 +2,14 @@ import { app, BrowserWindow, net, protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { scanSongLibrary, describeLibrary, type ScanCache, type SongLibrary } from '../scripts/song-library';
+import { scanSongLibrary, describeLibrary, fileUnder, type ScanCache, type SongLibrary } from '../scripts/song-library';
 
 // ============================================================================
 // Desktop shell: the web build served from app://, songs read straight from
 // disk. No dev server, no symlinks, no browser chrome to take Tab or focus.
 //
 // Song folders come from library.json in the app's data folder (OutFox's
-// Songs by default), then the songs bundled with the game.
+// Songs by default on a Mac), then the songs bundled with the game.
 // ============================================================================
 
 /** Set by scripts/build-app.ts: a new build may parse differently, so it rescans */
@@ -20,7 +20,8 @@ const ORIGIN = `${SCHEME}://game`;
 /** The web build's base path (vite.config.ts) */
 const BASE = '/stepmania99/';
 const DIST = path.join(__dirname, '..', 'dist');
-const DEFAULT_SONG_DIRS = ['/Applications/OutFox/Songs'];
+/** Where OutFox keeps its songs on a Mac. Elsewhere there is no usual place: library.json starts empty */
+const DEFAULT_SONG_DIRS = process.platform === 'darwin' ? ['/Applications/OutFox/Songs'] : [];
 
 /** --background: never on screen, muted, no Dock icon, its own profile. For automated checks while the machine is in use. */
 const BACKGROUND = process.argv.includes('--background');
@@ -82,8 +83,8 @@ const notFound = (): Response => new Response(null, { status: 404 });
 
 /** A file under `root`, never outside it (a decoded URL can carry ../) */
 async function serveFile(root: string, rel: string): Promise<Response> {
-  const file = path.join(root, rel);
-  if (!file.startsWith(root + path.sep)) return notFound();
+  const file = fileUnder(root, rel);
+  if (!file) return notFound();
   try {
     return await net.fetch(pathToFileURL(file).toString());
   } catch {
