@@ -160,6 +160,24 @@ export class ArcadeScreen {
     this.current = null;
     c.game.close();
     c.layer.remove();
+    this.resetStage(c.def.id);
+  }
+
+  /**
+   * Back to the menus' stage, whatever the game left: the default backdrop (no song image), no focus
+   * mode, the player's view. A game that leaves objects in the overlay breaks its contract: say so, and
+   * take them off the screen.
+   */
+  private resetStage(id: ArcadeGameId): void {
+    const stage = this.deps.stage;
+    stage.background.setImage(null);
+    stage.setFocus(false);
+    stage.setPerspective(this.deps.settings().perspective);
+    const left = stage.overlay.children.length;
+    if (left > 0) {
+      console.warn(`Arcade: ${id} left ${left} object(s) in stage.overlay`);
+      stage.overlay.clear();
+    }
   }
 
   /** ctx.exit(): back to the mosaic, statuses refreshed */

@@ -30,8 +30,19 @@ function fakeGame(id: ArcadeGameId, status: () => string | null = () => null) {
   return { def, calls };
 }
 
+/** Just what the shell touches when a game closes */
+function fakeStage() {
+  return {
+    background: { setImage: vi.fn() },
+    setFocus: vi.fn(),
+    setPerspective: vi.fn(),
+    overlay: { children: [] as unknown[], clear: vi.fn() },
+  };
+}
+
 describe('arcade shell', () => {
   let parent: HTMLElement;
+  let stage: ReturnType<typeof fakeStage>;
   let onExit: ReturnType<typeof vi.fn>;
   let games: ReturnType<typeof fakeGame>[];
   let shell: ArcadeScreen;
@@ -44,9 +55,10 @@ describe('arcade shell', () => {
     document.body.appendChild(parent);
     onExit = vi.fn();
     games = ARCADE_GAME_IDS.map((id) => fakeGame(id, id === 'memory' ? () => 'Best 12' : () => null));
+    stage = fakeStage();
     shell = new ArcadeScreen(
       parent,
-      { stage: {} as never, hud: {} as never, settings: () => ({ ...DEFAULT_SETTINGS }), songs: () => [], onExit },
+      { stage: stage as never, hud: {} as never, settings: () => ({ ...DEFAULT_SETTINGS }), songs: () => [], onExit },
       games.map((g) => g.def)
     );
   });
@@ -103,6 +115,19 @@ describe('arcade shell', () => {
     expect(selected()).toBe(1);
   });
 
+  it('leaving a game puts the menus\' stage back, and clears what the game forgot in the overlay', () => {
+    shell.show('siege');
+    stage.overlay.children.push({}, {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    games[7]!.calls.ctx!.exit();
+    expect(stage.background.setImage).toHaveBeenCalledWith(null);
+    expect(stage.setFocus).toHaveBeenCalledWith(false);
+    expect(stage.setPerspective).toHaveBeenCalledWith(DEFAULT_SETTINGS.perspective);
+    expect(stage.overlay.clear).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith('Arcade: siege left 2 object(s) in stage.overlay');
+    warn.mockRestore();
+  });
+
   it('Esc on the mosaic leaves the arcade', () => {
     shell.show();
     key('Escape');
@@ -122,7 +147,7 @@ describe('arcade shell', () => {
     games[0] = fakeGame('reflex', () => {
       throw new Error('bad data');
     });
-    shell = new ArcadeScreen(parent, { stage: {} as never, hud: {} as never, settings: () => ({ ...DEFAULT_SETTINGS }), songs: () => [], onExit }, games.map((g) => g.def));
+    shell = new ArcadeScreen(parent, { stage: stage as never, hud: {} as never, settings: () => ({ ...DEFAULT_SETTINGS }), songs: () => [], onExit }, games.map((g) => g.def));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     shell.show();
     expect(parent.querySelectorAll('.arcade:not(.hidden) .arc-tile')[0]!.querySelector('.arc-tile-status')!.textContent).toBe('New');
