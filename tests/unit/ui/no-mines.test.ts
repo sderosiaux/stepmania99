@@ -10,7 +10,7 @@ vi.mock('../../../src/ui/dom', async (real) => {
   return { ...(await real<typeof import('../../../src/ui/dom')>()), fitCanvas: () => ({ ctx: noop, w: 100, h: 50 }) };
 });
 
-import { CHART_OPTIONS, OPTIONS, PANEL_GROUPS, optionForKey, stepOption } from '../../../src/ui/options';
+import { OPTIONS, PANEL_GROUPS, optionForKey, stepOption } from '../../../src/ui/options';
 import { openOptionsPanel } from '../../../src/ui/options-panel';
 import { loadSettings, saveSettings } from '../../../src/ui/storage';
 import { ResultsScreen, unsavedReasons } from '../../../src/ui/results';
@@ -35,12 +35,6 @@ describe('No mines option', () => {
     expect(OPTIONS.nohands.warn?.(on)).toBeFalsy();
   });
 
-  it('shows on the song-select bar while on, so it is not forgotten', () => {
-    const shown = (s: typeof DEFAULT_SETTINGS) => CHART_OPTIONS.filter((o) => o.on(s)).map((o) => o.id);
-    expect(shown(DEFAULT_SETTINGS)).toEqual([]);
-    expect(shown({ ...DEFAULT_SETTINGS, noMines: true })).toEqual(['nomines']);
-    expect(shown({ ...DEFAULT_SETTINGS, noMines: true, noHands: true })).toEqual(['nohands', 'nomines']);
-  });
 
   it('Ctrl/Cmd+X is left to the browser (cut), as are Cmd+C and Cmd+V', () => {
     for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {

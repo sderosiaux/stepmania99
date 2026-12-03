@@ -12,7 +12,7 @@ import type { PatternFeature } from '../core/patterns';
 import { escapeHtml, fitCanvas, toast } from './dom';
 import { THEME } from '../render/theme';
 import { openMultiplayerModal, roomBarHtml, bindRoomBar } from './multiplayer-ui';
-import { BAR_OPTIONS, CHART_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
+import { BAR_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
 import { openOptionsPanel } from './options-panel';
 
 // ============================================================================
@@ -961,7 +961,7 @@ export class SongSelectScreen {
     }
   }
 
-  /** Speed and rate, the chart options that are on, and the way into the options panel */
+  /** Speed and rate, and the way into the options panel */
   private renderOptions(): void {
     const el = this.root.querySelector('.options') as HTMLElement;
     const s = this.settings;
@@ -971,9 +971,8 @@ export class SongSelectScreen {
       return `<button class="opt ${o.warn?.(s) ? 'warn' : ''}" data-opt="${id}" ${o.solo && inRoom ? 'disabled' : ''} title="${escapeHtml(o.hint)}">
         <span class="opt-k">${o.keys.map((k) => `<kbd>${k}</kbd>`).join('')}</span><span class="opt-l">${o.label}</span><b>${o.value(s)}</b></button>`;
     };
-    const shown: OptionId[] = [...BAR_OPTIONS, ...CHART_OPTIONS.filter((o) => o.on(s)).map((o) => o.id)];
     el.innerHTML = `
-      ${shown.map(button).join('')}
+      ${BAR_OPTIONS.map(button).join('')}
       <button class="opt opt-more" data-act="options" title="Offset, calibration, view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>Options</b></button>
       <div class="opt-hints"><span><kbd>↑</kbd><kbd>↓</kbd> song</span><span><kbd>←</kbd><kbd>→</kbd> difficulty</span><span><kbd>PgUp</kbd><kbd>PgDn</kbd> ${SORT_LABELS[this.sort].groups}</span><span><kbd>/</kbd> search</span></div>`;
     el.querySelectorAll<HTMLElement>('[data-opt]').forEach((b) =>

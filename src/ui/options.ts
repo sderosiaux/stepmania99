@@ -3,9 +3,8 @@ import { CMOD_OPTIONS, EFFECTS, EFFECTS_LABELS, RATE_OPTIONS, RECEPTOR_STYLES, R
 
 // ============================================================================
 // Player options: what each one does, its hotkeys, one step of its value.
-// The song-select bar keeps what changes from one run to the next (speed, rate)
-// and the chart options while they are on; everything set once lives in
-// the options panel. Hotkeys work from song select whether the panel is open or not.
+// The song-select bar keeps what changes from one run to the next (speed, rate);
+// everything set once lives in the options panel. Hotkeys work from song select whether the panel is open or not.
 // ============================================================================
 
 export type OptionKind = 'speed' | 'offset' | 'perspective' | 'assist' | 'rate' | 'hitms' | 'effects' | 'receptors' | 'nohands' | 'nomines';
@@ -83,19 +82,11 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
 
 /** Always on the song-select bar */
 export const BAR_OPTIONS: OptionKind[] = ['speed', 'rate'];
-/**
- * Options that change the chart. A run with them on still sets records (they are comfort, not
- * practice), so the bar shows them while on: a chart option left on is otherwise easy to forget.
- */
-export const CHART_OPTIONS: { id: OptionKind; on: (s: Settings) => boolean }[] = [
-  { id: 'nohands', on: (s) => s.noHands },
-  { id: 'nomines', on: (s) => s.noMines },
-];
 
 export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
   { title: 'Timing', ids: ['offset', 'calibrate', 'assist', 'hitms'] },
   { title: 'Display', ids: ['perspective', 'receptors', 'effects'] },
-  { title: 'Chart', ids: CHART_OPTIONS.map((o) => o.id) },
+  { title: 'Chart', ids: ['nohands', 'nomines'] },
   { title: 'Controller', ids: ['pad'] },
 ];
 
