@@ -449,15 +449,15 @@ export class GameController {
     while (this.lossCurve.length <= upTo) this.lossCurve.push(Math.round(lostPoints(this.score)));
   }
 
+  /**
+   * Every 100 combo: fireworks, and the announcer at 100, 200 and 500. No chime: a high shimmer
+   * every 100 arrows came back too often and pulled attention off the arrows.
+   */
   private milestone(prev: number, combo: number): void {
     if (combo <= prev || Math.floor(combo / 100) === Math.floor(prev / 100)) return;
     const VOICE: Record<number, SfxId> = { 100: 'vo-combo-100', 200: 'vo-combo-200', 500: 'vo-combo-500' };
-    const hundred = Math.floor(combo / 100) * 100;
-    if (!this.opts.jukebox) {
-      audio.play1('milestone', { gain: 0.6 });
-      const vo = VOICE[hundred];
-      if (vo) audio.play1(vo, { duck: true });
-    }
+    const vo = VOICE[Math.floor(combo / 100) * 100];
+    if (vo && !this.opts.jukebox) audio.play1(vo, { duck: true });
     this.stage.playfield.fireworks(THEME.accent.gold, 120);
     this.stage.background.hit(THEME.accent.gold, 1.2);
   }
