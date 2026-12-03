@@ -372,7 +372,7 @@ class App {
       recordPlay(r.song.id);
       myLevels.record(r, !this.multiplayer && !this.last?.practice);
     }
-    const record = r.autoplay || r.failed || r.rate !== 1 || r.handsRemoved > 0
+    const record = r.autoplay || r.failed || r.rate !== 1 || r.handsRemoved > 0 || r.minesRemoved > 0
       ? false
       : submitScore(r.song.id, r.chart.difficulty, {
           grade: r.grade,

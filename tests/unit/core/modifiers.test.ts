@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { removeHands } from '../../../src/core/modifiers';
+import { applyChartMods, removeHands, removeMines } from '../../../src/core/modifiers';
 import type { Note, NoteType } from '../../../src/types';
 import { DIRECTIONS } from '../../../src/types';
 
@@ -47,5 +47,36 @@ describe('removeHands', () => {
   it('leaves mines alone: they are not pressed', () => {
     const chart = [note(0, 0, 'mine'), note(1, 0), note(2, 0), note(3, 0, 'mine')];
     expect(removeHands(chart)).toEqual(chart);
+  });
+});
+
+describe('removeMines', () => {
+  it('takes the mines out and leaves every other note as it is', () => {
+    const chart = [note(0, 0, 'mine'), note(1, 0), note(2, 500, 'hold', 1500), note(3, 1000, 'mine'), note(0, 1000, 'roll', 2000)];
+    expect(rows(removeMines(chart))).toEqual(['0:1', '500:2h', '1000:0r']);
+  });
+});
+
+describe('applyChartMods', () => {
+  const chart = [note(0, 0, 'mine'), note(1, 0), note(2, 0), note(3, 0), note(0, 500), note(3, 500, 'mine')];
+
+  it('options off: the chart as written, nothing counted', () => {
+    const r = applyChartMods(chart, { noHands: false, noMines: false });
+    expect(r).toEqual({ notes: chart, handsRemoved: 0, minesRemoved: 0 });
+  });
+
+  it('No mines counts the mines it took out', () => {
+    const r = applyChartMods(chart, { noHands: false, noMines: true });
+    expect([rows(r.notes), r.minesRemoved, r.handsRemoved]).toEqual([['0:1', '0:2', '0:3', '500:0'], 2, 0]);
+  });
+
+  it('both on: each option counts only what it took out', () => {
+    const r = applyChartMods(chart, { noHands: true, noMines: true });
+    expect([rows(r.notes), r.minesRemoved, r.handsRemoved]).toEqual([['0:2', '0:3', '500:0'], 2, 1]);
+  });
+
+  it('a chart without mines: No mines takes nothing, so the run still counts', () => {
+    const plain = [note(0, 0), note(1, 500)];
+    expect(applyChartMods(plain, { noHands: false, noMines: true }).minesRemoved).toBe(0);
   });
 });

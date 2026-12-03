@@ -262,6 +262,8 @@ export interface ResultsData {
   autoplay: boolean;
   /** Arrows the No hands option took out: the chart was easier, so not a record */
   handsRemoved: number;
+  /** Mines the No mines option took out: nothing left to avoid, so not a record */
+  minesRemoved: number;
 }
 
 // ============================================================================
@@ -306,6 +308,8 @@ export interface Settings {
   receptorStyle: ReceptorStyle;
   /** Hands (3–4 arrows at once) become jumps; battles keep the chart as it is */
   noHands: boolean;
+  /** Mines taken out of the chart; battles keep them */
+  noMines: boolean;
   /** Dance pad buttons learned in Pad setup; null = automatic */
   padMapping: PadMapping | null;
 }
@@ -328,5 +332,6 @@ export const DEFAULT_SETTINGS: Settings = {
   effects: 'full',
   receptorStyle: 'tube',
   noHands: false,
+  noMines: false,
   padMapping: null,
 };

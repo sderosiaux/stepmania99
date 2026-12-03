@@ -1,0 +1,115 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// No mines: X from song select or the options panel, saved with the settings,
+// and a run with mines taken out says why it is not a record.
+
+vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn() } }));
+vi.mock('../../../src/ui/chart-stats', () => ({ chartStats: () => ({ startMs: 0, endMs: 1000, density: [] }) }));
+vi.mock('../../../src/ui/dom', async (real) => {
+  const noop: object = new Proxy(() => noop, { get: () => noop, apply: () => noop });
+  return { ...(await real<typeof import('../../../src/ui/dom')>()), fitCanvas: () => ({ ctx: noop, w: 100, h: 50 }) };
+});
+
+import { OPTIONS, PANEL_GROUPS, optionForKey, stepOption } from '../../../src/ui/options';
+import { openOptionsPanel } from '../../../src/ui/options-panel';
+import { loadSettings, saveSettings } from '../../../src/ui/storage';
+import { ResultsScreen } from '../../../src/ui/results';
+import { DEFAULT_SETTINGS, type ResultsData } from '../../../src/types';
+
+describe('No mines option', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+  });
+
+  it('is off by default, under Chart next to No hands, on X', () => {
+    expect(DEFAULT_SETTINGS.noMines).toBe(false);
+    expect(PANEL_GROUPS.find((g) => g.title === 'Chart')?.ids).toEqual(['nohands', 'nomines']);
+    expect(optionForKey({ code: 'KeyX', shiftKey: false })).toEqual({ id: 'nomines', dir: 1 });
+    expect(OPTIONS.nomines.value(DEFAULT_SETTINGS)).toBe('Off');
+    expect(OPTIONS.nomines.warn?.(DEFAULT_SETTINGS)).toBe(false);
+  });
+
+  it('X flips it either way, and only it', () => {
+    const on = stepOption(DEFAULT_SETTINGS, 'nomines', 1);
+    expect(on).toEqual({ ...DEFAULT_SETTINGS, noMines: true });
+    expect(OPTIONS.nomines.value(on)).toBe('On');
+    expect(OPTIONS.nomines.warn?.(on)).toBe(true);
+    expect(stepOption(on, 'nomines', -1).noMines).toBe(false);
+  });
+
+  it('is kept with the settings; a malformed value falls back to off', () => {
+    saveSettings({ ...DEFAULT_SETTINGS, noMines: true });
+    expect(loadSettings().noMines).toBe(true);
+    localStorage.setItem('sm99.settings.v2', JSON.stringify({ ...DEFAULT_SETTINGS, noMines: 'yes' }));
+    expect(loadSettings().noMines).toBe(false);
+  });
+
+  it('is not offered in a battle room: every player plays the same chart', () => {
+    const change = vi.fn();
+    void openOptionsPanel({ settings: () => DEFAULT_SETTINGS, inRoom: true, change, calibrate: vi.fn(), padSetup: vi.fn() });
+    expect(document.querySelector<HTMLButtonElement>('.op-row[data-id="nomines"]')!.disabled).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX' }));
+    expect(change).not.toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }));
+  });
+});
+
+describe('results of a run with mines taken out', () => {
+  const direction = { count: 0, avgTiming: 0 };
+  const run = (over: Partial<ResultsData>) =>
+    ({
+      song: { id: 'P/Song', title: 'Song', artist: 'A' },
+      chart: { difficulty: 'Hard', level: 9 },
+      score: 900000,
+      exScore: 100,
+      maxExScore: 120,
+      grade: 'A',
+      maxCombo: 50,
+      judgmentCounts: { marvelous: 1, perfect: 0, great: 0, good: 0, boo: 0, miss: 0 },
+      holdCounts: { ok: 0, ng: 0 },
+      minesHit: 0,
+      totalNotes: 1,
+      percentage: 90,
+      failed: false,
+      isFullCombo: false,
+      offsets: [],
+      hits: [],
+      errors: [],
+      lossCurve: [],
+      rate: 1,
+      lifeHistory: [],
+      directionStats: { left: direction, down: direction, up: direction, right: direction },
+      autoplay: false,
+      handsRemoved: 0,
+      minesRemoved: 0,
+      ...over,
+    }) as unknown as ResultsData;
+  const label = () => document.querySelector('.res-auto')?.textContent ?? null;
+  const screen = () => new ResultsScreen(document.body, { onContinue: vi.fn(), onRetry: vi.fn(), onApplyOffset: vi.fn() });
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('says it is not saved, and why', () => {
+    const s = screen();
+    s.show(run({ minesRemoved: 4 }), false, false);
+    expect(label()).toBe('NO MINES · not saved');
+    s.hide();
+  });
+
+  it('lists every reason, not only the first', () => {
+    const s = screen();
+    s.show(run({ rate: 0.8, handsRemoved: 2, minesRemoved: 4 }), false, false);
+    expect(label()).toBe('RATE 0.8× · NO HANDS · NO MINES · not saved');
+    s.hide();
+  });
+
+  it('a run as written has no such line', () => {
+    const s = screen();
+    s.show(run({}), false, false);
+    expect(label()).toBeNull();
+    s.hide();
+  });
+});

@@ -12,7 +12,7 @@ import type { PatternFeature } from '../core/patterns';
 import { escapeHtml, fitCanvas, toast } from './dom';
 import { THEME } from '../render/theme';
 import { openMultiplayerModal, roomBarHtml, bindRoomBar } from './multiplayer-ui';
-import { BAR_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
+import { BAR_OPTIONS, CHART_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
 import { openOptionsPanel } from './options-panel';
 
 // ============================================================================
@@ -971,7 +971,7 @@ export class SongSelectScreen {
       return `<button class="opt ${o.warn?.(s) ? 'warn' : ''}" data-opt="${id}" ${o.solo && inRoom ? 'disabled' : ''} title="${escapeHtml(o.hint)}">
         <span class="opt-k">${o.keys.map((k) => `<kbd>${k}</kbd>`).join('')}</span><span class="opt-l">${o.label}</span><b>${o.value(s)}</b></button>`;
     };
-    const shown: OptionId[] = [...BAR_OPTIONS, ...(s.noHands ? (['nohands'] as const) : [])];
+    const shown: OptionId[] = [...BAR_OPTIONS, ...CHART_OPTIONS.filter((id) => OPTIONS[id].warn?.(s))];
     el.innerHTML = `
       ${shown.map(button).join('')}
       <button class="opt opt-more" data-act="options" title="Offset, calibration, view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>Options</b></button>

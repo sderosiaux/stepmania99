@@ -8,7 +8,7 @@ import { CMOD_OPTIONS, EFFECTS, EFFECTS_LABELS, RATE_OPTIONS, RECEPTOR_STYLES, R
 // the options panel. Hotkeys work from song select whether the panel is open or not.
 // ============================================================================
 
-export type OptionKind = 'speed' | 'offset' | 'perspective' | 'assist' | 'rate' | 'hitms' | 'effects' | 'receptors' | 'nohands';
+export type OptionKind = 'speed' | 'offset' | 'perspective' | 'assist' | 'rate' | 'hitms' | 'effects' | 'receptors' | 'nohands' | 'nomines';
 /** Options that open a screen instead of stepping a value */
 export type OptionId = OptionKind | 'calibrate' | 'pad';
 
@@ -69,15 +69,25 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
     warn: (s) => s.noHands,
     solo: true,
   },
+  nomines: {
+    label: 'No mines',
+    keys: ['X'],
+    hint: 'Mines leave the chart; runs on a chart that had some don’t set records',
+    value: (s) => (s.noMines ? 'On' : 'Off'),
+    warn: (s) => s.noMines,
+    solo: true,
+  },
 };
 
 /** Always on the song-select bar */
 export const BAR_OPTIONS: OptionKind[] = ['speed', 'rate'];
+/** Options that change the chart: on the bar too while they are on, they keep a run from setting a record */
+export const CHART_OPTIONS: OptionKind[] = ['nohands', 'nomines'];
 
 export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
   { title: 'Timing', ids: ['offset', 'calibrate', 'assist', 'hitms'] },
   { title: 'Display', ids: ['perspective', 'receptors', 'effects'] },
-  { title: 'Chart', ids: ['nohands'] },
+  { title: 'Chart', ids: CHART_OPTIONS },
   { title: 'Controller', ids: ['pad'] },
 ];
 
@@ -108,6 +118,8 @@ export function optionForKey(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id:
       return { id: 'receptors', dir: e.shiftKey ? -1 : 1 };
     case 'KeyN':
       return { id: 'nohands', dir: 1 };
+    case 'KeyX':
+      return { id: 'nomines', dir: 1 };
     case 'KeyC':
       return { id: 'calibrate', dir: 1 };
     case 'KeyB':
@@ -145,6 +157,9 @@ export function stepOption(settings: Settings, kind: OptionKind, dir: number): S
       break;
     case 'nohands':
       s.noHands = !s.noHands;
+      break;
+    case 'nomines':
+      s.noMines = !s.noMines;
       break;
     case 'effects':
       s.effects = EFFECTS[(EFFECTS.indexOf(s.effects) + dir + EFFECTS.length) % EFFECTS.length]!;

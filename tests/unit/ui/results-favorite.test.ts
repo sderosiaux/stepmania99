@@ -38,6 +38,7 @@ const run = {
   directionStats: { left: direction, down: direction, up: direction, right: direction },
   autoplay: false,
   handsRemoved: 0,
+  minesRemoved: 0,
 } as unknown as ResultsData;
 
 const marked = () => JSON.parse(localStorage.getItem('sm99.favorites.v1') ?? '[]') as string[];

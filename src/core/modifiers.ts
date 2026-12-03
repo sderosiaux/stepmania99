@@ -24,3 +24,23 @@ export function removeHands(notes: readonly Note[], maxPressed = 2): Note[] {
   }
   return kept;
 }
+
+/** No mines (StepMania's NoMines): the chart without its mines */
+export function removeMines(notes: readonly Note[]): Note[] {
+  return notes.filter((n) => n.type !== 'mine');
+}
+
+export interface ChartMods {
+  noHands: boolean;
+  noMines: boolean;
+}
+
+/**
+ * The chart as the player's options leave it, and how many notes each option took out.
+ * Mines go first: they are never pressed, so No hands sees the same rows either way.
+ */
+export function applyChartMods(notes: readonly Note[], mods: ChartMods): { notes: Note[]; handsRemoved: number; minesRemoved: number } {
+  const withoutMines = mods.noMines ? removeMines(notes) : [...notes];
+  const playable = mods.noHands ? removeHands(withoutMines) : withoutMines;
+  return { notes: playable, minesRemoved: notes.length - withoutMines.length, handsRemoved: withoutMines.length - playable.length };
+}
