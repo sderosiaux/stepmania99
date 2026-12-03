@@ -63,4 +63,4 @@ A chart is cut into windows of about 64 notes, each described by seven numbers: 
 
 We turned down a fixed formula in the style of Etterna's MSD: it is not personal and its weights would be guesses. Regressing each chart's best score was the other candidate, with 38 points to fit 7 weights where windows give about 800.
 
-There is no personal level below 10 usable runs and 150 breaks. Autoplay, practice, battles, other rates and No hands are not logged. A failed run counts the windows before the one it died in. A feature can change (bump `PATTERNS_VERSION`) without losing the run log, which stores breaks per window and no features; changing the window size would lose it.
+There is no personal level below 10 usable runs and 150 breaks. Autoplay, practice, battles, other rates, No hands and No mines are not logged. A failed run counts the windows before the one it died in. A feature can change (bump `PATTERNS_VERSION`) without losing the run log, which stores breaks per window and no features; changing the window size would lose it.

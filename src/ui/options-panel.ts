@@ -102,7 +102,8 @@ export function openOptionsPanel(ctx: OptionsPanelContext): Promise<void> {
         case 'ArrowLeft':
         case 'ArrowRight':
           e.preventDefault();
-          if (focused && focused !== 'calibrate' && focused !== 'pad') run(focused, e.code === 'ArrowLeft' ? -1 : 1);
+          // A held arrow steps speed, rate, offset; it does not flip a toggle back and forth
+          if (focused && focused !== 'calibrate' && focused !== 'pad' && (!e.repeat || OPTIONS[focused].repeats)) run(focused, e.code === 'ArrowLeft' ? -1 : 1);
           return;
         // Space is left to the button: it clicks on release
         case 'Enter':
@@ -113,7 +114,6 @@ export function openOptionsPanel(ctx: OptionsPanelContext): Promise<void> {
       const hot = optionForKey(e);
       if (!hot) return;
       e.preventDefault();
-      if ((hot.id === 'calibrate' || hot.id === 'pad') && e.repeat) return;
       const i = usable.findIndex((r) => r.dataset.id === hot.id);
       if (i >= 0) focus(i);
       run(hot.id, hot.dir);

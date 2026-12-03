@@ -120,11 +120,10 @@ export class GameController {
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     // Every battle player gets the same chart
-    const mods = applyChartMods(chart.notes, opts.multiplayer ? { noHands: false, noMines: false } : this.settings);
+    const mods = applyChartMods(chart.notes, opts.multiplayer ? { noHands: false, noMines: false } : this.settings, p);
     this.handsRemoved = mods.handsRemoved;
     this.minesRemoved = mods.minesRemoved;
-    const playable = mods.notes;
-    this.notes = p ? playable.filter((n) => n.time >= p.from && n.time <= p.to) : playable;
+    this.notes = mods.notes;
     this.jumpRows = rowsWithJumps(this.notes);
     this.loop = 1;
     this.failed = false;
