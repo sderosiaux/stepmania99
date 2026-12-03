@@ -3,10 +3,10 @@ import { DEFAULT_SETTINGS, EFFECTS, RECEPTOR_STYLES } from '../types';
 import { WHEEL_SORTS, type PlayStat, type Plays, type WheelSort } from '../core/wheel';
 import type { RunLog } from '../core/my-level';
 import { parsePadMapping } from '../input/pad-mapping';
-import { parseReflexRun, type ReflexRun } from '../core/reflex';
 
 // ============================================================================
-// localStorage persistence: settings, personal bests, plays, favorites, reflex runs.
+// localStorage persistence: settings, personal bests, plays, favorites.
+// The arcade keeps its own data (src/arcade/storage.ts).
 // Unknown/old fields are dropped; missing ones fall back to defaults.
 // ============================================================================
 
@@ -234,22 +234,3 @@ export function toggleFavorite(songId: string): boolean {
 }
 
 /** Other protocols, not read, not mixed in: v1 arrows anywhere on screen, v2 no warm-up */
-const REFLEX_KEY = 'sm99.reflex.v3';
-/** About 250 bytes a run: a run a day for five years */
-const MAX_REFLEX_RUNS = 2000;
-
-/** Reflex drill runs, oldest first; malformed ones dropped */
-export function getReflexRuns(): ReflexRun[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(REFLEX_KEY) ?? '[]');
-    if (!Array.isArray(raw)) return [];
-    return raw.map(parseReflexRun).filter((r): r is ReflexRun => r !== null).sort((a, b) => a.date - b.date);
-  } catch {
-    return [];
-  }
-}
-
-export function saveReflexRun(run: ReflexRun): void {
-  const runs = [...getReflexRuns(), run].sort((a, b) => a.date - b.date).slice(-MAX_REFLEX_RUNS);
-  localStorage.setItem(REFLEX_KEY, JSON.stringify(runs));
-}

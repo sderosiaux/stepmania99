@@ -52,6 +52,12 @@ export interface GameOptions {
   jukebox?: boolean;
   /** Loop a section of the chart (song ms), fail off, no record */
   practice?: { from: number; to: number };
+  /** Arcade: play a section of the chart (song ms) once, failing allowed, no loop */
+  section?: { from: number; to: number };
+  /** Arcade: life at the start instead of the usual 50 (a run carries it from one chart to the next) */
+  initialLife?: number;
+  /** Arcade: the HUD badge's first word instead of PRACTICE / JUKEBOX / AUTOPLAY */
+  badge?: string;
   /** Pacemaker reference: personal-best loss curve, or null to pace against `paceTarget` */
   paceCurve?: number[] | null;
   paceTarget?: { label: string; percentage: number };
@@ -119,8 +125,10 @@ export class GameController {
     this.rate = opts.multiplayer ? 1 : this.settings.rate;
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
+    /** The part of the chart played: a practice loop or an arcade section */
+    const range = p ?? opts.section;
     // Every battle player gets the same chart
-    const mods = applyChartMods(chart.notes, opts.multiplayer ? { noHands: false, noMines: false } : this.settings, p);
+    const mods = applyChartMods(chart.notes, opts.multiplayer ? { noHands: false, noMines: false } : this.settings, range);
     this.handsRemoved = mods.handsRemoved;
     this.minesRemoved = mods.minesRemoved;
     this.notes = mods.notes;
@@ -149,8 +157,8 @@ export class GameController {
 
     const first = this.notes[0]?.time ?? 0;
     const last = this.lastNoteEnd();
-    this.startMs = p ? first - PRACTICE_LEAD_MS * this.rate : Math.min(-1500 * this.rate, first - LEAD_IN_MS * this.rate);
-    this.endMs = p ? last + 600 * this.rate : Math.max(last + OUTRO_MS * this.rate, buffer ? Math.min(audio.songDurationMs, last + 6000) : 0);
+    this.startMs = range ? first - PRACTICE_LEAD_MS * this.rate : Math.min(-1500 * this.rate, first - LEAD_IN_MS * this.rate);
+    this.endMs = range ? last + 600 * this.rate : Math.max(last + OUTRO_MS * this.rate, buffer ? Math.min(audio.songDurationMs, last + 6000) : 0);
 
     this.auto = opts.autoplay ? autoplayInputs(this.notes) : [];
     this.assistRows = [...new Set(this.notes.filter((n) => n.type !== 'mine').map((n) => n.time))].sort((a, b) => a - b);
@@ -162,7 +170,7 @@ export class GameController {
     this.stage.setFocus(this.settings.effects !== 'full');
     this.hud.setFocus(this.settings.effects !== 'full');
     this.stage.background.setImage(assetUrl(song.basePath, song.background));
-    const badge = [p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : '', this.rate !== 1 ? `${this.rate}×` : '', this.handsRemoved ? 'NO HANDS' : '', this.minesRemoved ? 'NO MINES' : '']
+    const badge = [opts.badge ?? (p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : ''), this.rate !== 1 ? `${this.rate}×` : '', this.handsRemoved ? 'NO HANDS' : '', this.minesRemoved ? 'NO MINES' : '']
       .filter(Boolean)
       .join(' · ');
     this.hud.show(song, chart, badge);
@@ -210,7 +218,7 @@ export class GameController {
   private resetRun(): void {
     this.judge = new JudgeEngine(this.notes, this.rate);
     const totals = chartTotals({ notes: this.notes });
-    this.score = createScoreState(totals.steps, totals.freezes);
+    this.score = createScoreState(totals.steps, totals.freezes, this.opts.initialLife);
     this.autoIdx = 0;
     this.assistIdx = 0;
     this.offsets = [];
@@ -280,6 +288,11 @@ export class GameController {
 
   get isPractice(): boolean {
     return !!this.opts.practice;
+  }
+
+  /** Life right now (an arcade run carries it to its next chart) */
+  get life(): number {
+    return this.score.life;
   }
 
   /** User offset in song ms */
@@ -630,6 +643,7 @@ export class GameController {
       lossCurve: this.lossCurve,
       rate: this.rate,
       lifeHistory: this.lifeHistory,
+      finalLife: s.life,
       directionStats,
       autoplay: this.opts.autoplay,
       handsRemoved: this.handsRemoved,

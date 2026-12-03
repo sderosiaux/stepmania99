@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), stopPreview: vi.fn(), stopMenuMusic: vi.fn() } }));
+vi.mock('../../../../src/audio', () => ({ audio: { play1: vi.fn(), stopPreview: vi.fn(), stopMenuMusic: vi.fn() } }));
 
-import { ReflexScreen, type ReflexInput, type ReflexStage } from '../../../src/ui/reflex';
-import { getReflexRuns, saveReflexRun } from '../../../src/ui/storage';
-import { REFLEX_TRIALS, WARMUP_TRIALS, WAIT_MAX_MS, type ReflexRun } from '../../../src/core/reflex';
-import { DEFAULT_SETTINGS, type InputSource } from '../../../src/types';
-import type { LaneInput } from '../../../src/input';
-import type { FreeArrow } from '../../../src/render/playfield';
+import { ReflexScreen, type ReflexInput, type ReflexStage } from '../../../../src/arcade/reflex/screen';
+import { REFLEX_TRIALS, WARMUP_TRIALS, WAIT_MAX_MS, reflexRuns, type ReflexRun } from '../../../../src/arcade/reflex/rules';
+import { DEFAULT_SETTINGS, type InputSource } from '../../../../src/types';
+import type { LaneInput } from '../../../../src/input';
+import type { FreeArrow } from '../../../../src/render/playfield';
 
 const KEY = 'sm99.reflex.v3';
 const run = (date: number, ms = 300): ReflexRun => ({
@@ -21,28 +20,28 @@ describe('reflex runs in storage', () => {
   beforeEach(() => localStorage.clear());
 
   it('round trip, oldest first', () => {
-    saveReflexRun(run(2000));
-    saveReflexRun(run(1000, 250));
-    expect(getReflexRuns().map((r) => r.date)).toEqual([1000, 2000]);
-    expect(getReflexRuns()[0]).toEqual(run(1000, 250));
+    reflexRuns.add(run(2000));
+    reflexRuns.add(run(1000, 250));
+    expect(reflexRuns.all().map((r) => r.date)).toEqual([1000, 2000]);
+    expect(reflexRuns.all()[0]).toEqual(run(1000, 250));
   });
 
   it('drops malformed runs, keeps the others', () => {
     localStorage.setItem(KEY, JSON.stringify([run(1000), { date: 5 }, { ...run(3000), trials: [] }, run(2000)]));
-    expect(getReflexRuns().map((r) => r.date)).toEqual([1000, 2000]);
+    expect(reflexRuns.all().map((r) => r.date)).toEqual([1000, 2000]);
   });
 
   it('unreadable or not a list reads as no runs', () => {
     localStorage.setItem(KEY, '{broken');
-    expect(getReflexRuns()).toEqual([]);
+    expect(reflexRuns.all()).toEqual([]);
     localStorage.setItem(KEY, '{"date":1}');
-    expect(getReflexRuns()).toEqual([]);
+    expect(reflexRuns.all()).toEqual([]);
   });
 
   it('keeps the latest 2000', () => {
     localStorage.setItem(KEY, JSON.stringify(Array.from({ length: 2000 }, (_, i) => run(i + 1))));
-    saveReflexRun(run(5000));
-    const runs = getReflexRuns();
+    reflexRuns.add(run(5000));
+    const runs = reflexRuns.all();
     expect(runs).toHaveLength(2000);
     expect(runs[0]!.date).toBe(2);
     expect(runs.at(-1)!.date).toBe(5000);
@@ -141,8 +140,8 @@ describe('Reflex screen', () => {
   };
 
   it('opens on the intro with an empty history that says what it will show', () => {
-    expect(text('.reflex-card h2')).toBe('Reflex');
-    expect(text('.reflex-empty')).toContain('date and time');
+    expect(text('.arc-card h2')).toBe('Reflex');
+    expect(text('.arc-empty')).toContain('date and time');
     expect(stage.setPerspective).toHaveBeenCalledWith(DEFAULT_SETTINGS.perspective, true);
   });
 
@@ -151,23 +150,23 @@ describe('Reflex screen', () => {
     expect(screen.running).toBe(true);
     playRun((i) => 250 + i);
     expect(screen.running).toBe(false);
-    const runs = getReflexRuns();
+    const runs = reflexRuns.all();
     expect(runs).toHaveLength(1);
     expect(runs[0]!.trials.map(([, o]) => o)).toEqual(Array.from({ length: REFLEX_TRIALS }, (_, i) => 250 + i));
-    expect(text('.reflex-median b')).toBe('262');
-    expect(text('.reflex-tag')).toBe('First run on keyboard');
-    expect(text('.reflex-history h3')).toContain('1 run');
+    expect(text('.arc-big b')).toBe('262');
+    expect(text('.arc-tag')).toBe('First run on keyboard');
+    expect(text('.arc-side h3')).toContain('1 run');
   });
 
   it('a faster run than every earlier one on that input says so', () => {
-    saveReflexRun(run(1000, 300));
+    reflexRuns.add(run(1000, 300));
     key('Enter');
     playRun(() => 280);
-    expect(text('.reflex-tag')).toBe('New best · 20 ms faster');
+    expect(text('.arc-tag')).toBe('New best · 20 ms faster');
   });
 
   it('a pad run is compared with pad runs only', () => {
-    saveReflexRun(run(1000, 200));
+    reflexRuns.add(run(1000, 200));
     key('Enter');
     warmUp('gamepad');
     for (let i = 0; i < REFLEX_TRIALS; i++) {
@@ -175,8 +174,8 @@ describe('Reflex screen', () => {
       press(lane, clock + 400, 'gamepad');
       frame(clock + 405);
     }
-    expect(getReflexRuns().at(-1)!.source).toBe('gamepad');
-    expect(text('.reflex-tag')).toBe('First run on pad');
+    expect(reflexRuns.all().at(-1)!.source).toBe('gamepad');
+    expect(text('.arc-tag')).toBe('First run on pad');
   });
 
   it('each run opens with the warm-up, said on screen; GO when the counted arrows start', () => {
@@ -199,7 +198,7 @@ describe('Reflex screen', () => {
       frame(clock + 305);
     }
     // The warm-up's wrong arrow and 500 ms answers are nowhere in the saved run
-    expect(getReflexRuns()[0]!.trials.every(([, o]) => o === 300)).toBe(true);
+    expect(reflexRuns.all()[0]!.trials.every(([, o]) => o === 300)).toBe(true);
   });
 
   it('a press before any arrow is a false start, called out mid-screen; counted once the warm-up is over', () => {
@@ -273,8 +272,8 @@ describe('Reflex screen', () => {
     nextArrow();
     key('Escape');
     expect(screen.running).toBe(false);
-    expect(getReflexRuns()).toEqual([]);
-    expect(text('.reflex-notice')).toContain('not saved');
+    expect(reflexRuns.all()).toEqual([]);
+    expect(text('.arc-notice')).toContain('not saved');
     key('Escape');
     expect(onClose).toHaveBeenCalled();
   });
@@ -286,8 +285,8 @@ describe('Reflex screen', () => {
     window.dispatchEvent(new Event('blur'));
     focus.mockRestore();
     expect(screen.running).toBe(false);
-    expect(text('.reflex-notice')).toContain('lost focus');
-    expect(getReflexRuns()).toEqual([]);
+    expect(text('.arc-notice')).toContain('lost focus');
+    expect(reflexRuns.all()).toEqual([]);
   });
 
   it('↑ starts from a pad, but not in the second after a run ends', () => {

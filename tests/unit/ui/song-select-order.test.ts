@@ -65,7 +65,7 @@ const played = (plays: Record<string, number>) =>
 function open(): SongSelectScreen {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
-  const screen = new SongSelectScreen(parent, { ...DEFAULT_SETTINGS }, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onReflex: vi.fn() });
+  const screen = new SongSelectScreen(parent, { ...DEFAULT_SETTINGS }, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn() });
   screen.show(library, { ...DEFAULT_SETTINGS });
   return screen;
 }
@@ -348,7 +348,7 @@ describe('song select: the options bar', () => {
     const onSettings = vi.fn();
     const parent = document.createElement('div');
     document.body.appendChild(parent);
-    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onJukebox: vi.fn(), onReflex: vi.fn() });
+    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onJukebox: vi.fn(), onArcade: vi.fn() });
     screen.show(library, settings);
     const bar = () => [...document.querySelectorAll<HTMLElement>('.options [data-opt]')].map((b) => b.dataset.opt);
     expect(bar()).toEqual(['speed', 'rate']);

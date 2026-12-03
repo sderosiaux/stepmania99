@@ -19,6 +19,11 @@ export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly background = new Background();
   readonly playfield = new Playfield();
+  /**
+   * Arcade games' own objects (orbs, rings, masks…), drawn with the playfield and its bloom.
+   * Plane z = 0 in the free layout is the screen (freeArea, worldToScreen). A game empties it when it leaves.
+   */
+  readonly overlay = new THREE.Group();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(FLAT_FOV, 1, 0.1, 200);
   private readonly composer: EffectComposer;
@@ -41,6 +46,7 @@ export class Stage {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.scene.add(this.playfield.group);
+    this.scene.add(this.overlay);
 
     this.composer = new EffectComposer(this.renderer);
     this.bgPass = new RenderPass(this.background.scene, this.background.camera);
@@ -113,6 +119,12 @@ export class Stage {
     return [(v.x + 1) / 2, (1 - v.y) / 2];
   }
 
+  /** Free layout: the point of the plane z = 0 under a screen position (0..1, from the top left) */
+  screenToWorld(sx: number, sy: number): [number, number] {
+    const { width, height } = this.freeArea();
+    return [(sx - 0.5) * width, (0.5 - sy) * height];
+  }
+
   /** Screen-space Y (0 top .. 1 bottom) of the receptor line, for HUD placement */
   receptorScreenY(): number {
     // Right after a layout change, before any frame has updated the matrices
@@ -158,9 +170,11 @@ export class Stage {
   /** Menus: background only, pulsing on `beat` */
   renderMenu(p: { time: number; beat: number; dt: number; energy?: number }): void {
     this.playfield.group.visible = false;
+    this.overlay.visible = false;
     this.background.update({ width: this.width, height: this.height, time: p.time, beat: p.beat, energy: p.energy ?? 0.25, danger: 0, dt: p.dt });
     this.render(p.dt);
     this.playfield.group.visible = true;
+    this.overlay.visible = true;
   }
 
   render(dt: number): void {

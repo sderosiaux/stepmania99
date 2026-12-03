@@ -1,0 +1,93 @@
+/* Arcade: the mosaic, and the card pieces every game shares (src/arcade/ui.ts, history.ts).
+   A game's own styles live next to it (src/arcade/<game>/<game>.css). */
+
+.arcade { position: absolute; inset: 0; }
+.arcade.hidden, .arc-mosaic.hidden { display: none; }
+
+/* ---------------------------------------------------------------- mosaic */
+
+.arc-mosaic {
+  position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto; justify-items: center;
+  padding: 5vh 4vw 3vh; gap: 3vh; animation: fadein 0.3s;
+}
+.arc-head { text-align: center; display: grid; gap: 0.4rem; }
+.arc-head h1 { font: 900 clamp(2rem, 4vw, 3rem) var(--font-display); letter-spacing: 0.3em; text-transform: uppercase; text-shadow: 0 0 24px var(--accent-magenta); }
+.arc-head p { color: var(--text-secondary); letter-spacing: 0.2em; text-transform: uppercase; font-size: 0.8rem; }
+
+.arc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem; width: min(1100px, 94vw); align-self: center; }
+.arc-tile {
+  --fam: var(--accent-cyan);
+  position: relative; display: grid; grid-template-rows: 4.2rem auto auto 1fr; gap: 0.35rem; text-align: left;
+  padding: 1.1rem 1.3rem; min-height: 11rem; border-radius: var(--radius); cursor: pointer;
+  background: var(--glass-strong); border: 1px solid var(--line); color: var(--text-primary);
+  opacity: 0.7; transform: translateY(0) scale(0.98);
+  transition: opacity 0.18s, transform 0.18s var(--ease-out), border-color 0.18s, box-shadow 0.25s;
+}
+.arc-tile[data-family='ladder'] { --fam: var(--accent-gold); }
+.arc-tile[data-family='progression'] { --fam: var(--accent-magenta); }
+.arc-tile:hover, .arc-tile.on { opacity: 1; transform: translateY(-3px) scale(1); border-color: var(--fam); box-shadow: 0 10px 36px -14px var(--fam); }
+.arc-glyph { font: 900 2.2rem/1 var(--font-display); display: flex; align-items: center; gap: 0.35rem; }
+.arc-glyph .l0 { color: var(--lane-0); } .arc-glyph .l1 { color: var(--lane-1); }
+.arc-glyph .l2 { color: var(--lane-2); } .arc-glyph .l3 { color: var(--lane-3); }
+.arc-tile-name { font: 800 1.15rem var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+.arc-tile-line { color: var(--text-secondary); font-size: 0.9rem; line-height: 1.4; }
+.arc-tile-status { align-self: end; font: 600 0.82rem var(--font-ui); color: var(--fam); letter-spacing: 0.04em; }
+.arc-tile-status.new { color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.2em; }
+.arc-foot { display: flex; gap: 1.6rem; color: var(--text-secondary); font-size: 0.9rem; }
+.arc-foot kbd + kbd { margin-left: 0.15rem; }
+
+/* A game's layer: full screen, over the stage */
+.arc-game { position: absolute; inset: 0; }
+
+/* ---------------------------------------------------------------- card */
+
+.arc-card {
+  position: absolute; left: 50%; top: 54%; transform: translate(-50%, -50%);
+  width: min(900px, 94vw); max-height: 78vh; overflow: auto;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; padding: 1.8rem 2.1rem;
+  background: var(--glass-strong); pointer-events: auto;
+}
+.arc-card h2 { font: 800 1.6rem var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+.arc-card h3 { font: 700 0.8rem var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-secondary); }
+.arc-card h3 b { color: var(--accent-cyan); font-family: var(--font-display); }
+.arc-main, .arc-side { display: grid; gap: 0.9rem; align-content: start; }
+.arc-lead, .arc-empty, .arc-hint { color: var(--text-secondary); line-height: 1.55; }
+.arc-hint { font-size: 0.82rem; color: var(--text-muted); }
+.arc-notice { color: var(--accent-gold); }
+.arc-sub { color: var(--text-primary); }
+
+.arc-big { display: flex; align-items: baseline; gap: 0.6rem; }
+.arc-big span { font: 700 0.75rem var(--font-ui); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-muted); }
+.arc-big b { font: 900 3.4rem/1 var(--font-display); }
+.arc-big small { color: var(--text-secondary); }
+
+.arc-tag { justify-self: start; padding: 0.3rem 0.7rem; border-radius: 999px; border: 1px solid var(--line-strong); font: 700 0.8rem var(--font-ui); letter-spacing: 0.06em; color: var(--text-secondary); }
+.arc-tag.good { color: var(--accent-success); border-color: var(--accent-success); }
+.arc-tag.best { color: var(--accent-gold); border-color: var(--accent-gold); box-shadow: 0 0 18px -4px var(--accent-gold); }
+.arc-tag.bad { color: var(--accent-danger); border-color: var(--accent-danger); }
+
+.arc-actions { display: flex; gap: 1.4rem; color: var(--text-secondary); font-size: 0.9rem; margin-top: 0.3rem; }
+.arc-actions kbd { margin-right: 0.2rem; }
+
+.arc-option { display: grid; grid-template-columns: 1fr auto auto auto; gap: 0.6rem; align-items: center; padding: 0.55rem 0.8rem; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
+.arc-option span { font: 700 0.75rem var(--font-ui); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-secondary); }
+.arc-option b { font: 800 1rem var(--font-display); min-width: 8rem; text-align: center; }
+.arc-option i { font-style: normal; color: var(--accent-cyan); font-weight: 800; }
+.arc-option i.off { opacity: 0.2; }
+
+.arc-parts, .arc-recent { list-style: none; display: grid; gap: 0.35rem; }
+.arc-parts { grid-template-columns: repeat(4, 1fr); }
+.arc-parts li { display: grid; gap: 0.2rem; justify-items: center; padding: 0.5rem 0.3rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.arc-parts li span { font: 600 0.72rem var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); }
+.arc-parts li small { color: var(--text-muted); font-size: 0.75rem; }
+.arc-parts li.none { opacity: 0.45; }
+.arc-recent li { display: grid; grid-template-columns: 1fr auto; gap: 0.8rem; align-items: baseline; padding: 0.3rem 0.6rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.arc-parts b, .arc-recent b { font: 700 0.95rem var(--font-display); }
+.arc-recent li span { color: var(--text-secondary); font-size: 0.88rem; }
+.arc-recent li.best b { color: var(--accent-gold); }
+.arc-recent li.now { outline: 1px solid var(--accent-cyan); }
+
+@media (max-width: 720px) {
+  .arc-card { grid-template-columns: 1fr; }
+  .arc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -12,7 +12,6 @@ import './styles/base.css';
 import './styles/hud.css';
 import './styles/select.css';
 import './styles/results.css';
-import './styles/reflex.css';
 import type { Difficulty, GameScreen, ResultsData, Settings } from './types';
 import { audio } from './audio';
 import { GameController } from './core/game';
@@ -27,7 +26,9 @@ import { SongSelectScreen } from './ui/song-select';
 import { ResultsScreen, unsavedReasons } from './ui/results';
 import { CalibrationScreen } from './ui/calibration';
 import { PadSetupScreen } from './ui/pad-setup';
-import { ReflexScreen } from './ui/reflex';
+import { ArcadeScreen } from './arcade/shell';
+import { loadKeyLabels } from './arcade/keys';
+import { ARCADE_GAME_IDS, type ArcadeGameId } from './arcade/types';
 import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
 import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
@@ -37,7 +38,7 @@ import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from
 
 // ============================================================================
 // App shell: one WebGL stage behind everything, DOM screens on top.
-// title → song select ⇄ gameplay → results, plus calibration, pad setup and the reflex drill.
+// title → song select ⇄ gameplay → results, plus calibration, pad setup and the arcade.
 // ============================================================================
 
 const JUKEBOX_KEYS = '<span><kbd>←</kbd><kbd>→</kbd>Previous · Next</span><span><kbd>⌫</kbd>Not for me</span><span><kbd>U</kbd>Undo</span><span><kbd>F</kbd>Favorite</span><span><kbd>Esc</kbd>Exit</span>';
@@ -54,7 +55,7 @@ class App {
   private readonly results: ResultsScreen;
   private readonly calibration: CalibrationScreen;
   private readonly padSetup: PadSetupScreen;
-  private readonly reflex: ReflexScreen;
+  private readonly arcade: ArcadeScreen;
   private game: GameController | null = null;
 
   private screen: GameScreen | 'title' = 'loading';
@@ -85,7 +86,7 @@ class App {
       onPadSetup: () => this.showPadSetup(),
       onSettings: (s) => this.updateSettings(s),
       onJukebox: (entries, difficulty) => this.startJukebox(entries, difficulty),
-      onReflex: () => this.showReflex(),
+      onArcade: () => this.showArcade(),
     });
     this.results = new ResultsScreen(this.ui, {
       onContinue: () => this.showSelect(),
@@ -102,7 +103,13 @@ class App {
       onSave: (padMapping) => this.updateSettings({ ...this.settings, padMapping }),
       onClose: () => this.showSelect(),
     });
-    this.reflex = new ReflexScreen(this.ui, this.stage, { onClose: () => this.showSelect() });
+    this.arcade = new ArcadeScreen(this.ui, {
+      stage: this.stage,
+      hud: this.hud,
+      settings: () => this.settings,
+      songs: () => this.songs,
+      onExit: () => this.showSelect(),
+    });
     input.setPadMapping(this.settings.padMapping);
 
     window.addEventListener('resize', () => this.stage.resize());
@@ -127,6 +134,8 @@ class App {
 
   async init(): Promise<void> {
     const loading = document.getElementById('loading')!;
+    // Key labels follow the layout (KeyQ reads A on AZERTY) before any screen prints one
+    await loadKeyLabels();
     try {
       this.songs = await loadManifest();
       // Personal levels come in behind the menus: the wheel does not wait for them
@@ -198,10 +207,14 @@ class App {
     title.querySelector('.title-start')!.addEventListener('click', () => void start());
   }
 
-  /** Deep links: ?room=CODE joins a battle, ?song=<id>&diff=<Difficulty>&autoplay=1 starts a chart, ?reflex opens the reflex drill */
+  /** Deep links: ?room=CODE joins a battle, ?song=<id>&diff=<Difficulty>&autoplay=1 starts a chart, ?arcade[=<game>] opens the arcade, ?reflex its reflex drill */
   private afterTitle(): void {
     const params = new URLSearchParams(window.location.search);
-    if (params.has('reflex')) return this.showReflex();
+    if (params.has('reflex')) return this.showArcade('reflex');
+    if (params.has('arcade')) {
+      const id = params.get('arcade');
+      return this.showArcade(ARCADE_GAME_IDS.find((g) => g === id));
+    }
     this.showSelect();
     const room = params.get('room');
     if (room) void this.select.joinFromUrl(room);
@@ -236,10 +249,10 @@ class App {
     void this.padSetup.show(this.settings.padMapping);
   }
 
-  private showReflex(): void {
-    this.screen = 'reflex';
+  private showArcade(game?: ArcadeGameId): void {
+    this.screen = 'arcade';
     this.select.hide();
-    this.reflex.show(this.settings);
+    this.arcade.show(game);
   }
 
   private async play(entry: SongEntry, difficulty: Difficulty, autoplay: boolean, multiplayer = false, practice?: { from: number; to: number }): Promise<void> {
@@ -503,8 +516,8 @@ class App {
 
   private menuLoop = () => {
     requestAnimationFrame(this.menuLoop);
-    // Gameplay and the reflex drill draw their own frames
-    if (this.screen === 'gameplay' || this.screen === 'reflex' || document.hidden) return;
+    // Gameplay and an open arcade game draw their own frames
+    if (this.screen === 'gameplay' || (this.screen === 'arcade' && this.arcade.ownsStage) || document.hidden) return;
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.menuLast) / 1000);
     this.menuLast = now;
