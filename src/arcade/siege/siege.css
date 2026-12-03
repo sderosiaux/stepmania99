@@ -1,0 +1,143 @@
+/* Siege: the cross around the core is WebGL (arena.ts); song, score, combo, upgrades, level-up cards and the cards between songs are DOM */
+
+.siege { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.siege.hidden { display: none; }
+.siege .l0 { color: var(--lane-0); } .siege .l1 { color: var(--lane-1); }
+.siege .l2 { color: var(--lane-2); } .siege .l3 { color: var(--lane-3); }
+.siege [data-diff='Beginner'] { color: var(--diff-beginner); } .siege [data-diff='Easy'] { color: var(--diff-easy); }
+.siege [data-diff='Medium'] { color: var(--diff-medium); } .siege [data-diff='Hard'] { color: var(--diff-hard); }
+.siege [data-diff='Challenge'] { color: var(--diff-challenge); }
+
+/* ---------------------------------------------------------------- HUD: corners only, the axes belong to the enemies */
+
+.siege-hud { position: absolute; inset: 0; display: none; }
+.siege.playing .siege-hud { display: block; }
+.siege.playing .arc-card { display: none; }
+
+.siege-song { position: absolute; top: 2.4vh; left: 2vw; display: grid; gap: 0.35rem; width: min(26vw, 320px); }
+.siege-title { font: 800 1rem var(--font-display); letter-spacing: 0.08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.siege-chart { font: 700 0.75rem var(--font-ui); letter-spacing: 0.16em; }
+.siege-progress { display: block; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.siege-progress > i { display: block; height: 100%; background: var(--accent-cyan); transform-origin: left; transform: scaleX(0); }
+
+.siege-score { position: absolute; top: 2.4vh; right: 2vw; display: grid; justify-items: end; gap: 0.15rem; }
+.siege-score span { font: 700 0.7rem var(--font-ui); letter-spacing: 0.24em; text-transform: uppercase; color: var(--text-muted); }
+.siege-score b { font: 900 2rem/1 var(--font-display); letter-spacing: 0.04em; text-shadow: 0 0 18px var(--accent-violet); }
+.siege-score small { font: 700 0.95rem var(--font-display); color: var(--text-secondary); }
+
+/* Inside the ring: judgment, combo, level */
+.siege-core { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 0.2rem; text-align: center; }
+.siege-judge { font: 900 0.85rem var(--font-display); letter-spacing: 0.14em; min-height: 1em; opacity: 0; }
+.siege-judge[data-grade='marvelous'] { color: var(--judge-marvelous); text-shadow: 0 0 12px var(--judge-marvelous); }
+.siege-judge[data-grade='perfect'] { color: var(--judge-perfect); }
+.siege-judge[data-grade='great'] { color: var(--judge-great); }
+.siege-judge[data-grade='good'] { color: var(--judge-good); }
+.siege-judge[data-grade='boo'] { color: var(--judge-boo); }
+.siege-judge[data-grade='miss'] { color: var(--judge-miss); }
+.siege-combo { font: 900 clamp(1.6rem, 3.2vw, 2.4rem)/1 var(--font-display); min-height: 1em; text-shadow: 0 0 16px var(--accent-cyan); }
+.siege-level { font: 700 0.68rem var(--font-ui); letter-spacing: 0.12em; color: var(--accent-gold); white-space: nowrap; }
+.siege-core.danger .siege-combo { color: var(--accent-danger); text-shadow: 0 0 16px var(--accent-danger); }
+
+.siege-perks { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.siege-hud .siege-perks { position: absolute; left: 2vw; bottom: 2.4vh; max-width: 30vw; }
+.siege-perks li {
+  padding: 0.3rem 0.6rem; border-radius: 8px; border: 1px solid var(--accent-magenta); background: var(--glass);
+  font: 700 0.72rem var(--font-display); letter-spacing: 0.08em; text-transform: uppercase; box-shadow: 0 0 14px -6px var(--accent-magenta);
+}
+.siege-perks small { color: var(--accent-gold); }
+
+.siege-side { position: absolute; right: 2vw; bottom: 2.4vh; display: grid; justify-items: end; gap: 0.5rem; }
+.siege-shock { display: flex; align-items: center; gap: 0.45rem; font: 700 0.75rem var(--font-ui); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-secondary); }
+.siege-shock i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong); transition: background 0.2s, box-shadow 0.2s; }
+.siege-shock i.on { background: var(--text-primary); border-color: var(--text-primary); box-shadow: 0 0 12px var(--accent-cyan); }
+.siege-turrets { display: grid; justify-items: end; gap: 0.2rem; font: 700 0.75rem var(--font-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-secondary); }
+.siege-turrets b { font-size: 1rem; }
+
+.siege-msg { position: absolute; inset: 0; display: grid; place-items: center; }
+
+/* ---------------------------------------------------------------- level-up: one card on each side its key points to */
+
+.siege-levelup { position: absolute; inset: 0; display: none; background: radial-gradient(circle at 50% 50%, transparent 12%, rgba(3, 2, 10, 0.55) 40%); }
+.siege-levelup.on { display: block; animation: fadein 0.2s; }
+/* Over the ↓ path: on glass so an enemy or a tail under it never crosses the words */
+.siege-levelup-head {
+  position: absolute; left: 50%; top: 78%; transform: translateX(-50%); display: grid; justify-items: center; gap: 0.4rem;
+  padding: 0.7rem 1.6rem 0.8rem; border-radius: var(--radius); background: var(--glass-strong); border: 1px solid var(--line);
+}
+.siege-levelup-head b { font: 900 clamp(1.6rem, 3.4vw, 2.6rem) var(--font-display); letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent-gold); text-shadow: 0 0 24px var(--accent-gold); }
+.siege-levelup-head span { color: var(--text-secondary); font-size: 0.9rem; }
+.siege-levelup-head kbd + kbd { margin-left: 0.15rem; }
+.siege-upgrade {
+  position: absolute; transform: translate(-50%, -50%); width: min(23vw, 280px); display: grid; gap: 0.5rem; justify-items: center; text-align: center;
+  padding: 1rem 1.1rem 1.1rem; border-radius: var(--radius); border: 1px solid var(--accent-magenta); background: var(--glass-strong);
+  box-shadow: 0 0 30px -10px var(--accent-magenta), inset 0 0 24px -16px var(--accent-magenta);
+}
+.siege-levelup.locked .siege-upgrade { animation: siege-arm 0.7s ease-out; }
+@keyframes siege-arm { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.9); } 30% { opacity: 0.45; transform: translate(-50%, -50%) scale(1); } 99% { opacity: 0.45; } 100% { opacity: 1; } }
+.siege-upgrade kbd { font: 900 1.3rem var(--font-display); padding: 0.1rem 0.6rem; }
+.siege-upgrade b { font: 800 1.05rem var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; }
+.siege-upgrade b small { color: var(--accent-gold); }
+.siege-upgrade p { color: var(--text-secondary); font-size: 0.88rem; line-height: 1.45; }
+.siege-pips { display: flex; gap: 0.3rem; }
+.siege-pips i { width: 18px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.siege-pips i.on { background: var(--accent-magenta); }
+.siege-pips i.next { background: var(--accent-gold); box-shadow: 0 0 8px var(--accent-gold); }
+
+/* ---------------------------------------------------------------- pause */
+
+.siege-pause { position: absolute; inset: 0; display: none; place-items: center; background: rgba(3, 2, 10, 0.55); backdrop-filter: blur(6px); }
+.siege-pause.on { display: grid; animation: fadein 0.15s; }
+.siege-pause-card { text-align: center; padding: 2.2rem 2.8rem; background: var(--glass-strong); border: 1px solid var(--line-strong); border-radius: 18px; display: grid; gap: 0.8rem; }
+.siege-pause-card h2 { font: 900 2.2rem var(--font-display); letter-spacing: 0.2em; text-transform: uppercase; margin-bottom: 0.3rem; }
+.siege-pause-card p { color: var(--text-secondary); }
+
+/* ---------------------------------------------------------------- cards */
+
+.siege-rank { color: var(--text-secondary); font-size: 0.9rem; }
+.siege-rank b { color: var(--accent-magenta); font-family: var(--font-display); }
+.siege-rank span { color: var(--accent-gold); }
+
+.siege-offers { list-style: none; display: grid; gap: 0.45rem; }
+.siege-offers li {
+  display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); opacity: 0.7;
+  transition: opacity 0.15s, border-color 0.15s, box-shadow 0.2s, transform 0.15s var(--ease-out);
+}
+.siege-offers li.on { opacity: 1; border-color: var(--accent-magenta); box-shadow: 0 0 22px -10px var(--accent-magenta); transform: translateX(4px); }
+.siege-offer-title { font: 700 1rem var(--font-display); letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.siege-offer-meta { grid-column: 1; color: var(--text-secondary); font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.siege-offer-meta b { font: 700 0.75rem var(--font-ui); letter-spacing: 0.12em; }
+.siege-offer-best { grid-column: 2; grid-row: 1 / span 2; align-self: center; justify-self: end; display: grid; justify-items: end; gap: 0.1rem; color: var(--text-muted); font-size: 0.78rem; }
+
+.siege-stars { display: inline-flex; gap: 0.1rem; letter-spacing: 0; }
+.siege-stars i { font-style: normal; color: var(--line-strong); }
+.siege-stars i.on { color: var(--accent-gold); text-shadow: 0 0 10px var(--accent-gold); }
+.siege-result-stars { display: flex; align-items: center; gap: 0.8rem; font-size: 1.8rem; }
+.siege-result-stars span { font: 700 0.9rem var(--font-display); color: var(--accent-gold); }
+.siege-rankup { color: var(--accent-gold); font: 700 0.95rem var(--font-ui); }
+.arc-card h2 small.siege-chart { font-size: 0.75rem; vertical-align: middle; margin-left: 0.4rem; }
+
+.siege-ladder { position: relative; height: 22px; border-radius: 11px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); overflow: hidden; }
+.siege-ladder i { position: absolute; inset: 0; transform-origin: left; background: linear-gradient(90deg, var(--accent-magenta), var(--accent-gold)); opacity: 0.55; }
+.siege-ladder span { position: absolute; inset: 0; display: grid; place-items: center; font: 700 0.72rem var(--font-ui); letter-spacing: 0.1em; text-transform: uppercase; }
+.siege-unlocks { list-style: none; display: flex; gap: 0.4rem; }
+.siege-unlocks li { padding: 0.25rem 0.6rem; border-radius: 8px; border: 1px dashed var(--line-strong); color: var(--text-muted); font: 700 0.75rem var(--font-ui); text-transform: uppercase; letter-spacing: 0.08em; }
+.siege-unlocks li.on { border-style: solid; border-color: var(--accent-magenta); color: var(--text-primary); }
+.siege-unlocks small { color: var(--text-muted); font-weight: 600; text-transform: none; }
+.siege-recent-title { color: var(--text-secondary); font: 600 0.82rem var(--font-ui); margin-right: 0.3rem; }
+.arc-recent em { color: var(--accent-danger); font-style: normal; font-size: 0.85rem; }
+
+/* ---------------------------------------------------------------- tile glyph: four arrows closing on the core */
+
+.siege-glyph { display: grid; grid-template-columns: repeat(3, 1.4rem); grid-template-rows: repeat(3, 1.4rem); place-items: center; font-size: 1.3rem; line-height: 1; }
+.siege-glyph > :nth-child(1) { grid-area: 2 / 1; --dx: 0.25rem; --dy: 0; }
+.siege-glyph > :nth-child(2) { grid-area: 1 / 2; --dx: 0; --dy: 0.25rem; }
+.siege-glyph > :nth-child(3) { grid-area: 2 / 2; font-style: normal; color: var(--accent-cyan); text-shadow: 0 0 10px var(--accent-cyan); animation: siege-core 2.4s ease-in-out infinite; }
+.siege-glyph > :nth-child(4) { grid-area: 3 / 2; --dx: 0; --dy: -0.25rem; }
+.siege-glyph > :nth-child(5) { grid-area: 2 / 3; --dx: -0.25rem; --dy: 0; }
+.siege-glyph > span { animation: siege-close 2.4s ease-in infinite; }
+.siege-glyph > :nth-child(2) { animation-delay: 0.6s; }
+.siege-glyph > :nth-child(4) { animation-delay: 1.2s; }
+.siege-glyph > :nth-child(5) { animation-delay: 1.8s; }
+@keyframes siege-close { 0% { transform: translate(0, 0); opacity: 0.3; } 55% { opacity: 1; } 70% { transform: translate(var(--dx), var(--dy)); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+@keyframes siege-core { 50% { transform: scale(1.18); } }
