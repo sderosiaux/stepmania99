@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The wheel order against everything that points the wheel at a song from outside:
-// a shared link, the host of a battle room. Most played lists only the songs played.
+// a shared link, the host of a battle room. Most played lists only the songs played,
+// Favorites only the songs marked with F.
 
 const mp = vi.hoisted(() => ({
   room: null as object | null,
@@ -79,13 +80,16 @@ describe('song select: the wheel order', () => {
   let screen: SongSelectScreen | null = null;
 
   beforeEach(() => {
-    screen?.hide();
-    screen = null;
     localStorage.clear();
     document.body.innerHTML = '';
     mp.room = null;
     mp.host = false;
     mp.sent = [];
+  });
+
+  afterEach(() => {
+    screen?.hide();
+    screen = null;
   });
 
   it('G to Level and My level keeps the song; to Most played, the cursor goes to the most played', () => {
@@ -177,5 +181,120 @@ describe('song select: the wheel order', () => {
     expect([order(), on(screen)]).toEqual(['Pack', 'Alpha']);
     press('KeyG', 3);
     expect([order(), on(screen)]).toEqual(['Pack', 'Alpha']);
+  });
+});
+
+const FAV_KEY = 'sm99.favorites.v1';
+const marked = () => JSON.parse(localStorage.getItem(FAV_KEY) ?? '[]') as string[];
+const mark = (ids: string[]) => localStorage.setItem(FAV_KEY, JSON.stringify(ids));
+const key = (code: string, init: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { code, ...init }));
+const listed = () => document.querySelector('.search-count')!.textContent;
+const starred = () => [...document.querySelectorAll('.wheel-item.fav .wi-title')].map((e) => e.textContent!.replace('★', '')).sort();
+const favButton = () => document.querySelector('.detail [data-act="fav"]')!.getAttribute('aria-pressed');
+
+describe('song select: favorites', () => {
+  let screen: SongSelectScreen | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    mp.room = null;
+    mp.host = false;
+    mp.sent = [];
+  });
+
+  afterEach(() => {
+    screen?.hide();
+    screen = null;
+  });
+
+  it('F marks the song looked at, F again unmarks it: the star on the wheel and the button follow', () => {
+    screen = open();
+    press('ArrowDown');
+    press('KeyF');
+    expect([marked(), starred(), favButton()]).toEqual([['Bravo'], ['Bravo'], 'true']);
+    press('KeyF');
+    expect([marked(), starred(), favButton()]).toEqual([[], [], 'false']);
+  });
+
+  it('Ctrl+F and Cmd+F still go to the search', () => {
+    screen = open();
+    key('KeyF', { ctrlKey: true });
+    key('KeyF', { metaKey: true });
+    expect(document.activeElement).toBe(document.querySelector('.search input'));
+    expect(marked()).toEqual([]);
+  });
+
+  it('Favorites is offered once a song is marked, and Shift+G from by pack goes straight to it', () => {
+    screen = open();
+    press('KeyG', 3);
+    expect(order()).toBe('Pack');
+    press('ArrowDown', 2);
+    press('KeyF');
+    press('ArrowUp', 2);
+    key('KeyG', { shiftKey: true });
+    // Alpha is not one: the wheel opens on the first favorite
+    expect([order(), on(screen), listed()]).toEqual(['Favorites', 'Charlie', '1']);
+    expect(localStorage.getItem(SORT_KEY)).toBe('favorites');
+  });
+
+  it('to Favorites, the song looked at stays when it is one', () => {
+    mark(['Alpha', 'Charlie']);
+    screen = open();
+    press('ArrowDown', 2);
+    key('KeyG', { shiftKey: true });
+    expect([order(), on(screen), listed()]).toEqual(['Favorites', 'Charlie', '2']);
+  });
+
+  it('a song unmarked in Favorites stays listed so F can mark it back, and goes once back from a run', () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha', 'Charlie']);
+    screen = open();
+    expect([order(), on(screen), listed()]).toEqual(['Favorites', 'Alpha', '2']);
+    press('KeyF');
+    expect([on(screen), listed(), marked()]).toEqual(['Alpha', '2', ['Charlie']]);
+    press('KeyF');
+    expect(marked()).toEqual(['Charlie', 'Alpha']);
+    press('KeyF');
+    screen.hide();
+    screen.show(library, { ...DEFAULT_SETTINGS });
+    expect([order(), on(screen), listed()]).toEqual(['Favorites', 'Charlie', '1']);
+  });
+
+  it('a song marked on the results screen or in the jukebox is listed on the way back', () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha']);
+    screen = open();
+    screen.hide();
+    mark(['Alpha', 'Bravo']);
+    screen.show(library, { ...DEFAULT_SETTINGS });
+    expect([listed(), starred()]).toEqual(['2', ['Alpha', 'Bravo']]);
+  });
+
+  it('the last favorite unmarked elsewhere: a wheel left on Favorites opens by pack', () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha']);
+    screen = open();
+    screen.hide();
+    mark([]);
+    screen.show(library, { ...DEFAULT_SETTINGS });
+    expect([order(), listed()]).toEqual(['Pack', '3']);
+  });
+
+  it('a link to a song not marked opens it by pack; the saved order stays', () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha']);
+    screen = open();
+    expect(screen.focusSong('Charlie', 'Challenge')).toBe(true);
+    expect([order(), on(screen), screen.current?.meta.difficulty]).toEqual(['Pack', 'Charlie', 'Challenge']);
+    expect(localStorage.getItem(SORT_KEY)).toBe('favorites');
+  });
+
+  it('guest: F marks the host\'s song, the wheel stays on it', () => {
+    mp.room = {};
+    screen = open();
+    hostGoesTo('Charlie', 'Medium');
+    press('KeyF');
+    expect([marked(), on(screen)]).toEqual([['Charlie'], 'Charlie']);
   });
 });

@@ -1,12 +1,12 @@
 import type { Song, Chart, Settings, Difficulty } from '../types';
 import type { HostNavigationState } from '../types/multiplayer';
 import { closestChart, DIFFICULTY_ORDER, type SongEntry, type ChartMeta } from '../core/manifest';
-import { buildRows, findRow, groupOf, nextSort, parseQuery, rowAfterSortChange, usableSort, type Plays, type WheelRow, type WheelSort } from '../core/wheel';
+import { buildRows, findRow, groupOf, listsSong, nextSort, parseQuery, rowAfterSortChange, usableSort, type Plays, type WheelRow, type WheelSort } from '../core/wheel';
 import { loadSong, songDir, assetUrl } from '../core/loader';
 import { audio } from '../audio';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
 import { chartStats, type ChartStats } from './chart-stats';
-import { getBest, getLastRunErrors, getPlays, getWheelSort, setWheelSort } from './storage';
+import { getBest, getFavorites, getLastRunErrors, getPlays, getWheelSort, setWheelSort, toggleFavorite } from './storage';
 import { myLevels } from './my-levels';
 import type { PatternFeature } from '../core/patterns';
 import { escapeHtml, fitCanvas, toast } from './dom';
@@ -41,8 +41,10 @@ const SORT_LABELS: Record<WheelSort, { name: string; groups: string }> = {
   level: { name: 'Level', groups: 'level' },
   mine: { name: 'My level', groups: 'my level' },
   played: { name: 'Most played', groups: 'play count' },
+  favorites: { name: 'Favorites', groups: 'pack' },
 };
 const totalPlays = (p: Plays) => Object.values(p).reduce((n, s) => n + s.count, 0);
+const sameSongs = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
 const PREVIEW_DELAY_MS = 220;
 const TRAIT_LABELS: Record<PatternFeature, string> = {
   speed: 'speed',
@@ -73,6 +75,10 @@ export class SongSelectScreen {
   private sort: WheelSort = getWheelSort();
   /** Play counts the rows were ordered with */
   private plays: Plays = {};
+  /** Songs marked with F, as of now: the stars */
+  private favorites: ReadonlySet<string> = getFavorites();
+  /** The favorites the rows were listed with: a song unmarked in Favorites stays until the wheel is rebuilt, so F again marks it back */
+  private listedFavorites: ReadonlySet<string> = this.favorites;
   private query = '';
   private index = 0;
   private diff: Difficulty = 'Medium';
@@ -97,7 +103,7 @@ export class SongSelectScreen {
       <header class="select-top">
         <div class="logo" aria-label="Stepmania 99"><span>STEPMANIA</span><b>99</b></div>
         <label class="search"><kbd>/</kbd><input type="search" placeholder="Search · lv:12 · my:12" aria-label="Search songs" /><span class="search-count"></span></label>
-        <button class="sort-toggle" data-act="sort" title="Order the wheel by pack, level, my level or plays (Shift+G goes back)"><kbd>G</kbd><span>By</span><b></b></button>
+        <button class="sort-toggle" data-act="sort" title="Order the wheel by pack, level, my level, plays or favorites (Shift+G goes back)"><kbd>G</kbd><span>By</span><b></b></button>
         <div class="select-room"></div>
         <button class="btn btn-ghost" data-act="jukebox" title="Songs play themselves, shuffled from this list"><kbd>J</kbd> Jukebox</button>
         <button class="btn btn-ghost" data-act="mp"><kbd>M</kbd> Multiplayer</button>
@@ -161,20 +167,24 @@ export class SongSelectScreen {
   show(entries: SongEntry[], settings: Settings): void {
     this.settings = settings;
     const plays = getPlays();
+    // Marked or unmarked meanwhile, on the results screen or in the jukebox
+    this.favorites = getFavorites();
     let rebuild = false;
     if (entries !== this.source) {
       this.source = entries;
       this.all = [...entries].sort((a, b) => a.pack.localeCompare(b.pack) || a.title.localeCompare(b.title));
       rebuild = true;
     }
-    // Most played is only offered once a song of this library has been played (saved order, cleared history, another library)
-    const sort = usableSort(this.sort, plays, this.all);
+    // Most played is only offered once a song of this library has been played, Favorites once one is marked (saved order, cleared history, another library)
+    const sort = usableSort(this.sort, this.all, { plays, favorites: this.favorites });
     if (sort !== this.sort) {
       this.sort = sort;
       rebuild = true;
     }
     // Back from a run that counted: the song may move up
     if (this.sort === 'played' && totalPlays(plays) !== totalPlays(this.plays)) rebuild = true;
+    // A song unmarked before leaving goes, one marked elsewhere comes
+    if (this.sort === 'favorites' && !sameSongs(this.favorites, this.listedFavorites)) rebuild = true;
     if (rebuild) this.applySearch(this.query, false);
     this.visible = true;
     this.previewArmed = false;
@@ -230,7 +240,8 @@ export class SongSelectScreen {
     const keep = this.current;
     this.query = q;
     this.plays = getPlays();
-    this.list = buildRows(this.all, parseQuery(q), this.sort, this.plays, myLevelOf);
+    this.listedFavorites = this.favorites;
+    this.list = buildRows(this.all, parseQuery(q), this.sort, { plays: this.plays, favorites: this.favorites, myLevel: myLevelOf });
     const current = keep ? { songId: keep.entry.id, difficulty: keep.meta.difficulty } : null;
     this.index = sortChanged ? rowAfterSortChange(this.list, this.sort, current) : current ? Math.max(0, findRow(this.list, current.songId, current.difficulty)) : 0;
     this.followRow();
@@ -275,10 +286,12 @@ export class SongSelectScreen {
         this.changeDiff(1);
         break;
       case 'Slash':
+        this.focusSearch();
+        break;
       case 'KeyF':
-        if (e.code === 'KeyF' && !(e.ctrlKey || e.metaKey)) return;
-        this.searchInput.focus();
-        this.searchInput.select();
+        // Ctrl/Cmd+F searches, as in a browser
+        if (e.ctrlKey || e.metaKey) this.focusSearch();
+        else if (!e.repeat) this.markFavorite();
         break;
       case 'Enter':
         if (!e.repeat && solo) this.play(e.shiftKey);
@@ -314,6 +327,23 @@ export class SongSelectScreen {
     e.preventDefault();
   };
 
+  private focusSearch(): void {
+    this.searchInput.focus();
+    this.searchInput.select();
+  }
+
+  /** F: mark the song a favorite, or unmark it. Personal, so a guest can too: the cursor does not move */
+  private markFavorite(): void {
+    const cur = this.current;
+    if (!cur) return;
+    const on = toggleFavorite(cur.entry.id);
+    this.favorites = getFavorites();
+    audio.play1(on ? 'ui-select' : 'ui-back', { gain: 0.6 });
+    toast(on ? `★ "${cur.entry.title}" added to Favorites` : `"${cur.entry.title}" removed from Favorites`, 2200);
+    this.renderWheel();
+    this.renderFavorite();
+  }
+
   private move(delta: number): void {
     if (this.list.length === 0 || this.isGuest) return;
     const next = (((this.index + delta) % this.list.length) + this.list.length) % this.list.length;
@@ -332,7 +362,7 @@ export class SongSelectScreen {
   private jumpGroup(dir: number): void {
     const n = this.list.length;
     if (n === 0) return;
-    const groupAt = (i: number) => groupOf(this.list[((i % n) + n) % n]!, this.sort, this.plays, myLevelOf);
+    const groupAt = (i: number) => groupOf(this.list[((i % n) + n) % n]!, this.sort, { plays: this.plays, myLevel: myLevelOf });
     const cur = groupAt(this.index);
     let i = this.index;
     for (let k = 0; k < n && groupAt(i) === cur; k++) i += dir;
@@ -370,10 +400,10 @@ export class SongSelectScreen {
   private toggleSort(dir: number): void {
     // A guest's wheel stays on the host's song, whatever the order
     const hostSong = this.isGuest ? this.current : null;
-    this.sort = nextSort(this.sort, dir, getPlays(), this.all);
+    this.sort = nextSort(this.sort, dir, this.all, { plays: getPlays(), favorites: this.favorites });
     audio.play1('ui-change', { gain: 0.7 });
     this.applySearch(this.query, false, !hostSong);
-    // Most played may not list that song: locate() then goes back to by pack
+    // Most played or Favorites may not list that song: locate() then goes back to by pack
     if (hostSong) this.locate(hostSong.entry.id, hostSong.meta.difficulty);
     setWheelSort(this.sort);
     this.renderSort();
@@ -387,7 +417,7 @@ export class SongSelectScreen {
 
   /**
    * Focus a song's chart picked elsewhere (link, host, jukebox), at the browsing difficulty `d`.
-   * Most played does not list a song never played: the wheel goes back to by pack for it.
+   * Most played does not list a song never played, nor Favorites one not marked: the wheel goes back to by pack for it.
    * The search is dropped only when it hides the song or that chart.
    */
   private locate(id: string, d: Difficulty): boolean {
@@ -395,7 +425,7 @@ export class SongSelectScreen {
     if (!entry) return false;
     const target = closestChart(entry, d).difficulty;
     const hidden = () => !this.list.some((r) => r.entry === entry && (!r.chart || r.chart.difficulty === target));
-    if (hidden() && this.sort === 'played' && !this.plays[id]?.count) {
+    if (hidden() && !listsSong(this.sort, id, { plays: this.plays, favorites: this.favorites })) {
       // Not saved: the order the player chose comes back with the next session
       this.sort = 'pack';
       this.applySearch(this.query, false);
@@ -638,6 +668,7 @@ export class SongSelectScreen {
       el.style.opacity = String(Math.max(0, 1 - Math.abs(k) * 0.14));
       el.style.zIndex = String(100 - Math.abs(k));
       el.classList.toggle('active', k === 0);
+      el.classList.toggle('fav', this.favorites.has(row.entry.id));
       const meta = this.chartFor(row);
       const best = getBest(row.entry.id, meta.difficulty);
       const level = el.querySelector('.wi-level') as HTMLElement;
@@ -674,7 +705,7 @@ export class SongSelectScreen {
     el.className = 'wheel-item';
     el.innerHTML = `
       <span class="wi-pack">${plays ? `<b class="wi-plays">${plays} play${plays > 1 ? 's' : ''}</b> · ` : ''}${escapeHtml(entry.pack)}</span>
-      <span class="wi-title">${escapeHtml(entry.title)}</span>
+      <span class="wi-title"><i class="wi-fav" aria-label="Favorite">★</i>${escapeHtml(entry.title)}</span>
       <span class="wi-artist">${escapeHtml(entry.artist)}</span>
       <span class="wi-level"></span>
       <span class="wi-grade"></span>`;
@@ -748,6 +779,7 @@ export class SongSelectScreen {
              <button class="btn btn-ghost" data-act="practice"><kbd>S</kbd> Practice</button>
              <button class="btn btn-ghost" data-act="demo"><kbd>A</kbd> Autoplay</button>`}
         <button class="btn btn-ghost" data-act="link" title="Copy a link that opens this chart"><kbd>L</kbd> Share</button>
+        <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>F</kbd> <span class="fav-star"></span> Favorite</button>
       </div>`;
 
     el.querySelectorAll<HTMLButtonElement>('.rung:not(:disabled)').forEach((r) =>
@@ -757,6 +789,8 @@ export class SongSelectScreen {
     el.querySelector('[data-act="demo"]')?.addEventListener('click', () => this.play(true));
     el.querySelector('[data-act="link"]')?.addEventListener('click', () => void this.copyLink());
     el.querySelector('[data-act="practice"]')?.addEventListener('click', () => this.startPractice());
+    el.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
+    this.renderFavorite();
     this.bindRangeDrag(el.querySelector('.density-wrap') as HTMLElement);
 
     const key = `${entry.id}::${meta.difficulty}`;
@@ -773,6 +807,16 @@ export class SongSelectScreen {
         })
         .catch((e) => console.warn(e));
     }
+  }
+
+  private renderFavorite(): void {
+    const b = this.root.querySelector('.detail [data-act="fav"]');
+    const cur = this.current;
+    if (!b || !cur) return;
+    const on = this.favorites.has(cur.entry.id);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.fav-star')!.textContent = on ? '★' : '☆';
   }
 
   /** The personal level next to the chart's own, with the patterns behind it; while learning, how far along */

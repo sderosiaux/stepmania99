@@ -28,7 +28,7 @@ import { CalibrationScreen } from './ui/calibration';
 import { PadSetupScreen } from './ui/pad-setup';
 import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
-import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten } from './ui/storage';
+import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
 import { myLevels } from './ui/my-levels';
 import { stepOption } from './ui/options';
 import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from './multiplayer';
@@ -38,7 +38,7 @@ import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from
 // title → song select ⇄ gameplay → results, plus calibration.
 // ============================================================================
 
-const JUKEBOX_KEYS = '<span><kbd>←</kbd><kbd>→</kbd>Previous · Next</span><span><kbd>⌫</kbd>Not for me</span><span><kbd>U</kbd>Undo</span><span><kbd>Esc</kbd>Exit</span>';
+const JUKEBOX_KEYS = '<span><kbd>←</kbd><kbd>→</kbd>Previous · Next</span><span><kbd>⌫</kbd>Not for me</span><span><kbd>U</kbd>Undo</span><span><kbd>F</kbd>Favorite</span><span><kbd>Esc</kbd>Exit</span>';
 /** Songs in a row that fail to load before the jukebox gives up */
 const JUKEBOX_MAX_FAILURES = 5;
 /** Hold Tab: menus run this many times faster, StepMania's fast-forward */
@@ -269,7 +269,7 @@ class App {
   }
 
   // --------------------------------------------------------------------------
-  // Jukebox: autoplay runs back to back; ⌫ drops a song for good (persisted)
+  // Jukebox: autoplay runs back to back; ⌫ drops a song for good, F keeps it (persisted)
   // --------------------------------------------------------------------------
 
   private startJukebox(entries: SongEntry[], difficulty: Difficulty): void {
@@ -311,6 +311,15 @@ class App {
     this.jukeboxPlay(j.box.playNow(back));
   }
 
+  /** F: a song worth finding again, listed in song select by Favorites */
+  private jukeboxFavorite(): void {
+    const cur = this.jukebox?.box.current;
+    if (!cur) return;
+    const on = toggleFavorite(cur.id);
+    toast(on ? `★ "${cur.title}" added to Favorites` : `"${cur.title}" removed from Favorites`, 2200);
+    audio.play1(on ? 'ui-select' : 'ui-back', { gain: 0.6 });
+  }
+
   /** Jukebox controls; false for any other key (V, Enter on pause… keep working) */
   private onJukeboxKey(code: string): boolean {
     switch (code) {
@@ -329,6 +338,9 @@ class App {
       }
       case 'KeyU':
         this.jukeboxUndo();
+        return true;
+      case 'KeyF':
+        this.jukeboxFavorite();
         return true;
       case 'Escape':
         this.exitJukebox();

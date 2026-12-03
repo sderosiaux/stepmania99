@@ -5,7 +5,7 @@ import type { RunLog } from '../core/my-level';
 import { parsePadMapping } from '../input/pad-mapping';
 
 // ============================================================================
-// localStorage persistence: settings and personal bests.
+// localStorage persistence: settings, personal bests, plays, favorites.
 // Unknown/old fields are dropped; missing ones fall back to defaults.
 // ============================================================================
 
@@ -208,4 +208,26 @@ export function setForgotten(songId: string, forgotten: boolean): void {
   if (forgotten) ids.add(songId);
   else ids.delete(songId);
   localStorage.setItem(FORGOTTEN_KEY, JSON.stringify([...ids]));
+}
+
+const FAVORITES_KEY = 'sm99.favorites.v1';
+
+/** Songs marked with F, to find again among the others: kept per song id, like the play counts */
+export function getFavorites(): Set<string> {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]');
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Marks the song a favorite, or unmarks it; returns whether it now is one */
+export function toggleFavorite(songId: string): boolean {
+  const ids = getFavorites();
+  const on = !ids.has(songId);
+  if (on) ids.add(songId);
+  else ids.delete(songId);
+  localStorage.setItem(FAVORITES_KEY, JSON.stringify([...ids]));
+  return on;
 }

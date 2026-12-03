@@ -88,6 +88,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 .btn-primary:hover:not(:disabled) { box-shadow: 0 8px 32px -4px var(--accent-magenta); background: linear-gradient(135deg, var(--accent-magenta), var(--accent-violet)); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
 .btn-ghost:hover:not(:disabled) { color: var(--text-primary); background: rgba(255, 255, 255, 0.06); border-color: transparent; }
+/* Song select and results: the song is a favorite */
+.fav-toggle.on, .fav-toggle.on .fav-star { color: var(--accent-gold); }
 .chip {
   font: 600 0.7rem var(--font-ui);
   color: var(--text-secondary);

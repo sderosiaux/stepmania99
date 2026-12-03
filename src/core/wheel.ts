@@ -8,11 +8,15 @@ import { DIFFICULTY_ORDER, type ChartMeta, type SongEntry } from './manifest';
 // community packs the difficulty name says little ("Hard" runs from 4 to 25), the level does.
 // "My level" is the personal scale (my-level.ts): same rows, ordered and filtered by it.
 // "Most played" lists only songs played at least once, most played first.
+// "Favorites" lists only the songs marked with F, in pack order: last of the
+// cycle, so Shift+G from by pack lands on it.
 // ============================================================================
 
-export type WheelSort = 'pack' | 'level' | 'mine' | 'played';
+export type WheelSort = 'pack' | 'level' | 'mine' | 'played' | 'favorites';
 /** The order G cycles through */
-export const WHEEL_SORTS: readonly WheelSort[] = ['pack', 'level', 'mine', 'played'];
+export const WHEEL_SORTS: readonly WheelSort[] = ['pack', 'level', 'mine', 'played', 'favorites'];
+/** The orders that list some songs only: offered once they would list one */
+const SELECTIVE: readonly WheelSort[] = ['played', 'favorites'];
 
 /** A chart's personal level; undefined while there is none (too few runs, chart not analysed) */
 export type MyLevelOf = (songId: string, difficulty: Difficulty) => number | undefined;
@@ -26,6 +30,21 @@ export interface PlayStat {
 
 /** Plays per song id */
 export type Plays = Readonly<Record<string, PlayStat>>;
+
+/** What the wheel knows of the player; whatever is left out counts as none */
+export interface Personal {
+  plays?: Plays;
+  /** Song ids marked with F */
+  favorites?: ReadonlySet<string>;
+  myLevel?: MyLevelOf;
+}
+
+/** Whether the order lists the song: Most played and Favorites leave some out */
+export function listsSong(sort: WheelSort, songId: string, p: Personal = {}): boolean {
+  if (sort === 'played') return (p.plays?.[songId]?.count ?? 0) > 0;
+  if (sort === 'favorites') return p.favorites?.has(songId) ?? false;
+  return true;
+}
 
 export interface WheelRow {
   /** Stable across rebuilds: the song id, plus the difficulty when the row is one chart */
@@ -91,8 +110,9 @@ const playableCharts = (e: SongEntry): ChartMeta[] => e.charts.filter((c, i, all
 const order = (d: Difficulty) => DIFFICULTY_ORDER.indexOf(d);
 
 /** Wheel rows from songs already in pack/title order */
-export function buildRows(songs: readonly SongEntry[], query: WheelQuery, sort: WheelSort, plays: Plays = {}, myLevel: MyLevelOf = noMyLevel): WheelRow[] {
-  const found = songs.filter((e) => matchesText(e, query.terms));
+export function buildRows(songs: readonly SongEntry[], query: WheelQuery, sort: WheelSort, p: Personal = {}): WheelRow[] {
+  const { plays = {}, myLevel = noMyLevel } = p;
+  const found = songs.filter((e) => matchesText(e, query.terms) && listsSong(sort, e.id, p));
   const { level, mine } = query;
   const byChart = sort === 'level' || sort === 'mine' || !!level || !!mine;
   const keeps = (entry: SongEntry, c: ChartMeta): boolean => {
@@ -110,10 +130,10 @@ export function buildRows(songs: readonly SongEntry[], query: WheelQuery, sort: 
       )
     : found.map((entry) => ({ key: entry.id, entry, chart: null }));
   if (sort === 'played') {
-    // Only songs played at least once; most played first, the latest first among equals
+    // Most played first, the latest first among equals
     const count = (r: WheelRow) => plays[r.entry.id]?.count ?? 0;
     const last = (r: WheelRow) => plays[r.entry.id]?.last ?? 0;
-    return rows.filter((r) => count(r) > 0).sort((a, b) => count(b) - count(a) || last(b) - last(a));
+    rows.sort((a, b) => count(b) - count(a) || last(b) - last(a));
   } else if (sort === 'level' || sort === 'mine') {
     // Until a chart has a personal level, its own level stands in: the wheel stays ordered
     const value = (r: WheelRow) => (sort === 'mine' ? (myLevel(r.entry.id, r.chart!.difficulty) ?? r.chart!.level) : r.chart!.level);
@@ -128,40 +148,42 @@ export function buildRows(songs: readonly SongEntry[], query: WheelQuery, sort: 
   return rows;
 }
 
-/** What PgUp/PgDn jump between: packs, levels, or play counts */
-export function groupOf(row: WheelRow, sort: WheelSort, plays: Plays = {}, myLevel: MyLevelOf = noMyLevel): string | number {
+/** What PgUp/PgDn jump between: packs (Favorites too), levels, or play counts */
+export function groupOf(row: WheelRow, sort: WheelSort, p: Personal = {}): string | number {
+  const { plays = {}, myLevel = noMyLevel } = p;
   if (sort === 'played') return plays[row.entry.id]?.count ?? 0;
   if (sort === 'mine' && row.chart) return Math.round(myLevel(row.entry.id, row.chart.difficulty) ?? row.chart.level);
   return sort === 'level' && row.chart ? row.chart.level : row.entry.pack;
 }
 
 /**
- * The orders G cycles through: Most played only once a song of this library has been played.
- * Counts are kept per song id and outlive the songs: those of a pack since removed do not count.
+ * The orders G cycles through: Most played only once a song of this library has been played,
+ * Favorites once one is marked. Both are kept per song id and outlive the songs: those of a pack
+ * since removed do not count.
  */
-export function availableSorts(plays: Plays, songs: readonly SongEntry[]): WheelSort[] {
-  const played = songs.some((s) => (plays[s.id]?.count ?? 0) > 0);
-  return WHEEL_SORTS.filter((s) => s !== 'played' || played);
+export function availableSorts(songs: readonly SongEntry[], p: Personal = {}): WheelSort[] {
+  return WHEEL_SORTS.filter((s) => !SELECTIVE.includes(s) || songs.some((e) => listsSong(s, e.id, p)));
 }
 
 /** The next order G (dir 1) or Shift+G (dir -1) switches to. An order no longer offered starts from the first */
-export function nextSort(current: WheelSort, dir: number, plays: Plays, songs: readonly SongEntry[]): WheelSort {
-  const sorts = availableSorts(plays, songs);
+export function nextSort(current: WheelSort, dir: number, songs: readonly SongEntry[], p: Personal = {}): WheelSort {
+  const sorts = availableSorts(songs, p);
   const i = sorts.indexOf(current);
   if (i < 0) return sorts[0]!;
   const n = sorts.length;
   return sorts[(i + dir + n) % n]!;
 }
 
-/** The saved order, unless it is no longer offered (Most played with nothing played): then by pack */
-export function usableSort(sort: WheelSort, plays: Plays, songs: readonly SongEntry[]): WheelSort {
-  return availableSorts(plays, songs).includes(sort) ? sort : 'pack';
+/** The saved order, unless it is no longer offered (Most played with nothing played, no favorite left): then by pack */
+export function usableSort(sort: WheelSort, songs: readonly SongEntry[], p: Personal = {}): WheelSort {
+  return availableSorts(songs, p).includes(sort) ? sort : 'pack';
 }
 
 /**
  * Where the cursor lands after switching the wheel order. Most played is a ranking opened for its
  * top: the cursor goes to the most played song. The other orders keep the song being looked at:
  * by level, its neighbours are the charts of the same level, which is what the player switched for.
+ * Favorites keeps it when it is one, else opens on its top.
  */
 export function rowAfterSortChange(rows: readonly WheelRow[], sort: WheelSort, current: { songId: string; difficulty: Difficulty } | null): number {
   if (sort === 'played' || !current) return 0;
