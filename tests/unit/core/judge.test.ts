@@ -216,6 +216,108 @@ describe('score', () => {
   });
 });
 
+describe('score rules (the arcade Run cards)', () => {
+  type Grade = 'marvelous' | 'perfect' | 'great' | 'good' | 'boo' | 'miss';
+  const tap = (grade: Grade): JudgeEvent => ({ kind: 'tap', note: note(0, 0), grade, offset: 0, time: 0 });
+  const hold = (grade: 'ok' | 'ng'): JudgeEvent => ({ kind: 'hold', note: note(0, 0, 'hold', 1), grade, time: 0 });
+  const mine: JudgeEvent = { kind: 'mine', note: note(0, 0, 'mine'), time: 0 };
+  const play = (s: ReturnType<typeof createScoreState>, events: JudgeEvent[]) => events.reduce((acc, e) => applyEvent(acc, e), s);
+  const mixed = (): JudgeEvent[] => [tap('marvelous'), tap('perfect'), tap('great'), tap('good'), tap('boo'), tap('miss'), hold('ok'), hold('ng'), mine, tap('marvelous')];
+
+  it('without rules the state is the plain one, with no rule fields', () => {
+    const s = createScoreState(10, 1, 40);
+    expect('rules' in s).toBe(false);
+    expect('shields' in s).toBe(false);
+    expect(play(s, mixed())).toMatchObject({ life: 40 + 1 + 1 + 0.5 + 0 - 5 - 10 + 1 - 8 - 10 + 1, combo: 1, maxCombo: 3 });
+  });
+
+  it('an empty rule set plays exactly like no rules', () => {
+    const plain = play(createScoreState(10, 1), mixed());
+    const ruled = play(createScoreState(10, 1, undefined, {}), mixed());
+    expect({ ...ruled, rules: undefined, shields: undefined }).toEqual({ ...plain, rules: undefined, shields: undefined });
+    expect(ruled.shields).toBe(0);
+  });
+
+  it('Glass: only Perfect and better keep the combo', () => {
+    const s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), [tap('marvelous'), tap('perfect'), tap('great')]);
+    expect(s.combo).toBe(0);
+    expect(s.maxCombo).toBe(2);
+    expect(s.life).toBe(52.5);
+  });
+
+  it('Steady Hands: Good keeps the combo and costs no life', () => {
+    const s = play(createScoreState(10, 0, 50, { comboFrom: 'good' }), [tap('great'), tap('good'), tap('marvelous')]);
+    expect(s.combo).toBe(3);
+    expect(s.life).toBe(51.5);
+    expect(play(createScoreState(10, 0, 50, { comboFrom: 'good' }), [tap('boo')]).combo).toBe(0);
+  });
+
+  it('Shield: a miss or a boo costs no life and keeps the combo, one charge each', () => {
+    let s = play(createScoreState(10, 0, 50, { shields: 2 }), [tap('marvelous'), tap('marvelous')]);
+    s = applyEvent(s, tap('miss'));
+    expect(s).toMatchObject({ life: 52, combo: 2, shields: 1 });
+    expect(s.counts.miss).toBe(1);
+    s = applyEvent(s, tap('boo'));
+    expect(s).toMatchObject({ life: 52, combo: 2, shields: 0 });
+    s = applyEvent(s, tap('miss'));
+    expect(s).toMatchObject({ life: 42, combo: 0, shields: 0 });
+  });
+
+  it('Shield leaves a Good, a freeze NG and a mine alone', () => {
+    const s = play(createScoreState(10, 1, 50, { shields: 3 }), [tap('marvelous'), tap('good'), hold('ng'), mine]);
+    expect(s).toMatchObject({ shields: 3, combo: 0, life: 51 - 8 - 10 });
+  });
+
+  it('Shield with Glass: the charges absorb the Greats Glass breaks, the combo goes on', () => {
+    let s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect', shields: 1 }), [tap('marvelous'), tap('great')]);
+    expect(s).toMatchObject({ combo: 2, shields: 0, life: 51.5 });
+    s = applyEvent(s, tap('great'));
+    expect(s.combo).toBe(0);
+  });
+
+  it('Steady Hands beats Glass: no charge is spent on a Great or a Good', () => {
+    const s = play(createScoreState(10, 0, 50, { comboFrom: 'good', shields: 1 }), [tap('great'), tap('good')]);
+    expect(s).toMatchObject({ combo: 2, shields: 1 });
+  });
+
+  it('No Regen: no judgment gives life, losses stay', () => {
+    const s = play(createScoreState(10, 2, 50, { noRegen: true }), [tap('marvelous'), tap('perfect'), tap('great'), hold('ok'), tap('boo'), hold('ng')]);
+    expect(s.life).toBe(50 - 5 - 8);
+  });
+
+  it('Vampire: Marvelous gives double, a miss costs double', () => {
+    expect(play(createScoreState(10, 0, 50, { vampire: true }), [tap('marvelous'), tap('perfect')]).life).toBe(53);
+    expect(play(createScoreState(10, 0, 50, { vampire: true }), [tap('miss'), tap('boo')]).life).toBe(25);
+  });
+
+  it('No Regen with Vampire: the Marvelous is the only life source', () => {
+    const s = play(createScoreState(10, 1, 50, { noRegen: true, vampire: true }), [tap('marvelous'), tap('perfect'), tap('great'), hold('ok'), tap('marvelous')]);
+    expect(s.life).toBe(54);
+  });
+
+  it('Vampire with a Shield: the doubled miss is absorbed too', () => {
+    expect(applyEvent(createScoreState(10, 0, 50, { vampire: true, shields: 1 }), tap('miss')).life).toBe(50);
+  });
+
+  it('Clean Sweep: every 50 combo gives +5 life, freezes included', () => {
+    let s = createScoreState(200, 1, 20, { comboHeal: { every: 50, life: 5 }, noRegen: true });
+    for (let i = 0; i < 49; i++) s = applyEvent(s, tap('marvelous'));
+    expect(s.life).toBe(20);
+    s = applyEvent(s, hold('ok'));
+    expect(s).toMatchObject({ combo: 50, life: 25 });
+    for (let i = 0; i < 50; i++) s = applyEvent(s, tap('great'));
+    expect(s.life).toBe(30);
+  });
+
+  it('a rule set can still fail the chart', () => {
+    let s = createScoreState(10, 0, 30, { vampire: true, shields: 1 });
+    s = play(s, [tap('miss'), tap('miss')]);
+    expect(s).toMatchObject({ life: 10, failed: false });
+    s = applyEvent(s, tap('miss'));
+    expect(s.failed).toBe(true);
+  });
+});
+
 describe('JudgeEngine at a music rate', () => {
   it('keeps windows in real time and reports real-ms offsets', () => {
     // At 0.5x, 20 ms of song time is 40 ms of real time: a Perfect, not a Marvelous

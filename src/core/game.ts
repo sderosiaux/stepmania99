@@ -1,8 +1,8 @@
-import type { Song, Chart, Note, Settings, ResultsData, Direction, DirectionStats, HitSample, ErrorMark } from '../types';
+import type { Song, Chart, Note, Settings, ResultsData, Direction, DirectionStats, HitSample, ErrorMark, NoteVisibility } from '../types';
 import { DIRECTIONS } from '../types';
 import { audio, type SfxId } from '../audio';
 import { assetUrl } from './loader';
-import { applyChartMods } from './modifiers';
+import { applyChartMods, type ChartMods } from './modifiers';
 import { input } from '../input';
 import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
@@ -22,6 +22,7 @@ import {
   judgedFraction,
   lostPoints,
   referenceLoss,
+  type ScoreRules,
   type ScoreState,
 } from './score';
 import { multiplayerGameManager } from '../multiplayer/game-manager';
@@ -69,6 +70,15 @@ export interface GameOptions {
   /** Pacemaker reference: personal-best loss curve, or null to pace against `paceTarget` */
   paceCurve?: number[] | null;
   paceTarget?: { label: string; percentage: number };
+  // Arcade Run's cards (src/arcade/run/cards.ts). Absent, the chart plays by the normal rules
+  /** Life and combo rules: shields, Glass, Steady Hands, No Regen, Vampire, Clean Sweep */
+  rules?: ScoreRules;
+  /** Where notes are drawn on the field: Sudden, Hidden */
+  visibility?: NoteVisibility;
+  /** Mines out whatever the player's No mines setting says (Clean Sweep) */
+  removeMines?: boolean;
+  /** A shield charge was just used; `left` remain */
+  onShield?: (left: number) => void;
 }
 
 /** resuming = frozen field with a 3-2-1 countdown, then play from the exact pause point */
@@ -135,8 +145,8 @@ export class GameController {
     const p = opts.practice;
     /** The part of the chart played: a practice loop or an arcade section */
     const range = p ?? opts.section;
-    // Every battle player gets the same chart
-    const mods = applyChartMods(chart.notes, opts.multiplayer || opts.asWritten ? { noHands: false, noMines: false } : this.settings, range);
+    // Every battle player gets the same chart; an arcade chart may be played as written (Ramp) or lose its mines (Run)
+    const mods = applyChartMods(chart.notes, chartModsFor(this.settings, opts), range);
     this.handsRemoved = mods.handsRemoved;
     this.minesRemoved = mods.minesRemoved;
     this.notes = mods.notes;
@@ -226,7 +236,7 @@ export class GameController {
   private resetRun(): void {
     this.judge = new JudgeEngine(this.notes, this.rate);
     const totals = chartTotals({ notes: this.notes });
-    this.score = createScoreState(totals.steps, totals.freezes, this.opts.initialLife);
+    this.score = createScoreState(totals.steps, totals.freezes, this.opts.initialLife, this.opts.rules);
     this.autoIdx = 0;
     this.assistIdx = 0;
     this.offsets = [];
@@ -423,6 +433,7 @@ export class GameController {
     for (const e of events) {
       const prev = this.score;
       this.score = applyEvent(this.score, e, canFail);
+      if ((this.score.shields ?? 0) < (prev.shields ?? 0)) this.opts.onShield?.(this.score.shields ?? 0);
       this.lifeHistory.push({ time: e.time, life: this.score.life });
       this.sampleCurve();
       const lane = e.note.lane;
@@ -594,6 +605,7 @@ export class GameController {
       runtime: (n: Note) => this.judge.get(n),
       held: [0, 1, 2, 3].map((l) => this.judge.isHeld(l)),
       combo: this.score.combo,
+      ...(this.opts.visibility ? { visibility: this.opts.visibility } : {}),
     });
     const first = this.notes[0]?.time ?? 0;
     const last = this.lastNoteEnd();
@@ -656,8 +668,18 @@ export class GameController {
       directionStats,
       autoplay: this.opts.autoplay,
       handsRemoved: this.handsRemoved,
+      ...(s.rules ? { shieldsLeft: s.shields ?? 0 } : {}),
     };
   }
+}
+
+/** The player's No hands / No mines, except in battles (every player gets the same chart); a Run card may force No mines */
+export function chartModsFor(settings: Pick<Settings, 'noHands' | 'noMines'>, opts: Pick<GameOptions, 'multiplayer' | 'asWritten' | 'removeMines'>): ChartMods {
+  if (opts.multiplayer) return { noHands: false, noMines: false };
+  const removeMines = opts.removeMines === true;
+  // As written: the player's comfort options stay out; what the game itself asks for still applies
+  if (opts.asWritten) return { noHands: false, noMines: removeMines };
+  return { noHands: settings.noHands, noMines: settings.noMines || removeMines };
 }
 
 /** Row times holding 2+ playable notes (jumps, hands, quads) */

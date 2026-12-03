@@ -76,6 +76,23 @@ export function submitScore(songId: string, difficulty: string, record: ScoreRec
   return true;
 }
 
+const LETTER_GRADES: readonly string[] = ['AAAA', 'AAA', 'AA', 'A', 'B', 'C', 'D', 'E'] satisfies readonly LetterGrade[];
+
+/**
+ * Every record of the score book with its chart, read only (the arcade Run's comfort level reads the
+ * clears). A key without `::` or a record without a known grade, a score and a date is left out.
+ */
+export function scoreRecords(): { songId: string; difficulty: string; record: ScoreRecord }[] {
+  const book: unknown = readScores();
+  if (typeof book !== 'object' || book === null || Array.isArray(book)) return [];
+  return Object.entries(book as Record<string, unknown>).flatMap(([k, r]) => {
+    const at = k.lastIndexOf('::');
+    const rec = r as Partial<ScoreRecord> | null;
+    const ok = at > 0 && typeof rec === 'object' && rec !== null && LETTER_GRADES.includes(rec.grade as string) && Number.isFinite(rec.score) && Number.isFinite(rec.date);
+    return ok ? [{ songId: k.slice(0, at), difficulty: k.slice(at + 2), record: rec as ScoreRecord }] : [];
+  });
+}
+
 type LastRuns = Record<string, { errors: ErrorMark[]; date: number }>;
 
 const readLastRuns = (): LastRuns => {

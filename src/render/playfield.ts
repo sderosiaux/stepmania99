@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Note, JudgmentGrade, Perspective, ReceptorStyle } from '../types';
+import type { Note, JudgmentGrade, NoteVisibility, Perspective, ReceptorStyle } from '../types';
 import { RECEPTOR_STYLES } from '../types';
 import type { NoteRuntime } from '../core/judge';
 import { NIGHT, NIGHT_NOTE_BODY, NIGHT_NOTE_DARK, THEME, type Palette } from './theme';
@@ -13,6 +13,9 @@ import { NIGHT, NIGHT_NOTE_BODY, NIGHT_NOTE_DARK, THEME, type Palette } from './
 //
 // Free mode (reflex drill): no lanes, no receptors, nothing scrolls; arrows
 // stand anywhere on the plane (updateFree), with the same look and effects.
+//
+// An arcade Run card can hide part of the field (Sudden, Hidden: the frame's
+// `visibility`); without it every note is drawn, as always.
 // ============================================================================
 
 export const LANE_SPACING = 1.12;
@@ -333,6 +336,16 @@ export interface PlayfieldFrame {
   runtime: (n: Note) => NoteRuntime;
   held: boolean[];
   combo: number;
+  /** Arcade Run: where notes are drawn (Sudden, Hidden); absent, everywhere */
+  visibility?: NoteVisibility;
+}
+
+/** Distances from the receptors, in field units, between which notes are drawn: everything without `v` */
+export function visibleRange(maxDistance: number, v: NoteVisibility | undefined): { near: number; far: number } {
+  return {
+    near: v?.vanishAt !== undefined ? v.vanishAt * maxDistance : -Infinity,
+    far: v?.appearAt !== undefined ? v.appearAt * maxDistance : Infinity,
+  };
 }
 
 /** Free mode: an arrow standing at (x, y) on the plane, pointing and colored as its lane */
@@ -758,6 +771,7 @@ export class Playfield {
     let m = 0;
     let h = 0;
     const activeHoldLanes = [false, false, false, false];
+    const { near, far } = visibleRange(this.maxDistance, f.visibility);
     for (const note of f.notes) {
       const d = ((note.time - f.songTime) / 1000 / f.rate) * speed;
       const isLong = note.type === 'hold' || note.type === 'roll';
@@ -767,7 +781,7 @@ export class Playfield {
       const rt = f.runtime(note);
 
       if (note.type === 'mine') {
-        if (rt.resolved || m >= 128) continue;
+        if (rt.resolved || m >= 128 || d < near || d > far) continue;
         this.tmpQ.setFromEuler(new THREE.Euler(f.time * 1.3, f.time * 2.1, 0));
         this.tmpM.compose(this.tmpV.set(LANE_X[note.lane]!, this.dir * d, 0.1), this.tmpQ, this.tmpS.setScalar(1 + 0.1 * pulse));
         this.mines.setMatrixAt(m++, this.tmpM);
@@ -781,8 +795,9 @@ export class Playfield {
         const hr = rt.hold!;
         const active = hr.active && !hr.result;
         if (hr.result === 'ok') continue;
-        const startD = active ? Math.max(0, d) : d;
-        const len = Math.max(0, tailD - startD);
+        // The body between its head and its tail, minus what Sudden / Hidden hide
+        const startD = Math.max(active ? Math.max(0, d) : d, near);
+        const len = Math.max(0, Math.min(tailD, far) - startD);
         if (len > 0.001) {
           const hv = this.holdPool[h++]!;
           hv.mesh.visible = true;
@@ -812,6 +827,7 @@ export class Playfield {
 
       if (n >= MAX_NOTES) continue;
       const headD = isLong && rt.hold!.active ? Math.max(0, d) : d;
+      if (headD < near || headD > far) continue;
       this.tmpM.compose(this.tmpV.set(LANE_X[note.lane]!, this.dir * headD, 0.15), this.laneQ[note.lane]!, this.tmpS.setScalar(1));
       this.notes.setMatrixAt(n, this.tmpM);
       this.tmpM.compose(this.tmpV.set(LANE_X[note.lane]!, this.dir * headD, 0.0), this.laneQ[note.lane]!, this.tmpS.setScalar(1));
