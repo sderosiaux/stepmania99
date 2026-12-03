@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { parseSimfile } from '../../../../src/parser/simfile';
 import { buildTimingData, type TimingData } from '../../../../src/core/timing-data';
@@ -45,10 +45,16 @@ export function measure(n: number, row: (i: number) => string | null): string {
 
 const SONGS = path.resolve(__dirname, '../../../../public/songs');
 
+/**
+ * The tracked simfiles only. A local checkout often links whole packs into public/songs (symlinks to a
+ * StepMania install): they differ from machine to machine, and some don't parse.
+ */
 function simfiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const p = path.join(dir, name);
-    if (statSync(p).isDirectory()) return simfiles(p);
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) return [];
+    if (st.isDirectory()) return simfiles(p);
     return name.endsWith('.sm') ? [p] : [];
   });
 }
