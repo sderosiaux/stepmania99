@@ -31,7 +31,7 @@ A mosaic of nine tiles in the desktop app and the web build. Each tile is a shor
 ## A3. Design principles
 
 1. **One rule per game, learnable in one try.** The intro card explains the rule in two sentences at most. If a game needs a third sentence, the rule is wrong.
-2. **The arrows keep their meaning.** ← ↓ ↑ → are always the same keys (arrows or S D K L, a dance pad too), always in that left-to-right order, always in their lane colors (pink, cyan, green, orange). A game may place them differently (Siege puts them on four sides, Vision on a ring) but the direction of a key never contradicts the side of the screen where its target is.
+2. **The arrows keep their meaning.** ← ↓ ↑ → are always the same keys (arrows or S D K L, a dance pad too), always in that left-to-right order, always in their lane colors (pink, cyan, green, orange). A game may place them differently (Siege puts them on four sides, Vision on a ring) but the direction of a key never contradicts the side of the screen where its target is. The one exception is designed: Split's Swap (B8), announced a bar ahead, is the arcade's only rule inversion.
 3. **Under two minutes per attempt, except the three long games.** Reflex, Vision, Tempo, Memory, Ramp and a Split track fit a coffee break. Run, Siege and Words are the long sessions (5 to 15 minutes).
 4. **Every number has a history.** Each finished attempt is kept with its date and time. Instruments show by time of day; ladders show the best and the last runs; progression games show unlocks.
 5. **Measurement games never lie about time.** A reaction is measured from the frame that drew the stimulus to the event timestamp of the press. A rhythm tap is measured on the audio clock with the player's calibrated offset. No game may time anything with `setTimeout` or with the frame a press was processed in.
@@ -518,7 +518,7 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 1. Never time a stimulus or a press with timers or processing time: frame timestamps for visual stimuli, the audio clock for anything on a beat, event timestamps for presses.
 2. Never write to song records, play counts, the run log or personal levels from the arcade.
 3. Never change a game's protocol without a new storage key.
-4. Never let a key's direction contradict the side of the screen where its target is.
+4. Never let a key's direction contradict the side of the screen where its target is, except during Split's announced Swap.
 5. Never leave objects on the stage or listeners on the window after leaving a game.
 6. Every game ships with tests for its rules and its saved-data checks.
 
