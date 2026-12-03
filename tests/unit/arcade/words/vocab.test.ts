@@ -83,6 +83,23 @@ describe('words vocabulary', () => {
     expect(bad.map((e) => e.id)).toEqual([]);
   });
 
+  // A card shows only the bare word (en[0] or fr[0]): when two entries show the same word,
+  // the player cannot tell which sense is meant, so both must accept the same answers.
+  it('entries that show the same word accept the same answers', () => {
+    const bad: string[] = [];
+    const check = (shown: (e: Entry) => string, answers: 'en' | 'fr') => {
+      const groups = new Map<string, Entry[]>();
+      for (const e of entries) groups.set(shown(e), [...(groups.get(shown(e)) ?? []), e]);
+      for (const [word, group] of groups) {
+        const sets = group.map((e) => [...new Set(strings(e, answers).map((a) => a.toLowerCase()))].sort().join('|'));
+        if (new Set(sets).size > 1) bad.push(`${word}: ${group.map((e) => String(e.id)).join(', ')}`);
+      }
+    };
+    check((e) => (strings(e, 'en')[0] ?? '').toLowerCase(), 'fr');
+    check((e) => strings(e, 'fr')[0] ?? '', 'en');
+    expect(bad).toEqual([]);
+  });
+
   it('no French noun answer starts with an article', () => {
     const bad = entries.filter((e) => e.pos === 'noun' && strings(e, 'fr').some((a) => ARTICLES.some((art) => a.startsWith(art))));
     expect(bad.map((e) => e.id)).toEqual([]);
