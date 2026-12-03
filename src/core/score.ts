@@ -7,9 +7,31 @@ import type { JudgeEvent } from './judge';
 //
 // Every non-mine note is one "step"; every hold/roll is additionally one
 // "freeze" judged OK/NG (DDR model). Percentage = weighted steps + OK freezes.
+// Optional ScoreRules (the arcade Run's cards) change life and combo only:
+// the judgments, the percentage and the score stay those of the normal game.
 // ============================================================================
 
-const INITIAL_LIFE = 50;
+export const INITIAL_LIFE = 50;
+
+/**
+ * Changes to the life and combo rules for one chart: the arcade Run's cards (src/arcade/run/cards.ts).
+ * Every field is optional; a state created without rules plays by the rules above, unchanged.
+ */
+export interface ScoreRules {
+  /** The lowest tap grade that keeps the combo, instead of Great (Glass: 'perfect', Steady Hands: 'good') */
+  comboFrom?: Exclude<JudgmentGrade, 'boo' | 'miss'>;
+  /**
+   * Shield charges at the start. A charge absorbs the next miss or boo, or a tap that breaks the combo
+   * only because `comboFrom` is stricter than Great: no life lost, combo kept.
+   */
+  shields?: number;
+  /** No Regen: taps and freezes no longer give life (losses stay) */
+  noRegen?: boolean;
+  /** Vampire: a Marvelous gives double life, under noRegen too; a miss costs double */
+  vampire?: boolean;
+  /** Clean Sweep: every `every` combo gives `life` */
+  comboHeal?: { every: number; life: number };
+}
 
 export interface ScoreState {
   readonly totalSteps: number;
@@ -22,6 +44,10 @@ export interface ScoreState {
   readonly life: number;
   readonly failed: boolean;
   readonly exScore: number;
+  /** Present only when the chart is played with rules */
+  readonly rules?: ScoreRules;
+  /** Shield charges left (with rules) */
+  readonly shields?: number;
 }
 
 export function chartTotals(chart: Pick<Chart, 'notes'>): { steps: number; freezes: number } {
@@ -35,9 +61,9 @@ export function chartTotals(chart: Pick<Chart, 'notes'>): { steps: number; freez
   return { steps, freezes };
 }
 
-/** `life`: where the bar starts, the usual 50 unless an arcade run carries it over */
-export function createScoreState(totalSteps: number, totalFreezes: number, life = INITIAL_LIFE): ScoreState {
-  return {
+/** `life`: where the bar starts, the usual 50 unless an arcade run carries it over; `rules`: see ScoreRules */
+export function createScoreState(totalSteps: number, totalFreezes: number, life = INITIAL_LIFE, rules?: ScoreRules): ScoreState {
+  const state: ScoreState = {
     totalSteps,
     totalFreezes,
     counts: { marvelous: 0, perfect: 0, great: 0, good: 0, boo: 0, miss: 0 },
@@ -49,22 +75,48 @@ export function createScoreState(totalSteps: number, totalFreezes: number, life 
     failed: false,
     exScore: 0,
   };
+  return rules ? { ...state, rules, shields: Math.max(0, Math.floor(rules.shields ?? 0)) } : state;
 }
 
 const clampLife = (v: number) => Math.max(0, Math.min(100, v));
 
+/** Best first: a grade keeps the combo when its rank is at most the threshold's */
+const GRADE_RANK: Record<JudgmentGrade, number> = { marvelous: 0, perfect: 1, great: 2, good: 3, boo: 4, miss: 5 };
+
+/** Life change of a judgment under the rules (none: LIFE_DELTA as is) */
+function lifeDelta(grade: JudgmentGrade | HoldGrade, rules: ScoreRules | undefined): number {
+  const base = LIFE_DELTA[grade];
+  if (!rules) return base;
+  if (rules.vampire && (grade === 'marvelous' || grade === 'miss')) return base * 2;
+  return rules.noRegen && base > 0 ? 0 : base;
+}
+
+/** Clean Sweep: the combo just crossed a multiple of `every` */
+function comboHeal(rules: ScoreRules | undefined, prev: number, combo: number): number {
+  const h = rules?.comboHeal;
+  if (!h || h.every <= 0 || combo <= prev) return 0;
+  return Math.floor(combo / h.every) > Math.floor(prev / h.every) ? h.life : 0;
+}
+
 export function applyEvent(s: ScoreState, e: JudgeEvent, canFail = true): ScoreState {
+  const rules = s.rules;
   let next: ScoreState;
   switch (e.kind) {
     case 'tap': {
-      const combo = JUDGMENT_MAINTAINS_COMBO[e.grade] ? s.combo + 1 : 0;
+      const keeps = rules?.comboFrom ? GRADE_RANK[e.grade] <= GRADE_RANK[rules.comboFrom] : JUDGMENT_MAINTAINS_COMBO[e.grade];
+      // A shield takes a miss or a boo, or a hit that only the stricter combo rule breaks (Glass's Greats)
+      const shielded = !keeps && (s.shields ?? 0) > 0 && (e.grade === 'miss' || e.grade === 'boo' || JUDGMENT_MAINTAINS_COMBO[e.grade]);
+      const combo = keeps ? s.combo + 1 : shielded ? s.combo + (JUDGMENT_MAINTAINS_COMBO[e.grade] ? 1 : 0) : 0;
+      // A tap that keeps the combo never costs life (Steady Hands' Good); a shielded one neither
+      const delta = keeps || shielded ? Math.max(0, lifeDelta(e.grade, rules)) : lifeDelta(e.grade, rules);
       next = {
         ...s,
         counts: { ...s.counts, [e.grade]: s.counts[e.grade] + 1 },
         combo,
         maxCombo: Math.max(s.maxCombo, combo),
-        life: clampLife(s.life + LIFE_DELTA[e.grade]),
+        life: clampLife(s.life + delta + comboHeal(rules, s.combo, combo)),
         exScore: s.exScore + EX_SCORES[e.grade],
+        ...(shielded ? { shields: s.shields! - 1 } : {}),
       };
       break;
     }
@@ -75,7 +127,7 @@ export function applyEvent(s: ScoreState, e: JudgeEvent, canFail = true): ScoreS
         holds: { ...s.holds, [e.grade]: s.holds[e.grade] + 1 },
         combo,
         maxCombo: Math.max(s.maxCombo, combo),
-        life: clampLife(s.life + LIFE_DELTA[e.grade]),
+        life: clampLife(s.life + lifeDelta(e.grade, rules) + comboHeal(rules, s.combo, combo)),
         exScore: s.exScore + EX_SCORES[e.grade],
       };
       break;

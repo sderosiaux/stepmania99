@@ -268,6 +268,20 @@ export interface ResultsData {
   autoplay: boolean;
   /** Arrows the No hands option took out: still a record, but not a run for personal levels */
   handsRemoved: number;
+  /** Arcade Run: shield charges left at the end, when the chart was played with score rules (core/score.ts) */
+  shieldsLeft?: number;
+}
+
+/**
+ * Arcade Run's Sudden and Hidden cards: the part of the field where notes are drawn. Distances are
+ * fractions of the field's length, counted from the receptors (0) to where notes come in (1), so they
+ * mean the same in the flat and the tilted layout. Absent fields draw notes everywhere, as usual.
+ */
+export interface NoteVisibility {
+  /** Sudden: a note appears only once this close (0.55 = the 55 % of the field nearest the receptors) */
+  appearAt?: number;
+  /** Hidden: a note vanishes once this close (0.4 = gone in the 40 % nearest the receptors) */
+  vanishAt?: number;
 }
 
 // ============================================================================
