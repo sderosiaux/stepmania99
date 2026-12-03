@@ -12,6 +12,7 @@ import './styles/base.css';
 import './styles/hud.css';
 import './styles/select.css';
 import './styles/results.css';
+import './styles/reflex.css';
 import type { Difficulty, GameScreen, ResultsData, Settings } from './types';
 import { audio } from './audio';
 import { GameController } from './core/game';
@@ -26,6 +27,7 @@ import { SongSelectScreen } from './ui/song-select';
 import { ResultsScreen, unsavedReasons } from './ui/results';
 import { CalibrationScreen } from './ui/calibration';
 import { PadSetupScreen } from './ui/pad-setup';
+import { ReflexScreen } from './ui/reflex';
 import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
 import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
@@ -35,7 +37,7 @@ import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from
 
 // ============================================================================
 // App shell: one WebGL stage behind everything, DOM screens on top.
-// title → song select ⇄ gameplay → results, plus calibration.
+// title → song select ⇄ gameplay → results, plus calibration, pad setup and the reflex drill.
 // ============================================================================
 
 const JUKEBOX_KEYS = '<span><kbd>←</kbd><kbd>→</kbd>Previous · Next</span><span><kbd>⌫</kbd>Not for me</span><span><kbd>U</kbd>Undo</span><span><kbd>F</kbd>Favorite</span><span><kbd>Esc</kbd>Exit</span>';
@@ -52,6 +54,7 @@ class App {
   private readonly results: ResultsScreen;
   private readonly calibration: CalibrationScreen;
   private readonly padSetup: PadSetupScreen;
+  private readonly reflex: ReflexScreen;
   private game: GameController | null = null;
 
   private screen: GameScreen | 'title' = 'loading';
@@ -82,6 +85,7 @@ class App {
       onPadSetup: () => this.showPadSetup(),
       onSettings: (s) => this.updateSettings(s),
       onJukebox: (entries, difficulty) => this.startJukebox(entries, difficulty),
+      onReflex: () => this.showReflex(),
     });
     this.results = new ResultsScreen(this.ui, {
       onContinue: () => this.showSelect(),
@@ -98,6 +102,7 @@ class App {
       onSave: (padMapping) => this.updateSettings({ ...this.settings, padMapping }),
       onClose: () => this.showSelect(),
     });
+    this.reflex = new ReflexScreen(this.ui, this.stage, { onClose: () => this.showSelect() });
     input.setPadMapping(this.settings.padMapping);
 
     window.addEventListener('resize', () => this.stage.resize());
@@ -193,9 +198,10 @@ class App {
     title.querySelector('.title-start')!.addEventListener('click', () => void start());
   }
 
-  /** Deep links: ?room=CODE joins a battle, ?song=<id>&diff=<Difficulty>&autoplay=1 starts a chart */
+  /** Deep links: ?room=CODE joins a battle, ?song=<id>&diff=<Difficulty>&autoplay=1 starts a chart, ?reflex opens the reflex drill */
   private afterTitle(): void {
     const params = new URLSearchParams(window.location.search);
+    if (params.has('reflex')) return this.showReflex();
     this.showSelect();
     const room = params.get('room');
     if (room) void this.select.joinFromUrl(room);
@@ -228,6 +234,12 @@ class App {
     this.screen = 'pad-setup';
     this.select.hide();
     void this.padSetup.show(this.settings.padMapping);
+  }
+
+  private showReflex(): void {
+    this.screen = 'reflex';
+    this.select.hide();
+    this.reflex.show(this.settings);
   }
 
   private async play(entry: SongEntry, difficulty: Difficulty, autoplay: boolean, multiplayer = false, practice?: { from: number; to: number }): Promise<void> {
@@ -491,7 +503,8 @@ class App {
 
   private menuLoop = () => {
     requestAnimationFrame(this.menuLoop);
-    if (this.screen === 'gameplay' || document.hidden) return;
+    // Gameplay and the reflex drill draw their own frames
+    if (this.screen === 'gameplay' || this.screen === 'reflex' || document.hidden) return;
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.menuLast) / 1000);
     this.menuLast = now;

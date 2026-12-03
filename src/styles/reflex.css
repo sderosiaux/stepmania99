@@ -1,0 +1,92 @@
+/* Reflex drill: arrows pop up in the WebGL stage; progress on top, feedback where the arrow was, a card between runs */
+
+.reflex { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.reflex.hidden { display: none; }
+
+.reflex-hud {
+  position: absolute; top: 3.5vh; left: 50%; transform: translateX(-50%);
+  display: grid; justify-items: center; gap: 0.6rem;
+}
+.reflex-phase { font: 900 1.1rem/1 var(--font-display); letter-spacing: 0.3em; min-height: 1.1rem; }
+.reflex-phase[data-kind='warm'] { color: var(--accent-gold); text-shadow: 0 0 16px var(--accent-gold); animation: reflex-breathe 1.6s ease-in-out infinite; }
+.reflex-phase[data-kind='go'] { color: var(--accent-cyan); text-shadow: 0 0 18px var(--accent-cyan); font-size: 1.6rem; }
+@keyframes reflex-breathe { 50% { opacity: 0.55; } }
+.reflex.warming .reflex-bars { opacity: 0.3; }
+.reflex-line { font: 600 0.95rem var(--font-ui); color: var(--text-secondary); letter-spacing: 0.04em; min-height: 1.2em; }
+.reflex-line b { color: var(--text-primary); font-family: var(--font-display); }
+.reflex-bars { display: flex; align-items: flex-end; gap: 4px; height: 40px; }
+.reflex-bars i { width: 10px; height: 4px; border-radius: 2px; background: var(--line-strong); transition: height 0.2s var(--ease-out); }
+.reflex-bars i.hit { height: calc(8% + var(--h) * 92%); background: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan); }
+.reflex-bars i.wrong { height: 100%; background: var(--accent-danger); }
+.reflex-bars i.late { height: 100%; background: var(--text-muted); }
+
+.reflex-pop {
+  position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
+  font: 900 clamp(1.8rem, 3.6vw, 2.8rem)/1 var(--font-display); letter-spacing: 0.04em;
+}
+.reflex-pop[data-kind='hit'] { color: var(--accent-cyan); text-shadow: 0 0 22px var(--accent-cyan); }
+.reflex-pop[data-kind='hit']::after { content: 'ms'; font-size: 0.4em; margin-left: 0.2em; color: var(--text-secondary); }
+.reflex-pop[data-kind='bad'] { color: var(--accent-danger); font-size: clamp(1.2rem, 2.4vw, 1.7rem); text-shadow: 0 0 18px var(--accent-danger); }
+.reflex-pop[data-kind='idle'] { display: none; }
+
+.reflex-zones i {
+  position: absolute; width: 1px; transform: translateX(-50%);
+  background: linear-gradient(180deg, transparent, var(--line-strong) 15%, var(--line-strong) 85%, transparent);
+}
+.reflex:not(.running) .reflex-zones { display: none; }
+
+/* Between runs the bars stay (the run just played), the live line and the feedback go */
+.reflex:not(.running) .reflex-line, .reflex:not(.running) .reflex-pop, .reflex:not(.running) .reflex-phase { display: none; }
+.reflex:not(.running):not(.has-result) .reflex-hud { display: none; }
+.reflex.running .reflex-card { display: none; }
+
+.reflex-card {
+  position: absolute; left: 50%; top: 54%; transform: translate(-50%, -50%);
+  width: min(900px, 94vw); max-height: 78vh; overflow: auto;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; padding: 1.8rem 2.1rem;
+  background: var(--glass-strong); pointer-events: auto;
+}
+.reflex-card h2 { font: 800 1.6rem var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+.reflex-card h3 { font: 700 0.8rem var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-secondary); }
+.reflex-card h3 b { color: var(--accent-cyan); font-family: var(--font-display); }
+.reflex-run, .reflex-history { display: grid; gap: 0.9rem; align-content: start; }
+.reflex-lead, .reflex-empty, .reflex-hint { color: var(--text-secondary); line-height: 1.55; }
+.reflex-hint { font-size: 0.82rem; color: var(--text-muted); }
+.reflex-notice { color: var(--accent-gold); }
+
+.reflex-median { display: flex; align-items: baseline; gap: 0.6rem; }
+.reflex-median span { font: 700 0.75rem var(--font-ui); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-muted); }
+.reflex-median b { font: 900 3.4rem/1 var(--font-display); }
+.reflex-median small { color: var(--text-secondary); }
+.reflex-tag { justify-self: start; padding: 0.3rem 0.7rem; border-radius: 999px; border: 1px solid var(--line-strong); font: 700 0.8rem var(--font-ui); letter-spacing: 0.06em; color: var(--text-secondary); }
+.reflex-tag.good { color: var(--accent-success); border-color: var(--accent-success); }
+.reflex-tag.best { color: var(--accent-gold); border-color: var(--accent-gold); box-shadow: 0 0 18px -4px var(--accent-gold); }
+.reflex-tag.bad { color: var(--accent-danger); border-color: var(--accent-danger); }
+.reflex-sub { color: var(--text-primary); }
+
+.reflex-lanes { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
+.reflex-lanes li { display: grid; justify-items: center; gap: 0.15rem; padding: 0.45rem 0.3rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); font: 700 0.95rem var(--font-display); }
+.reflex-lanes small { font: 700 0.9rem var(--font-ui); }
+.reflex-lanes li:nth-child(1) small { color: var(--lane-0); }
+.reflex-lanes li:nth-child(2) small { color: var(--lane-1); }
+.reflex-lanes li:nth-child(3) small { color: var(--lane-2); }
+.reflex-lanes li:nth-child(4) small { color: var(--lane-3); }
+
+.reflex-actions { display: flex; gap: 1.4rem; color: var(--text-secondary); font-size: 0.9rem; margin-top: 0.3rem; }
+.reflex-actions kbd { margin-right: 0.2rem; }
+
+.reflex-parts, .reflex-recent { list-style: none; display: grid; gap: 0.35rem; }
+.reflex-parts { grid-template-columns: repeat(4, 1fr); }
+.reflex-parts li { display: grid; gap: 0.2rem; justify-items: center; padding: 0.5rem 0.3rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.reflex-parts li span { font: 600 0.72rem var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); }
+.reflex-parts li small { color: var(--text-muted); font-size: 0.75rem; }
+.reflex-parts li.none { opacity: 0.45; }
+.reflex-recent li { display: grid; grid-template-columns: 1fr auto; gap: 0.8rem; align-items: baseline; padding: 0.3rem 0.6rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.reflex-parts b, .reflex-recent b { font: 700 0.95rem var(--font-display); }
+.reflex-recent li span { color: var(--text-secondary); font-size: 0.88rem; }
+.reflex-recent li.best b { color: var(--accent-gold); }
+.reflex-recent li.now { outline: 1px solid var(--accent-cyan); }
+
+@media (max-width: 720px) {
+  .reflex-card { grid-template-columns: 1fr; }
+}

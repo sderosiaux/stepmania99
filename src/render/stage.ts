@@ -26,6 +26,10 @@ export class Stage {
   private readonly bgPass: RenderPass;
   private readonly mainPass: RenderPass;
   private perspective: Perspective = 'flat';
+  /** Reflex drill: no lanes, arrows anywhere on the plane z = 0, which fills the screen */
+  private free = false;
+  /** Visible world height at z = 0 in flat mode */
+  private viewH = FLAT_VIEW_HEIGHT;
   private shakeAmount = 0;
   private readonly basePos = new THREE.Vector3();
   private readonly lookAt = new THREE.Vector3();
@@ -52,9 +56,12 @@ export class Stage {
     this.resize();
   }
 
-  setPerspective(p: Perspective): void {
-    this.perspective = p;
-    this.playfield.setPerspective(p);
+  /** `free`: the reflex drill's layout, always flat, playfield centered on the screen */
+  setPerspective(p: Perspective, free = false): void {
+    this.perspective = free ? 'flat' : p;
+    this.free = free;
+    this.playfield.setPerspective(this.perspective);
+    this.playfield.setFree(free);
     this.resize();
   }
 
@@ -73,11 +80,12 @@ export class Stage {
       // Keep the 4 lanes on screen on narrow viewports
       const minWidth = LANE_SPACING * 4 + 1.2;
       const viewH = Math.max(FLAT_VIEW_HEIGHT, minWidth / this.camera.aspect);
+      this.viewH = viewH;
       this.camera.fov = FLAT_FOV;
       const dist = viewH / 2 / Math.tan(THREE.MathUtils.degToRad(FLAT_FOV / 2));
       this.basePos.set(0, 0, dist);
       this.lookAt.set(0, 0, 0);
-      this.playfield.group.position.set(0, viewH / 2 - 0.85, 0);
+      this.playfield.group.position.set(0, this.free ? 0 : viewH / 2 - 0.85, 0);
       this.playfield.group.rotation.set(0, 0, 0);
     } else {
       this.camera.fov = 52;
@@ -92,8 +100,24 @@ export class Stage {
     this.playfield.setPixelScale(h);
   }
 
+  /** Free layout: the plane's visible size in world units, centered on 0 */
+  freeArea(): { width: number; height: number } {
+    return { width: this.viewH * this.camera.aspect, height: this.viewH };
+  }
+
+  /** Screen position (0..1, from the top left) of a point of the playfield's plane */
+  worldToScreen(x: number, y: number): [number, number] {
+    this.playfield.group.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+    const v = new THREE.Vector3(x, y, 0).applyMatrix4(this.playfield.group.matrixWorld).project(this.camera);
+    return [(v.x + 1) / 2, (1 - v.y) / 2];
+  }
+
   /** Screen-space Y (0 top .. 1 bottom) of the receptor line, for HUD placement */
   receptorScreenY(): number {
+    // Right after a layout change, before any frame has updated the matrices
+    this.playfield.group.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
     const v = new THREE.Vector3(0, 0, 0).applyMatrix4(this.playfield.group.matrixWorld).project(this.camera);
     return (1 - v.y) / 2;
   }
@@ -101,6 +125,7 @@ export class Stage {
   /** Screen-space X span (0..1) of the lane panel at the receptor line */
   laneScreenSpan(): [number, number] {
     this.playfield.group.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
     const a = new THREE.Vector3(-LANE_SPACING * 2, 0, 0).applyMatrix4(this.playfield.group.matrixWorld).project(this.camera);
     const b = new THREE.Vector3(LANE_SPACING * 2, 0, 0).applyMatrix4(this.playfield.group.matrixWorld).project(this.camera);
     return [(a.x + 1) / 2, (b.x + 1) / 2];

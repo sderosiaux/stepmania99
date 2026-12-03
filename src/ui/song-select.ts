@@ -33,6 +33,8 @@ export interface SongSelectCallbacks {
   onSettings: (s: Settings) => void;
   /** Shuffle the listed songs (search applied), each on the chart nearest to `difficulty` */
   onJukebox: (entries: SongEntry[], difficulty: Difficulty) => void;
+  /** Q, unlisted: the reflex drill */
+  onReflex: () => void;
 }
 
 const WHEEL_SPAN = 6;
@@ -324,6 +326,9 @@ export class SongSelectScreen {
         break;
       case 'KeyL':
         void this.copyLink();
+        break;
+      case 'KeyQ':
+        if (!e.repeat && solo) this.cb.onReflex();
         break;
       default: {
         const opt = optionForKey(e);

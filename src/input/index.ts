@@ -1,4 +1,4 @@
-import type { Direction } from '../types';
+import type { Direction, InputSource } from '../types';
 import { KEY_TO_DIRECTION, DIRECTIONS } from '../types';
 import { inputKey, isInputActive, padLanes, type PadMapping } from './pad-mapping';
 
@@ -16,6 +16,7 @@ export interface LaneInput {
   /** performance.now() timeline */
   timestamp: number;
   pressed: boolean;
+  source: InputSource;
 }
 
 const LANE: Record<Direction, number> = { left: 0, down: 1, up: 2, right: 3 };
@@ -40,7 +41,7 @@ export class InputManager {
     const timestamp = performance.now();
     const lanes = new Set(this.padDown.values());
     this.padDown.clear();
-    for (const lane of lanes) if (!this.isLaneHeld(lane)) this.queue.push({ lane, timestamp, pressed: false });
+    for (const lane of lanes) if (!this.isLaneHeld(lane)) this.queue.push({ lane, timestamp, pressed: false, source: 'gamepad' });
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -50,7 +51,7 @@ export class InputManager {
     if (!this.enabled || e.repeat || this.keysDown.has(e.code)) return;
     const lane = LANE[dir];
     this.keysDown.set(e.code, lane);
-    this.queue.push({ lane, timestamp: e.timeStamp, pressed: true });
+    this.queue.push({ lane, timestamp: e.timeStamp, pressed: true, source: 'keyboard' });
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
@@ -58,7 +59,7 @@ export class InputManager {
     if (lane === undefined) return;
     e.preventDefault();
     this.keysDown.delete(e.code);
-    if (!this.isLaneHeld(lane)) this.queue.push({ lane, timestamp: e.timeStamp, pressed: false });
+    if (!this.isLaneHeld(lane)) this.queue.push({ lane, timestamp: e.timeStamp, pressed: false, source: 'keyboard' });
   };
 
   private onBlur = () => this.releaseAll(performance.now());
@@ -86,10 +87,12 @@ export class InputManager {
 
   /** Release every held lane (pause, focus loss) */
   releaseAll(timestamp: number): void {
-    const lanes = new Set([...this.keysDown.values(), ...this.padDown.values()]);
+    const keys = new Set(this.keysDown.values());
+    const pads = new Set([...this.padDown.values()].filter((lane) => !keys.has(lane)));
     this.keysDown.clear();
     this.padDown.clear();
-    for (const lane of lanes) this.queue.push({ lane, timestamp, pressed: false });
+    for (const lane of keys) this.queue.push({ lane, timestamp, pressed: false, source: 'keyboard' });
+    for (const lane of pads) this.queue.push({ lane, timestamp, pressed: false, source: 'gamepad' });
   }
 
   isLaneHeld(lane: number): boolean {
@@ -113,10 +116,10 @@ export class InputManager {
         const was = this.padDown.has(key);
         if (pressed && !was) {
           this.padDown.set(key, lane);
-          this.queue.push({ lane, timestamp: pad.timestamp, pressed: true });
+          this.queue.push({ lane, timestamp: pad.timestamp, pressed: true, source: 'gamepad' });
         } else if (!pressed && was) {
           this.padDown.delete(key);
-          if (!this.isLaneHeld(lane)) this.queue.push({ lane, timestamp: pad.timestamp, pressed: false });
+          if (!this.isLaneHeld(lane)) this.queue.push({ lane, timestamp: pad.timestamp, pressed: false, source: 'gamepad' });
         }
       }
     }

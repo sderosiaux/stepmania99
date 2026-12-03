@@ -21,6 +21,10 @@ export const KEY_TO_DIRECTION: Record<string, Direction> = {
   KeyL: 'right',
 };
 
+/** Where a press came from: a keyboard and a dance pad don't answer at the same speed (fingers vs feet) */
+export type InputSource = 'keyboard' | 'gamepad';
+export const INPUT_SOURCES: readonly InputSource[] = ['keyboard', 'gamepad'];
+
 export type Difficulty = 'Beginner' | 'Easy' | 'Medium' | 'Hard' | 'Challenge';
 
 /** Tap judgments, best to worst */
@@ -205,7 +209,7 @@ export interface InputEvent {
 // Screens / results
 // ============================================================================
 
-export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'pad-setup';
+export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'pad-setup' | 'reflex';
 
 export interface DirectionStats {
   count: number;

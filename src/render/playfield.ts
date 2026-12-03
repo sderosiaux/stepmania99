@@ -10,6 +10,9 @@ import { NIGHT, NIGHT_NOTE_BODY, NIGHT_NOTE_DARK, THEME, type Palette } from './
 // Local space: lane width ≈ 1 unit, receptors on y = 0, notes at y = dir * d
 // where d is the distance still to travel. Flat = StepMania up-scroll seen
 // head-on; tilted = a receding highway (receptors at the bottom).
+//
+// Free mode (reflex drill): no lanes, no receptors, nothing scrolls; arrows
+// stand anywhere on the plane (updateFree), with the same look and effects.
 // ============================================================================
 
 export const LANE_SPACING = 1.12;
@@ -332,6 +335,14 @@ export interface PlayfieldFrame {
   combo: number;
 }
 
+/** Free mode: an arrow standing at (x, y) on the plane, pointing and colored as its lane */
+export interface FreeArrow {
+  lane: number;
+  x: number;
+  y: number;
+  scale: number;
+}
+
 const additive = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) =>
   new THREE.ShaderMaterial({
     vertexShader: holdVertex,
@@ -555,6 +566,14 @@ export class Playfield {
     }
   }
 
+  /** Free mode on: lanes, beams and receptors go; updateFree draws the arrows */
+  setFree(on: boolean): void {
+    this.lanePanel.visible = !on;
+    for (const b of this.beams) b.mesh.visible = !on;
+    for (const r of this.receptors) r.root.visible = !on;
+    for (const g of this.holdGlow) g.mesh.visible = !on;
+  }
+
   setReceptorStyle(style: ReceptorStyle): void {
     for (const r of this.receptors) r.mat.uniforms.uStyle!.value = RECEPTOR_STYLES.indexOf(style);
   }
@@ -620,43 +639,60 @@ export class Playfield {
 
   hit(lane: number, grade: JudgmentGrade): void {
     if (grade === 'miss') return;
-    const color = this.palette.judgment[grade];
-    const strong = grade === 'marvelous' || grade === 'perfect';
     const r = this.receptors[lane]!;
     r.flash = 1;
-    r.flashColor.set(color);
-    this.spawnBurst(lane, color, true, 0.9, strong ? 2.1 : 1.7, 0.24, strong ? 0.75 : 0.55);
-    this.spray(lane, color, strong ? 22 : 10, strong ? 0.9 : 0.6);
+    r.flashColor.set(this.palette.judgment[grade]);
+    this.hitAt(LANE_X[lane]!, 0, grade);
+  }
+
+  /** A judged hit at (x, y): ring and sparks in the judgment's color */
+  hitAt(x: number, y: number, grade: JudgmentGrade): void {
+    if (grade === 'miss') return;
+    const color = this.palette.judgment[grade];
+    const strong = grade === 'marvelous' || grade === 'perfect';
+    this.spawnBurst(x, y, color, true, 0.9, strong ? 2.1 : 1.7, 0.24, strong ? 0.75 : 0.55);
+    this.spray(x, y, color, strong ? 22 : 10, strong ? 0.9 : 0.6);
+  }
+
+  /** Free mode: a ring in the lane's color where an arrow appears */
+  flashAt(x: number, y: number, lane: number): void {
+    this.spawnBurst(x, y, this.palette.lane[lane]!, true, 0.5, 1.5, 0.22, 0.6);
   }
 
   holdDone(lane: number, ok: boolean): void {
     if (!ok) return;
-    this.spawnBurst(lane, this.palette.hold.body, true, 1.0, 2.4, 0.3, 0.9);
-    this.spray(lane, this.palette.hold.body, 20, 0.9);
+    const x = LANE_X[lane]!;
+    this.spawnBurst(x, 0, this.palette.hold.body, true, 1.0, 2.4, 0.3, 0.9);
+    this.spray(x, 0, this.palette.hold.body, 20, 0.9);
   }
 
   mine(lane: number): void {
-    this.spawnBurst(lane, THEME.mine, false, 1.5, 3.2, 0.35);
-    this.spawnBurst(lane, '#ffffff', true, 0.8, 3.6, 0.4, 0.8);
-    this.spray(lane, THEME.mine, 40, 1.6);
+    this.explodeAt(LANE_X[lane]!, 0);
+  }
+
+  /** A mine's explosion at (x, y) */
+  explodeAt(x: number, y: number): void {
+    this.spawnBurst(x, y, THEME.mine, false, 1.5, 3.2, 0.35);
+    this.spawnBurst(x, y, '#ffffff', true, 0.8, 3.6, 0.4, 0.8);
+    this.spray(x, y, THEME.mine, 40, 1.6);
   }
 
   /** Celebration on milestones / full combo */
   fireworks(color: string, count = 160): void {
-    for (let lane = 0; lane < 4; lane++) this.spray(lane, color, count / 4, 2.2);
+    for (let lane = 0; lane < 4; lane++) this.spray(LANE_X[lane]!, 0, color, count / 4, 2.2);
   }
 
-  private spawnBurst(lane: number, color: string, ring: boolean, from: number, to: number, life = 0.25, intensity = 1): void {
+  private spawnBurst(x: number, y: number, color: string, ring: boolean, from: number, to: number, life = 0.25, intensity = 1): void {
     if (this.focus) return;
     const mat = additive(glowFragment, { uColor: { value: new THREE.Color(color).multiplyScalar(intensity) }, uAlpha: { value: 1 }, uRing: { value: ring ? 1 : 0 } });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-    mesh.position.set(LANE_X[lane]!, 0, 0.3);
+    mesh.position.set(x, y, 0.3);
     mesh.renderOrder = 5;
     this.group.add(mesh);
     this.bursts.push({ mesh, mat, born: this.time, life, from, to });
   }
 
-  private spray(lane: number, color: string, count: number, power: number): void {
+  private spray(x: number, y: number, color: string, count: number, power: number): void {
     if (this.focus) return;
     const c = this.tmpC.set(color);
     for (let k = 0; k < count; k++) {
@@ -664,8 +700,8 @@ export class Playfield {
       this.pNext = (this.pNext + 1) % MAX_PARTICLES;
       const a = Math.random() * Math.PI * 2;
       const s = (1.5 + Math.random() * 4.5) * power;
-      this.pPos[i * 3] = LANE_X[lane]! + (Math.random() - 0.5) * 0.4;
-      this.pPos[i * 3 + 1] = (Math.random() - 0.5) * 0.4;
+      this.pPos[i * 3] = x + (Math.random() - 0.5) * 0.4;
+      this.pPos[i * 3 + 1] = y + (Math.random() - 0.5) * 0.4;
       this.pPos[i * 3 + 2] = 0.4;
       this.pVel[i * 3] = Math.cos(a) * s;
       this.pVel[i * 3 + 1] = Math.sin(a) * s - this.dir * 2.5 * power;
@@ -760,7 +796,7 @@ export class Playfield {
         }
         if (active) {
           activeHoldLanes[note.lane] = true;
-          if (Math.random() < f.dt * 40) this.spray(note.lane, note.type === 'roll' ? THEME.hold.roll : THEME.hold.body, 1, 0.5);
+          if (Math.random() < f.dt * 40) this.spray(LANE_X[note.lane]!, 0, note.type === 'roll' ? THEME.hold.roll : THEME.hold.body, 1, 0.5);
         }
         // Head: stays on the receptor while active, hidden once dead and past
         if (hit && (active || hr.result === 'ng')) {
@@ -795,10 +831,42 @@ export class Playfield {
       g.mat.uniforms.uAlpha!.value += (target - g.mat.uniforms.uAlpha!.value) * Math.min(1, f.dt * 20);
     });
 
+    this.updateEffects(f.dt);
+  }
+
+  /** Free mode frame: the given arrows, nothing else but the effects */
+  updateFree(f: { time: number; dt: number; arrows: readonly FreeArrow[] }): void {
+    this.time = f.time;
+    this.noteMat.uniforms.uTime!.value = f.time;
+    let n = 0;
+    for (const a of f.arrows) {
+      if (n >= MAX_NOTES) break;
+      this.tmpS.setScalar(a.scale);
+      this.tmpM.compose(this.tmpV.set(a.x, a.y, 0.15), this.laneQ[a.lane]!, this.tmpS);
+      this.notes.setMatrixAt(n, this.tmpM);
+      this.tmpM.compose(this.tmpV.set(a.x, a.y, 0.0), this.laneQ[a.lane]!, this.tmpS);
+      this.outlines.setMatrixAt(n, this.tmpM);
+      this.notes.setColorAt(n, this.tmpC.set(this.palette.lane[a.lane]!));
+      this.fade.setX(n, 1);
+      n++;
+    }
+    this.notes.count = n;
+    this.outlines.count = n;
+    this.mines.count = 0;
+    for (const h of this.holdPool) h.mesh.visible = false;
+    this.notes.instanceMatrix.needsUpdate = true;
+    this.outlines.instanceMatrix.needsUpdate = true;
+    if (this.notes.instanceColor) this.notes.instanceColor.needsUpdate = true;
+    this.fade.needsUpdate = true;
+    this.updateEffects(f.dt);
+  }
+
+  /** Bursts and sparks: both modes */
+  private updateEffects(dt: number): void {
     // Bursts
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i]!;
-      const k = (f.time - b.born) / b.life;
+      const k = (this.time - b.born) / b.life;
       if (k >= 1 || k < 0) {
         this.group.remove(b.mesh);
         b.mesh.geometry.dispose();
@@ -812,18 +880,18 @@ export class Playfield {
     }
 
     // Particles
-    const drag = Math.exp(-f.dt * 2.2);
+    const drag = Math.exp(-dt * 2.2);
     for (let i = 0; i < MAX_PARTICLES; i++) {
       if (this.pLife[i]! <= 0) {
         this.pAlpha[i] = 0;
         continue;
       }
-      this.pLife[i] = this.pLife[i]! - f.dt;
+      this.pLife[i] = this.pLife[i]! - dt;
       this.pVel[i * 3] = this.pVel[i * 3]! * drag;
-      this.pVel[i * 3 + 1] = this.pVel[i * 3 + 1]! * drag + this.dir * 6 * f.dt;
-      this.pPos[i * 3] = this.pPos[i * 3]! + this.pVel[i * 3]! * f.dt;
-      this.pPos[i * 3 + 1] = this.pPos[i * 3 + 1]! + this.pVel[i * 3 + 1]! * f.dt;
-      this.pPos[i * 3 + 2] = this.pPos[i * 3 + 2]! + this.pVel[i * 3 + 2]! * f.dt;
+      this.pVel[i * 3 + 1] = this.pVel[i * 3 + 1]! * drag + this.dir * 6 * dt;
+      this.pPos[i * 3] = this.pPos[i * 3]! + this.pVel[i * 3]! * dt;
+      this.pPos[i * 3 + 1] = this.pPos[i * 3 + 1]! + this.pVel[i * 3 + 1]! * dt;
+      this.pPos[i * 3 + 2] = this.pPos[i * 3 + 2]! + this.pVel[i * 3 + 2]! * dt;
       this.pAlpha[i] = Math.max(0, this.pLife[i]! / this.pMax[i]!);
     }
     (this.pGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;

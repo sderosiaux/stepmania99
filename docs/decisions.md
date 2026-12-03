@@ -64,3 +64,17 @@ A chart is cut into windows of about 64 notes, each described by seven numbers: 
 We turned down a fixed formula in the style of Etterna's MSD: it is not personal and its weights would be guesses. Regressing each chart's best score was the other candidate, with 38 points to fit 7 weights where windows give about 800.
 
 There is no personal level below 10 usable runs and 150 breaks. Autoplay, practice, battles, other rates and No hands are not logged: a No hands run played jumps where the windows describe hands. No mines runs are logged, since mines are not among the seven numbers and a mine hit is not a break. A failed run counts the windows before the one it died in. A feature can change (bump `PATTERNS_VERSION`) without losing the run log, which stores breaks per window and no features; changing the window size would lose it.
+
+## Reflex drill: a reaction time, not a rhythm
+
+Q on song select (or `?reflex`) opens a drill: one arrow at a time pops up after a random wait, and the player presses its direction. A song lets every note be anticipated, so it can't say how fast someone sees and answers. The drill can: the wait is 600 ms plus an exponential draw (mean 900 ms, capped at 3.5 s), so having waited a while makes the arrow no more likely to come now.
+
+Each arrow shows anywhere in its own column of a 2:1 box, columns in lane order (← ↓ ↑ →). The first version put arrows anywhere on screen: an ↑ low on the screen or a ↓ high up got pressed the wrong way, so the test measured that confusion more than reaction. The box keeps its shape in any window, so the eye travels the same distances in a wide one.
+
+Each run opens with 4 warm-up arrows, one per direction, announced on screen and never saved. The first two runs played were each about 45 ms slower over their first half than their second: without a warm-up, the opening arrows measure getting into the task, not the reaction.
+
+A run's number is the median over all 24 counted arrows, with a wrong arrow or a miss counted as infinitely slow. The median of right answers alone would reward guessing; a mean lets one daydream outweigh twenty good reactions. A press under 100 ms after the arrow is a guess and counts as a false start.
+
+The arrow counts as shown from the rAF timestamp of the frame that draws it, the press at its event timestamp. The difference also holds the display pipeline and the input latency, a few tens of ms that stay the same on one screen and controller. So runs are compared with earlier runs on the same input (keyboard or pad, kept with each run), never with outside reaction-time figures.
+
+The protocol is fixed on purpose: runs are kept to compare days and times of day. Changing it (arrow count, warm-up, wait law, placement) means a new storage key, not two tests mixed in one history: columns went from `sm99.reflex.v1` to `v2`, the warm-up to `v3`.
