@@ -68,7 +68,7 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 
 **Calibrate before anything else.** `C` plays a clap; tap along with your eyes closed. It measures your offset from the audio alone, since a visual cue would add display lag to the number. On Bluetooth headphones expect 100 ms or more, and calibrate again when you switch outputs.
 
-No hands (`N`) turns 3- and 4-arrow rows into jumps. No mines (`X`) takes the mines out. Those runs don't count as records.
+No hands (`N`) turns 3- and 4-arrow rows into jumps. No mines (`X`) takes the mines out. Runs with either still set records.
 
 ## Run it
 

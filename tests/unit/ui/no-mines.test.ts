@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// No mines: X from song select or the options panel, saved with the settings,
-// and a run with mines taken out says why it is not a record.
+// No mines: X from song select or the options panel, saved with the settings.
+// A comfort option: runs with it (or No hands) on still set records.
 
 vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn() } }));
 vi.mock('../../../src/ui/chart-stats', () => ({ chartStats: () => ({ startMs: 0, endMs: 1000, density: [] }) }));
@@ -10,10 +10,10 @@ vi.mock('../../../src/ui/dom', async (real) => {
   return { ...(await real<typeof import('../../../src/ui/dom')>()), fitCanvas: () => ({ ctx: noop, w: 100, h: 50 }) };
 });
 
-import { OPTIONS, PANEL_GROUPS, optionForKey, stepOption } from '../../../src/ui/options';
+import { CHART_OPTIONS, OPTIONS, PANEL_GROUPS, optionForKey, stepOption } from '../../../src/ui/options';
 import { openOptionsPanel } from '../../../src/ui/options-panel';
 import { loadSettings, saveSettings } from '../../../src/ui/storage';
-import { ResultsScreen } from '../../../src/ui/results';
+import { ResultsScreen, unsavedReasons } from '../../../src/ui/results';
 import { DEFAULT_SETTINGS, type ResultsData } from '../../../src/types';
 
 describe('No mines option', () => {
@@ -27,7 +27,19 @@ describe('No mines option', () => {
     expect(PANEL_GROUPS.find((g) => g.title === 'Chart')?.ids).toEqual(['nohands', 'nomines']);
     expect(optionForKey({ code: 'KeyX', shiftKey: false })).toEqual({ id: 'nomines', dir: 1 });
     expect(OPTIONS.nomines.value(DEFAULT_SETTINGS)).toBe('Off');
-    expect(OPTIONS.nomines.warn?.(DEFAULT_SETTINGS)).toBe(false);
+  });
+
+  it('does not keep a run from setting a record, nor does No hands: no gold warning', () => {
+    const on = { ...DEFAULT_SETTINGS, noMines: true, noHands: true };
+    expect(OPTIONS.nomines.warn?.(on)).toBeFalsy();
+    expect(OPTIONS.nohands.warn?.(on)).toBeFalsy();
+  });
+
+  it('shows on the song-select bar while on, so it is not forgotten', () => {
+    const shown = (s: typeof DEFAULT_SETTINGS) => CHART_OPTIONS.filter((o) => o.on(s)).map((o) => o.id);
+    expect(shown(DEFAULT_SETTINGS)).toEqual([]);
+    expect(shown({ ...DEFAULT_SETTINGS, noMines: true })).toEqual(['nomines']);
+    expect(shown({ ...DEFAULT_SETTINGS, noMines: true, noHands: true })).toEqual(['nohands', 'nomines']);
   });
 
   it('Ctrl/Cmd+X is left to the browser (cut), as are Cmd+C and Cmd+V', () => {
@@ -65,7 +77,6 @@ describe('No mines option', () => {
     const on = stepOption(DEFAULT_SETTINGS, 'nomines', 1);
     expect(on).toEqual({ ...DEFAULT_SETTINGS, noMines: true });
     expect(OPTIONS.nomines.value(on)).toBe('On');
-    expect(OPTIONS.nomines.warn?.(on)).toBe(true);
     expect(stepOption(on, 'nomines', -1).noMines).toBe(false);
   });
 
@@ -86,7 +97,7 @@ describe('No mines option', () => {
   });
 });
 
-describe('results of a run with mines taken out', () => {
+describe('results: what keeps a run from being a record', () => {
   const direction = { count: 0, avgTiming: 0 };
   const run = (over: Partial<ResultsData>) =>
     ({
@@ -113,7 +124,6 @@ describe('results of a run with mines taken out', () => {
       directionStats: { left: direction, down: direction, up: direction, right: direction },
       autoplay: false,
       handsRemoved: 0,
-      minesRemoved: 0,
       ...over,
     }) as unknown as ResultsData;
   const label = () => document.querySelector('.res-auto')?.textContent ?? null;
@@ -123,17 +133,23 @@ describe('results of a run with mines taken out', () => {
     document.body.innerHTML = '';
   });
 
-  it('says it is not saved, and why', () => {
+  it('only autoplay and other rates: No hands and No mines runs are saved', () => {
+    expect(unsavedReasons({ autoplay: false, rate: 1 })).toEqual([]);
+    expect(unsavedReasons({ autoplay: false, rate: 0.8 })).toEqual(['RATE 0.8×']);
+    expect(unsavedReasons({ autoplay: true, rate: 0.8 })).toEqual(['AUTOPLAY']);
+  });
+
+  it('a run at another rate says it is not saved', () => {
     const s = screen();
-    s.show(run({ minesRemoved: 4 }), false, false);
-    expect(label()).toBe('NO MINES · not saved');
+    s.show(run({ rate: 0.8 }), false, false);
+    expect(label()).toBe('RATE 0.8× · not saved');
     s.hide();
   });
 
-  it('lists every reason, not only the first', () => {
+  it('a No hands run has no such line', () => {
     const s = screen();
-    s.show(run({ rate: 0.8, handsRemoved: 2, minesRemoved: 4 }), false, false);
-    expect(label()).toBe('RATE 0.8× · NO HANDS · NO MINES · not saved');
+    s.show(run({ handsRemoved: 2 }), false, false);
+    expect(label()).toBeNull();
     s.hide();
   });
 

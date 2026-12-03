@@ -4,7 +4,7 @@ import { CMOD_OPTIONS, EFFECTS, EFFECTS_LABELS, RATE_OPTIONS, RECEPTOR_STYLES, R
 // ============================================================================
 // Player options: what each one does, its hotkeys, one step of its value.
 // The song-select bar keeps what changes from one run to the next (speed, rate)
-// and whatever stops a run from setting a record; everything set once lives in
+// and the chart options while they are on; everything set once lives in
 // the options panel. Hotkeys work from song select whether the panel is open or not.
 // ============================================================================
 
@@ -68,30 +68,34 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
   nohands: {
     label: 'No hands',
     keys: ['N'],
-    hint: '3 or 4 arrows at once become jumps; runs don’t set records',
+    hint: '3 or 4 arrows at once become jumps',
     value: (s) => (s.noHands ? 'On' : 'Off'),
-    warn: (s) => s.noHands,
     solo: true,
   },
   nomines: {
     label: 'No mines',
     keys: ['X'],
-    hint: 'Mines leave the chart; runs on a chart that had some don’t set records',
+    hint: 'Takes the mines out of the chart',
     value: (s) => (s.noMines ? 'On' : 'Off'),
-    warn: (s) => s.noMines,
     solo: true,
   },
 };
 
 /** Always on the song-select bar */
 export const BAR_OPTIONS: OptionKind[] = ['speed', 'rate'];
-/** Options that change the chart: on the bar too while they are on, they keep a run from setting a record */
-export const CHART_OPTIONS: OptionKind[] = ['nohands', 'nomines'];
+/**
+ * Options that change the chart. A run with them on still sets records (they are comfort, not
+ * practice), so the bar shows them while on: a chart option left on is otherwise easy to forget.
+ */
+export const CHART_OPTIONS: { id: OptionKind; on: (s: Settings) => boolean }[] = [
+  { id: 'nohands', on: (s) => s.noHands },
+  { id: 'nomines', on: (s) => s.noMines },
+];
 
 export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
   { title: 'Timing', ids: ['offset', 'calibrate', 'assist', 'hitms'] },
   { title: 'Display', ids: ['perspective', 'receptors', 'effects'] },
-  { title: 'Chart', ids: CHART_OPTIONS },
+  { title: 'Chart', ids: CHART_OPTIONS.map((o) => o.id) },
   { title: 'Controller', ids: ['pad'] },
 ];
 

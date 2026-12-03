@@ -13,6 +13,16 @@ import { getFavorites, toggleFavorite } from './storage';
 // suggestion when their hits are consistently early or late.
 // ============================================================================
 
+/**
+ * Why a run is not a record, for the results screen and for saving. Autoplay and other rates only:
+ * No hands and No mines are comfort options, their runs count. A failed run is never a record either,
+ * and says so on its own.
+ */
+export function unsavedReasons(r: Pick<ResultsData, 'autoplay' | 'rate'>): string[] {
+  if (r.autoplay) return ['AUTOPLAY'];
+  return r.rate !== 1 ? [`RATE ${r.rate}×`] : [];
+}
+
 export interface ResultsCallbacks {
   onContinue: () => void;
   onRetry: () => void;
@@ -73,10 +83,7 @@ export class ResultsScreen {
           ? 'PERFECT FULL COMBO'
           : 'MARVELOUS FULL COMBO'
       : '';
-    // Every reason the run is not a record, side by side
-    const unsaved = r.autoplay
-      ? ['AUTOPLAY']
-      : [r.rate !== 1 ? `RATE ${r.rate}×` : '', r.handsRemoved ? 'NO HANDS' : '', r.minesRemoved ? 'NO MINES' : ''].filter(Boolean);
+    const unsaved = unsavedReasons(r);
 
     this.root.innerHTML = `
       <div class="results-inner">
