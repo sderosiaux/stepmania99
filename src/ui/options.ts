@@ -20,6 +20,8 @@ export interface OptionDef {
   value: (s: Settings) => string;
   /** The value keeps the run from setting a record */
   warn?: (s: Settings) => boolean;
+  /** Steps on while its key is held (speed, rate, offset); the others act once per press */
+  repeats?: boolean;
   /**
    * Not offered in a battle room: every player must play the same chart, at the same rate.
    * The screens that take over (calibration, pad setup) too: the battle would start underneath.
@@ -28,7 +30,7 @@ export interface OptionDef {
 }
 
 export const OPTIONS: Record<OptionId, OptionDef> = {
-  speed: { label: 'Speed', keys: ['−', '='], hint: 'Constant scroll speed, whatever the BPM', value: (s) => `C${s.cmod}` },
+  speed: { label: 'Speed', keys: ['−', '='], hint: 'Constant scroll speed, whatever the BPM', value: (s) => `C${s.cmod}`, repeats: true },
   rate: {
     label: 'Rate',
     keys: [',', '.'],
@@ -36,12 +38,14 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
     value: (s) => `${s.rate.toFixed(2)}×`,
     warn: (s) => s.rate !== 1,
     solo: true,
+    repeats: true,
   },
   offset: {
     label: 'Offset',
     keys: ['[', ']'],
     hint: 'Audio delay of your setup: + when you hear the music late',
     value: (s) => `${s.offsetMs > 0 ? '+' : ''}${s.offsetMs} ms`,
+    repeats: true,
   },
   pad: {
     label: 'Dance pad',
@@ -91,8 +95,19 @@ export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
   { title: 'Controller', ids: ['pad'] },
 ];
 
-/** The option a key drives, and which way */
-export function optionForKey(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id: OptionId; dir: number } | null {
+/**
+ * The option a key drives, and which way. Ctrl/Cmd+key is left to the browser (Cmd+X, C, V would
+ * flip No mines, open calibration, switch effects). A held key repeats only the options that step.
+ */
+export function optionForKey(
+  e: Pick<KeyboardEvent, 'code' | 'shiftKey'> & Partial<Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'repeat'>>
+): { id: OptionId; dir: number } | null {
+  if (e.ctrlKey || e.metaKey) return null;
+  const hot = keyOption(e);
+  return hot && (!e.repeat || OPTIONS[hot.id].repeats) ? hot : null;
+}
+
+function keyOption(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id: OptionId; dir: number } | null {
   switch (e.code) {
     case 'Minus':
       return { id: 'speed', dir: -1 };

@@ -75,6 +75,21 @@ describe('applyChartMods', () => {
     expect([rows(r.notes), r.minesRemoved, r.handsRemoved]).toEqual([['0:2', '0:3', '500:0'], 2, 1]);
   });
 
+  it('a practice section counts only what it lost, and keeps only its notes', () => {
+    // Mines at 0 and 500; the section 400-600 holds one of them and the tap at 500
+    const r = applyChartMods(chart, { noHands: true, noMines: true }, { from: 400, to: 600 });
+    expect([rows(r.notes), r.minesRemoved, r.handsRemoved]).toEqual([['500:0'], 1, 0]);
+    const clean = applyChartMods(chart, { noHands: false, noMines: true }, { from: 100, to: 400 });
+    expect([clean.notes, clean.minesRemoved]).toEqual([[], 0]);
+  });
+
+  it('in a section, No hands still sees a hold begun before it', () => {
+    // The hold on lane 0 runs through 1000: the jump at 1000 becomes a single, as in the whole run
+    const held = [note(0, 0, 'hold', 2000), note(1, 1000), note(2, 1000)];
+    const r = applyChartMods(held, { noHands: true, noMines: false }, { from: 500, to: 1500 });
+    expect([rows(r.notes), r.handsRemoved]).toEqual([['1000:2'], 1]);
+  });
+
   it('a chart without mines: No mines takes nothing, so the run still counts', () => {
     const plain = [note(0, 0), note(1, 500)];
     expect(applyChartMods(plain, { noHands: false, noMines: true }).minesRemoved).toBe(0);

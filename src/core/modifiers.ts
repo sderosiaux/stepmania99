@@ -36,11 +36,20 @@ export interface ChartMods {
 }
 
 /**
- * The chart as the player's options leave it, and how many notes each option took out.
+ * The notes to play as the player's options leave them, and how many each option took out.
  * Mines go first: they are never pressed, so No hands sees the same rows either way.
+ * `range` (practice) keeps the notes inside it and counts only what was taken out there, so a
+ * section with no mines says nothing of the mines elsewhere. The options still read the whole
+ * chart: a hold begun before the section still counts as held for No hands.
  */
-export function applyChartMods(notes: readonly Note[], mods: ChartMods): { notes: Note[]; handsRemoved: number; minesRemoved: number } {
+export function applyChartMods(
+  notes: readonly Note[],
+  mods: ChartMods,
+  range?: { from: number; to: number }
+): { notes: Note[]; handsRemoved: number; minesRemoved: number } {
   const withoutMines = mods.noMines ? removeMines(notes) : [...notes];
   const playable = mods.noHands ? removeHands(withoutMines) : withoutMines;
-  return { notes: playable, minesRemoved: notes.length - withoutMines.length, handsRemoved: withoutMines.length - playable.length };
+  const inRange = (ns: readonly Note[]) => (range ? ns.filter((n) => n.time >= range.from && n.time <= range.to) : [...ns]);
+  const [written, kept, played] = [notes, withoutMines, playable].map(inRange) as [Note[], Note[], Note[]];
+  return { notes: played, minesRemoved: written.length - kept.length, handsRemoved: kept.length - played.length };
 }

@@ -30,6 +30,37 @@ describe('No mines option', () => {
     expect(OPTIONS.nomines.warn?.(DEFAULT_SETTINGS)).toBe(false);
   });
 
+  it('Ctrl/Cmd+X is left to the browser (cut), as are Cmd+C and Cmd+V', () => {
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+      expect(optionForKey({ code: 'KeyX', shiftKey: false, ...mod })).toBeNull();
+      expect(optionForKey({ code: 'KeyC', shiftKey: false, ...mod })).toBeNull();
+      expect(optionForKey({ code: 'KeyV', shiftKey: false, ...mod })).toBeNull();
+    }
+  });
+
+  it('a held X flips it once; a held speed or offset key keeps stepping', () => {
+    expect(optionForKey({ code: 'KeyX', shiftKey: false, repeat: true })).toBeNull();
+    expect(optionForKey({ code: 'KeyN', shiftKey: false, repeat: true })).toBeNull();
+    expect(optionForKey({ code: 'KeyC', shiftKey: false, repeat: true })).toBeNull();
+    expect(optionForKey({ code: 'Equal', shiftKey: false, repeat: true })).toEqual({ id: 'speed', dir: 1 });
+    expect(optionForKey({ code: 'BracketLeft', shiftKey: false, repeat: true })).toEqual({ id: 'offset', dir: -1 });
+    expect(optionForKey({ code: 'Period', shiftKey: false, repeat: true })).toEqual({ id: 'rate', dir: 1 });
+  });
+
+  it('in the options panel, a held → on No mines flips it once', () => {
+    let settings = DEFAULT_SETTINGS;
+    const change = vi.fn((kind: Parameters<typeof stepOption>[1], dir: number) => (settings = stepOption(settings, kind, dir)));
+    void openOptionsPanel({ settings: () => settings, inRoom: false, change, calibrate: vi.fn(), padSetup: vi.fn() });
+    // Focusing a row puts the panel's cursor on it, as a click or Tab would
+    document.querySelector<HTMLButtonElement>('.op-row[data-id="nomines"]')!.focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', repeat: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', repeat: true }));
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(settings.noMines).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }));
+  });
+
   it('X flips it either way, and only it', () => {
     const on = stepOption(DEFAULT_SETTINGS, 'nomines', 1);
     expect(on).toEqual({ ...DEFAULT_SETTINGS, noMines: true });
