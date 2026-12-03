@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The wheel order against everything that points the wheel at a song from outside:
 // a shared link, the host of a battle room. Most played lists only the songs played,
-// Favorites only the songs marked with F.
+// Favorites only the songs marked with F. At the end, the options bar under the wheel.
 
 const mp = vi.hoisted(() => ({
   room: null as object | null,
@@ -333,5 +333,28 @@ describe('song select: favorites', () => {
     hostGoesTo('Charlie', 'Medium');
     press('KeyF');
     expect([marked(), on(screen)]).toEqual([['Charlie'], 'Charlie']);
+  });
+});
+
+describe('song select: the options bar', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+    mp.room = null;
+  });
+
+  it('holds speed and rate only: No hands and No mines stay in the options panel, X still flips No mines', () => {
+    const settings = { ...DEFAULT_SETTINGS, noHands: true, noMines: true };
+    const onSettings = vi.fn();
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onJukebox: vi.fn() });
+    screen.show(library, settings);
+    const bar = () => [...document.querySelectorAll<HTMLElement>('.options [data-opt]')].map((b) => b.dataset.opt);
+    expect(bar()).toEqual(['speed', 'rate']);
+    press('KeyX');
+    expect(onSettings).toHaveBeenLastCalledWith(expect.objectContaining({ noMines: false, noHands: true }));
+    expect(bar()).toEqual(['speed', 'rate']);
+    screen.hide();
   });
 });
