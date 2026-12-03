@@ -1,0 +1,39 @@
+/* Ramp: the cards between attempts, the stage banner over the HUD, the tile's glyph.
+   During an attempt the game's own playfield and HUD take the screen. */
+
+.ramp { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.ramp.hidden, .ramp.playing .arc-card { display: none; }
+
+.ramp-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.ramp .arc-sub b { font-family: var(--font-display); }
+
+/* Best stage per start: one tile per open checkpoint, the chosen one lit */
+.ramp-starts { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.6rem, 1fr)); gap: 0.35rem; }
+.ramp-starts li { display: grid; gap: 0.15rem; justify-items: center; padding: 0.5rem 0.3rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); border: 1px solid transparent; transition: border-color 0.18s, background 0.18s; }
+.ramp-starts li span { font: 600 0.72rem var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); }
+.ramp-starts li b { font: 800 1.2rem var(--font-display); }
+.ramp-starts li small { color: var(--text-muted); font-size: 0.72rem; }
+.ramp-starts li.none b { color: var(--text-muted); }
+.ramp-starts li.on { border-color: var(--accent-gold); background: rgba(255, 255, 255, 0.06); }
+.ramp .arc-recent b small { font: 600 0.75rem var(--font-ui); color: var(--text-secondary); }
+
+/* Stage banner (hud.message variant 'ramp'): in the margin right of the lanes (hud.layout sets --lane-right),
+   level with the receptors. Over the lanes it would hide arrows right when the tempo jumps */
+.hud-msg-ramp {
+  justify-self: end; align-self: start; width: var(--lane-right, 30%); margin-top: 12vh;
+  white-space: pre-line; font-size: clamp(1rem, 1.7vw, 1.6rem); line-height: 1.25; letter-spacing: 0.14em;
+  color: var(--accent-gold); text-shadow: 0 0 24px var(--accent-gold);
+}
+.hud-msg-ramp::first-line { font-size: 1.8em; color: var(--text-primary); }
+body.night .hud-msg-ramp { color: var(--text-primary); }
+
+/* An endless chart has no length and no final score: its time, meter and score would only mislead */
+body.ramp-run .hud-time, body.ramp-run .hud-meter, body.ramp-run .hud-score-label, body.ramp-run .hud-score, body.ramp-run .hud-pct, body.ramp-run .hud-diff { display: none; }
+
+/* Tile glyph: a stream closing up, faster and faster, then again */
+.ramp-glyph { display: inline-flex; align-items: center; gap: 0.7rem; animation: ramp-squeeze 3.2s cubic-bezier(0.55, 0, 0.9, 0.4) infinite; }
+@keyframes ramp-squeeze {
+  0% { gap: 0.7rem; opacity: 0.55; }
+  85% { gap: 0; opacity: 1; filter: drop-shadow(0 0 6px var(--accent-gold)); }
+  100% { gap: 0; opacity: 0; }
+}
