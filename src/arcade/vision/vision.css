@@ -1,0 +1,56 @@
+/* Vision: stimulus and mask are WebGL (scene.ts). The DOM only holds text that is never timed:
+   progress top left, the last display time bottom left, the question at the center, the card between
+   attempts. Corners, because the wide level's ring comes within 5 % of the top and bottom edges. */
+
+.vision { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.vision.hidden { display: none; }
+
+.vision-hud { position: absolute; top: 3.2vh; left: 3vw; display: grid; gap: 0.4rem; }
+.vision-level { font: 800 0.9rem var(--font-display); letter-spacing: 0.24em; text-transform: uppercase; color: var(--accent-cyan); text-shadow: 0 0 14px var(--accent-cyan); }
+.vision-progress { font: 600 0.9rem var(--font-ui); color: var(--text-secondary); letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+
+.vision-prompt {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: grid; justify-items: center; gap: 0.5rem; text-align: center;
+}
+.vision-prompt b { font: 900 1.6rem/1 var(--font-display); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-primary); }
+.vision-prompt small { font: 600 0.9rem var(--font-ui); color: var(--text-secondary); letter-spacing: 0.06em; white-space: nowrap; }
+
+.vision-time { position: absolute; bottom: 3.2vh; left: 3vw; font: 700 1.05rem var(--font-display); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.vision-time[data-kind='ok'] { color: var(--accent-success); }
+.vision-time[data-kind='miss'] { color: var(--accent-danger); }
+
+.vision:not(.running) .vision-hud, .vision:not(.running) .vision-prompt, .vision:not(.running) .vision-time { display: none; }
+.vision.running .arc-card { display: none; }
+
+.vision-level-line { color: var(--text-primary); font-size: 0.92rem; line-height: 1.45; }
+.vision-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* The staircase on the results card */
+.vision-stair { display: grid; gap: 0.3rem; margin: 0; }
+.vision-stair svg { width: 100%; height: auto; overflow: visible; }
+.vision-stair polyline { fill: none; stroke: var(--line-strong); stroke-width: 1.2; }
+.vision-stair circle.ok { fill: var(--accent-success); }
+.vision-stair circle.miss { fill: var(--accent-danger); }
+.vision-stair circle.rev { stroke: var(--text-primary); stroke-width: 1.2; }
+.vision-stair .thr { stroke: var(--accent-gold); stroke-width: 1; stroke-dasharray: 4 3; }
+.vision-stair figcaption { font-size: 0.75rem; color: var(--text-muted); letter-spacing: 0.04em; }
+
+/* Tile glyph, a 3 s loop: the flash (white arrow, white star at the edge) most of the time, then the
+   burst of lane-colored fragments over both, then the fixation dot */
+.vis-glyph { position: relative; display: inline-block; width: 4.4rem; height: 2.8rem; font: 900 2rem/1 var(--font-display); }
+.vis-glyph b, .vis-glyph i { position: absolute; color: var(--text-primary); text-shadow: 0 0 12px var(--text-primary); animation: vis-flash 3s infinite steps(1, end); }
+.vis-glyph b { left: 0.4rem; top: 0.4rem; }
+.vis-glyph i { right: 0.2rem; top: 0; font-style: normal; font-size: 1.2rem; }
+.vis-glyph::after {
+  content: ''; position: absolute; left: 1rem; top: 1.3rem; width: 0.3rem; height: 0.3rem; border-radius: 50%;
+  background: var(--text-secondary); opacity: 0; animation: vis-dot 3s infinite steps(1, end);
+}
+.vis-glyph s { position: absolute; width: 1.3rem; height: 0.26rem; border-radius: 2px; opacity: 0; animation: vis-mask 3s infinite steps(1, end); }
+.vis-glyph s.l0 { background: var(--lane-0); left: 0.45rem; top: 1rem; transform: rotate(38deg); }
+.vis-glyph s.l1 { background: var(--lane-1); left: 0.55rem; top: 1.75rem; transform: rotate(-24deg); }
+.vis-glyph s.l2 { background: var(--lane-2); left: 0.65rem; top: 1.3rem; transform: rotate(-62deg); }
+.vis-glyph s.l3 { background: var(--lane-3); right: 0.15rem; top: 0.55rem; transform: rotate(18deg); }
+@keyframes vis-flash { 0% { opacity: 1; } 55%, 100% { opacity: 0; } }
+@keyframes vis-mask { 0% { opacity: 0; } 55% { opacity: 1; } 75%, 100% { opacity: 0; } }
+@keyframes vis-dot { 0% { opacity: 0; } 75%, 100% { opacity: 1; } }
