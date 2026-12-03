@@ -8,6 +8,29 @@ import type { SongEntry } from './manifest';
 // new songs are drawn.
 // ============================================================================
 
+export type JukeboxAction = 'drop' | 'next' | 'previous' | 'undo' | 'favorite' | 'exit';
+
+/** What a key does in the jukebox; null leaves it to the game (V, Enter on pause…), and Ctrl/Cmd+F to the browser */
+export function jukeboxAction(e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'metaKey'>): JukeboxAction | null {
+  switch (e.code) {
+    case 'Backspace':
+    case 'Delete':
+      return 'drop';
+    case 'ArrowRight':
+      return 'next';
+    case 'ArrowLeft':
+      return 'previous';
+    case 'KeyU':
+      return 'undo';
+    case 'KeyF':
+      return e.ctrlKey || e.metaKey ? null : 'favorite';
+    case 'Escape':
+      return 'exit';
+    default:
+      return null;
+  }
+}
+
 export class Jukebox {
   private bag: SongEntry[] = [];
   private lastDrawn: string | null = null;

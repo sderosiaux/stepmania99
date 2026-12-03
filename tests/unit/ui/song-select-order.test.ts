@@ -261,6 +261,43 @@ describe('song select: favorites', () => {
     expect([order(), on(screen), listed()]).toEqual(['Favorites', 'Charlie', '1']);
   });
 
+  it('back on a song unmarked on the results screen: the cursor lands on another, and the address bar follows', () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha', 'Charlie']);
+    screen = open();
+    screen.hide();
+    window.history.replaceState(null, '', '/?song=Alpha');
+    mark(['Charlie']);
+    screen.show(library, { ...DEFAULT_SETTINGS });
+    expect([on(screen), new URL(window.location.href).searchParams.get('song')]).toEqual(['Charlie', 'Charlie']);
+  });
+
+  it('host: back on a song unmarked on the results screen, the guests are told where the cursor went', () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha', 'Charlie']);
+    mp.room = {};
+    mp.host = true;
+    screen = open();
+    expect(on(screen)).toBe('Alpha');
+    screen.hide();
+    mark(['Charlie']);
+    screen.show(library, { ...DEFAULT_SETTINGS });
+    expect([on(screen), mp.sent.at(-1)?.songId]).toEqual(['Charlie', 'Charlie']);
+  });
+
+  it("guest: back on the host's song unmarked on the results screen, the wheel stays on it, by pack", () => {
+    localStorage.setItem(SORT_KEY, 'favorites');
+    mark(['Alpha', 'Charlie']);
+    mp.room = {};
+    screen = open();
+    hostGoesTo('Alpha', 'Hard');
+    expect([order(), on(screen)]).toEqual(['Favorites', 'Alpha']);
+    screen.hide();
+    mark(['Charlie']);
+    screen.show(library, { ...DEFAULT_SETTINGS });
+    expect([order(), on(screen), screen.current?.meta.difficulty]).toEqual(['Pack', 'Alpha', 'Hard']);
+  });
+
   it('a song marked on the results screen or in the jukebox is listed on the way back', () => {
     localStorage.setItem(SORT_KEY, 'favorites');
     mark(['Alpha']);

@@ -166,6 +166,7 @@ export class SongSelectScreen {
 
   show(entries: SongEntry[], settings: Settings): void {
     this.settings = settings;
+    const before = this.current;
     const plays = getPlays();
     // Marked or unmarked meanwhile, on the results screen or in the jukebox
     this.favorites = getFavorites();
@@ -186,6 +187,12 @@ export class SongSelectScreen {
     // A song unmarked before leaving goes, one marked elsewhere comes
     if (this.sort === 'favorites' && !sameSongs(this.favorites, this.listedFavorites)) rebuild = true;
     if (rebuild) this.applySearch(this.query, false);
+    // The rebuilt wheel may no longer list the song (unmarked on the results screen): a guest stays on
+    // the host's song; anyone else lands on another, and the address bar and the guests follow
+    if (before && this.current?.entry.id !== before.entry.id) {
+      if (this.isGuest) this.locate(before.entry.id, before.meta.difficulty);
+      else this.broadcast();
+    }
     this.visible = true;
     this.previewArmed = false;
     audio.playMenuMusic();
