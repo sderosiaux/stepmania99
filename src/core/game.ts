@@ -58,6 +58,8 @@ export interface GameOptions {
   initialLife?: number;
   /** Arcade: the HUD badge's first word instead of PRACTICE / JUKEBOX / AUTOPLAY */
   badge?: string;
+  /** Arcade: music rate for this chart instead of the player's setting (battles stay 1.0x) */
+  rate?: number;
   /** Pacemaker reference: personal-best loss curve, or null to pace against `paceTarget` */
   paceCurve?: number[] | null;
   paceTarget?: { label: string; percentage: number };
@@ -122,7 +124,7 @@ export class GameController {
     this.chart = chart;
     this.opts = opts;
     // Battles are always 1.0x
-    this.rate = opts.multiplayer ? 1 : this.settings.rate;
+    this.rate = opts.multiplayer ? 1 : (opts.rate ?? this.settings.rate);
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     /** The part of the chart played: a practice loop or an arcade section */

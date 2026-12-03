@@ -9,6 +9,8 @@ import { GameController, type GameOptions } from '../core/game';
 // Song select's flow (main.ts) records scores, plays and personal levels; the
 // arcade must not, so it drives GameController itself. Esc pauses, Esc again
 // quits, Enter resumes, as in gameplay. A battle never goes through here.
+// The player's rate setting does not apply: a chart plays at 1.0x unless the
+// game asks for another rate (Run's Overdrive).
 // ============================================================================
 
 export type PlayOutcome =
@@ -50,7 +52,7 @@ export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Se
       game.onFinish = (results) => done({ kind: 'finished', results });
       document.body.classList.add('in-game');
       window.addEventListener('keydown', onKey);
-      game.start(song, chart, { autoplay: false, multiplayer: false, ...opts }).catch((error: unknown) => {
+      game.start(song, chart, { autoplay: false, multiplayer: false, rate: 1, ...opts }).catch((error: unknown) => {
         game.stop();
         done({ kind: 'error', error });
       });
