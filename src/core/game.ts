@@ -2,7 +2,7 @@ import type { Song, Chart, Note, Settings, ResultsData, Direction, DirectionStat
 import { DIRECTIONS } from '../types';
 import { audio, type SfxId } from '../audio';
 import { assetUrl } from './loader';
-import { removeHands } from './modifiers';
+import { applyChartMods } from './modifiers';
 import { input } from '../input';
 import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
@@ -80,6 +80,7 @@ export class GameController {
   private countdownShown = 0;
   private loop = 1;
   private handsRemoved = 0;
+  private minesRemoved = 0;
 
   private auto: SyntheticInput[] = [];
   private autoIdx = 0;
@@ -119,8 +120,10 @@ export class GameController {
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     // Every battle player gets the same chart
-    const playable = this.settings.noHands && !opts.multiplayer ? removeHands(chart.notes) : chart.notes;
-    this.handsRemoved = chart.notes.length - playable.length;
+    const mods = applyChartMods(chart.notes, opts.multiplayer ? { noHands: false, noMines: false } : this.settings);
+    this.handsRemoved = mods.handsRemoved;
+    this.minesRemoved = mods.minesRemoved;
+    const playable = mods.notes;
     this.notes = p ? playable.filter((n) => n.time >= p.from && n.time <= p.to) : playable;
     this.jumpRows = rowsWithJumps(this.notes);
     this.loop = 1;
@@ -160,7 +163,7 @@ export class GameController {
     this.stage.setFocus(this.settings.effects !== 'full');
     this.hud.setFocus(this.settings.effects !== 'full');
     this.stage.background.setImage(assetUrl(song.basePath, song.background));
-    const badge = [p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : '', this.rate !== 1 ? `${this.rate}×` : '', this.handsRemoved ? 'NO HANDS' : '']
+    const badge = [p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : '', this.rate !== 1 ? `${this.rate}×` : '', this.handsRemoved ? 'NO HANDS' : '', this.minesRemoved ? 'NO MINES' : '']
       .filter(Boolean)
       .join(' · ');
     this.hud.show(song, chart, badge);
@@ -631,6 +634,7 @@ export class GameController {
       directionStats,
       autoplay: this.opts.autoplay,
       handsRemoved: this.handsRemoved,
+      minesRemoved: this.minesRemoved,
     };
   }
 }
