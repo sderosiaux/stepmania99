@@ -1,0 +1,140 @@
+/* Run: intro and end cards (arcade card), the floor map with the route or card choice between floors,
+   and a small badge during a floor (multiplier, shield pips, cards in force) next to the game's HUD. */
+
+.run { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.run.hidden { display: none; }
+.run .run-card, .run .run-board, .run .run-hud { display: none; }
+.run[data-phase='intro'] .run-card, .run[data-phase='end'] .run-card { display: grid; }
+.run[data-phase='route'] .run-board, .run[data-phase='loading'] .run-board, .run[data-phase='cards'] .run-board { display: grid; }
+.run[data-phase='play'] .run-hud { display: grid; }
+
+/* ---------------------------------------------------------------- tile glyph: a light climbing seven floors */
+
+.run-glyph { display: inline-flex; align-items: center; gap: 0.5rem; }
+.run-glyph i { width: 0.72rem; height: 0.72rem; border-radius: 50%; background: currentColor; opacity: 0.25; animation: run-climb 2.8s infinite; }
+.run-glyph b { font-size: 1.9rem; opacity: 0.35; animation: run-climb 2.8s infinite; animation-delay: 1.8s; }
+.run-glyph i:nth-child(2) { animation-delay: 0.3s; }
+.run-glyph i:nth-child(3) { animation-delay: 0.6s; }
+.run-glyph i:nth-child(4) { animation-delay: 0.9s; }
+.run-glyph i:nth-child(5) { animation-delay: 1.2s; }
+.run-glyph i:nth-child(6) { animation-delay: 1.5s; }
+@keyframes run-climb { 0%, 30%, 100% { opacity: 0.25; filter: none; } 10% { opacity: 1; filter: drop-shadow(0 0 6px currentColor); } }
+
+/* ---------------------------------------------------------------- intro and end cards */
+
+.run-comfort { display: grid; grid-template-columns: auto auto 1fr; gap: 0.3rem 0.8rem; align-items: baseline; padding: 0.7rem 0.9rem; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
+.run-comfort span { font: 700 0.75rem var(--font-ui); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-secondary); }
+.run-comfort b { font: 900 1.8rem/1 var(--font-display); color: var(--accent-cyan); text-shadow: 0 0 14px var(--accent-cyan); }
+.run-comfort small { color: var(--text-muted); font-size: 0.82rem; line-height: 1.4; }
+.run-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.run-hurt { color: var(--text-secondary); }
+.run-hurt b { color: var(--accent-danger); }
+.run-stars { font: 700 1rem var(--font-display); color: var(--accent-gold); letter-spacing: 0.04em; }
+.run-ladder li span { color: var(--text-secondary); }
+.arc-recent li b small { font: 600 0.75rem var(--font-ui); color: var(--text-muted); margin-left: 0.4rem; }
+
+/* ---------------------------------------------------------------- chips: the cards in force */
+
+.run-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.run-chips li {
+  --k: var(--accent-magenta);
+  display: inline-flex; align-items: baseline; gap: 0.35rem; padding: 0.25rem 0.6rem; border-radius: 7px;
+  font: 700 0.75rem var(--font-display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--k);
+  border: 1px solid var(--k); background: rgba(8, 5, 22, 0.6); box-shadow: 0 0 12px -6px var(--k);
+}
+.run-chips li.boon { --k: var(--accent-success); }
+.run-chips li small { font: 600 0.65rem var(--font-ui); color: var(--text-muted); letter-spacing: 0.04em; text-transform: none; }
+
+/* ---------------------------------------------------------------- the board between floors */
+
+.run-board {
+  position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%);
+  width: min(1080px, 94vw); max-height: 90vh; overflow: auto; pointer-events: auto;
+  grid-template-rows: auto auto; gap: 1.4rem; padding: 1.6rem 2rem 1.5rem; background: var(--glass-strong);
+}
+
+.run-map { display: grid; gap: 1rem; }
+.run-floors { --dot: 14px; list-style: none; position: relative; display: grid; grid-template-columns: repeat(7, 1fr); padding-top: 0.3rem; }
+.run-floors::before, .run-floors::after {
+  content: ''; position: absolute; top: calc(0.3rem + var(--dot) / 2); left: calc(100% / 14); height: 2px; transform: translateY(-50%);
+}
+.run-floors::before { right: calc(100% / 14); background: var(--line-strong); }
+.run-floors::after { width: calc((100% - 100% / 7) * var(--done)); background: var(--accent-cyan); box-shadow: 0 0 10px var(--accent-cyan); transition: width 0.5s var(--ease-out); }
+.run-floors li { position: relative; z-index: 1; display: grid; justify-items: center; gap: 0.3rem; }
+.run-floors i { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--bg-deep); border: 2px solid var(--line-strong); }
+.run-floors span { font: 800 0.8rem var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
+.run-floors small { font: 600 0.72rem var(--font-ui); color: var(--text-muted); }
+.run-floors .done i { background: var(--accent-cyan); border-color: var(--accent-cyan); box-shadow: 0 0 10px var(--accent-cyan); }
+.run-floors .done span { color: var(--text-secondary); }
+.run-floors .here i { background: var(--accent-magenta); border-color: var(--accent-magenta); transform: scale(1.35); box-shadow: 0 0 16px var(--accent-magenta); animation: run-here 1.4s ease-in-out infinite; }
+.run-floors .here span { color: var(--text-primary); }
+.run-floors .here small { color: var(--accent-magenta); }
+.run-floors .boss i { border-radius: 3px; transform: rotate(45deg) scale(1.25); border-color: var(--accent-gold); }
+.run-floors .boss span { color: var(--accent-gold); }
+.run-floors .boss.here i { transform: rotate(45deg) scale(1.55); background: var(--accent-gold); box-shadow: 0 0 20px var(--accent-gold); }
+@keyframes run-here { 50% { box-shadow: 0 0 4px var(--accent-magenta); } }
+
+.run-status { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 1.2rem; align-items: center; }
+.run-status > div { display: grid; gap: 0.3rem; }
+.run-status span { font: 700 0.68rem var(--font-ui); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-muted); }
+.run-status b { font: 800 1.15rem var(--font-display); }
+.run-life p, .run-shields p { display: flex; align-items: center; gap: 0.7rem; min-height: 1.45rem; }
+.run-life i { flex: 1; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+.run-life i b { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, var(--accent-cyan), var(--accent-success)); box-shadow: 0 0 10px var(--accent-success); }
+.run-life em { font: 800 1.15rem var(--font-display); font-style: normal; }
+.run-life.low i b { background: var(--accent-danger); box-shadow: 0 0 10px var(--accent-danger); }
+.run-life.low em { color: var(--accent-danger); }
+.run-mult b { color: var(--accent-gold); text-shadow: 0 0 12px var(--accent-gold); }
+.run-shields p { gap: 0.55rem; padding-left: 0.2rem; }
+.run-shields i, .run-hud-shields i { width: 12px; height: 12px; transform: rotate(45deg); border: 2px solid var(--line-strong); border-radius: 2px; }
+.run-shields i.on, .run-hud-shields i.on { background: var(--accent-cyan); border-color: var(--accent-cyan); box-shadow: 0 0 10px var(--accent-cyan); }
+
+.run-step { display: grid; gap: 0.9rem; }
+.run-step h2 { font: 800 1.35rem var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+.run-kicker { font: 700 0.8rem var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-magenta); }
+.run-picks { display: grid; gap: 1rem; }
+.run-picks.routes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.run-picks.cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.run-picks.loading { opacity: 0.45; }
+.run-pick {
+  --k: var(--accent-cyan);
+  position: relative; display: grid; gap: 0.35rem; align-content: start; padding: 1rem 1.1rem; min-height: 9.5rem; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); opacity: 0.62;
+  transform: translateY(0) scale(0.98); transition: opacity 0.18s, transform 0.18s var(--ease-out), border-color 0.18s, box-shadow 0.25s;
+}
+.run-pick.on { opacity: 1; transform: translateY(-3px) scale(1); border-color: var(--k); box-shadow: 0 10px 34px -14px var(--k), inset 0 0 0 1px var(--k); }
+.run-pick.boon { --k: var(--accent-success); }
+.run-pick.pact { --k: var(--accent-magenta); }
+.run-pick h4 { font: 800 1.1rem var(--font-display); letter-spacing: 0.06em; padding-right: 3rem; }
+.run-pick p { color: var(--text-secondary); font-size: 0.9rem; line-height: 1.4; }
+.run-pick.card small { font: 700 0.7rem var(--font-ui); letter-spacing: 0.2em; text-transform: uppercase; color: var(--k); }
+.run-pick.card p { color: var(--text-primary); font-size: 0.95rem; }
+.run-pick.card em { font: 600 0.78rem var(--font-ui); font-style: normal; color: var(--text-muted); margin-top: auto; }
+.run-lv { position: absolute; top: 0.8rem; right: 1rem; display: grid; justify-items: end; }
+.run-lv b { font: 900 1.9rem/1 var(--font-display); color: var(--k); text-shadow: 0 0 14px var(--k); }
+.run-lv small { font: 700 0.72rem var(--font-display); color: var(--accent-gold); }
+.run-diff { font-family: var(--font-display); font-size: 0.78rem !important; letter-spacing: 0.06em; }
+.run-traits { color: var(--accent-gold) !important; }
+.run-len { color: var(--text-muted) !important; font-size: 0.8rem !important; }
+.run-armed { color: var(--accent-danger); font-weight: 700; }
+.run-loading { color: var(--text-secondary); letter-spacing: 0.2em; text-transform: uppercase; font: 700 0.85rem var(--font-display); }
+
+/* ---------------------------------------------------------------- during a floor, by the game's HUD */
+
+.run-hud { position: absolute; right: 3vw; bottom: 7vh; justify-items: end; gap: 0.6rem; }
+.run-hud-mult { display: grid; justify-items: end; }
+.run-hud-mult span { font: 700 0.7rem var(--font-display); letter-spacing: 0.35em; text-transform: uppercase; color: var(--text-secondary); }
+.run-hud-mult b { font: 900 2rem/1 var(--font-display); color: var(--accent-gold); text-shadow: 0 0 16px var(--accent-gold); }
+.run-hud-shields { display: flex; gap: 0.6rem; }
+.run-hud-shields i { width: 14px; height: 14px; }
+.run-hud-shields i.broken { animation: run-break 0.6s var(--ease-out) forwards; }
+@keyframes run-break {
+  0% { background: var(--text-primary); box-shadow: 0 0 22px var(--accent-cyan); transform: rotate(45deg) scale(1.6); }
+  100% { background: transparent; border-color: var(--line); box-shadow: none; transform: rotate(45deg) scale(0.8); opacity: 0.35; }
+}
+.run-hud .run-chips { justify-content: flex-end; max-width: 22vw; }
+
+@media (max-width: 860px) {
+  .run-picks.cards { grid-template-columns: 1fr; }
+  .run-status { grid-template-columns: 1fr 1fr; }
+}
