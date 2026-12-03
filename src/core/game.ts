@@ -633,7 +633,6 @@ export class GameController {
       directionStats,
       autoplay: this.opts.autoplay,
       handsRemoved: this.handsRemoved,
-      minesRemoved: this.minesRemoved,
     };
   }
 }

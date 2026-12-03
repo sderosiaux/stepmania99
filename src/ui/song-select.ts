@@ -961,7 +961,7 @@ export class SongSelectScreen {
     }
   }
 
-  /** Speed and rate, whatever keeps this run from setting a record, and the way into the options panel */
+  /** Speed and rate, the chart options that are on, and the way into the options panel */
   private renderOptions(): void {
     const el = this.root.querySelector('.options') as HTMLElement;
     const s = this.settings;
@@ -971,7 +971,7 @@ export class SongSelectScreen {
       return `<button class="opt ${o.warn?.(s) ? 'warn' : ''}" data-opt="${id}" ${o.solo && inRoom ? 'disabled' : ''} title="${escapeHtml(o.hint)}">
         <span class="opt-k">${o.keys.map((k) => `<kbd>${k}</kbd>`).join('')}</span><span class="opt-l">${o.label}</span><b>${o.value(s)}</b></button>`;
     };
-    const shown: OptionId[] = [...BAR_OPTIONS, ...CHART_OPTIONS.filter((id) => OPTIONS[id].warn?.(s))];
+    const shown: OptionId[] = [...BAR_OPTIONS, ...CHART_OPTIONS.filter((o) => o.on(s)).map((o) => o.id)];
     el.innerHTML = `
       ${shown.map(button).join('')}
       <button class="opt opt-more" data-act="options" title="Offset, calibration, view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>Options</b></button>

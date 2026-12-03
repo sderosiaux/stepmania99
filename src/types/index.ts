@@ -260,10 +260,8 @@ export interface ResultsData {
   lifeHistory: { time: number; life: number }[];
   directionStats: Record<Direction, DirectionStats>;
   autoplay: boolean;
-  /** Arrows the No hands option took out: the chart was easier, so not a record */
+  /** Arrows the No hands option took out: still a record, but not a run for personal levels */
   handsRemoved: number;
-  /** Mines the No mines option took out: nothing left to avoid, so not a record */
-  minesRemoved: number;
 }
 
 // ============================================================================

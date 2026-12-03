@@ -114,7 +114,6 @@ describe('logging a run', () => {
       autoplay: false,
       rate: 1,
       handsRemoved: 0,
-      minesRemoved: 0,
       ...over,
     }) as ResultsData;
 
@@ -128,13 +127,12 @@ describe('logging a run', () => {
     expect(logged[0]!.breaks).toHaveLength(chartWindows(notes).length);
   });
 
-  it('leaves out autoplay, other rates, removed hands or mines, practice and battles', async () => {
+  it('leaves out autoplay, other rates, removed hands, practice and battles', async () => {
     const my = await fresh();
     await my.load(entries);
     my.record(result({ autoplay: true }), true);
     my.record(result({ rate: 0.8 }), true);
     my.record(result({ handsRemoved: 3 }), true);
-    my.record(result({ minesRemoved: 5 }), true);
     my.record(result(), false);
     expect(getRunBook().runs).toEqual([]);
   });

@@ -68,10 +68,10 @@ class MyLevels {
 
   /**
    * Log a run for learning. Left out: what the player did not play alone and as written
-   * (autoplay, practice loop, battle with injected arrows, other rate, hands or mines removed).
+   * (autoplay, practice loop, battle with injected arrows, other rate, hands removed). No mines runs are kept: see docs/decisions.md.
    */
   record(r: ResultsData, asWritten: boolean): void {
-    if (!asWritten || r.autoplay || r.rate !== 1 || r.handsRemoved > 0 || r.minesRemoved > 0) return;
+    if (!asWritten || r.autoplay || r.rate !== 1 || r.handsRemoved > 0) return;
     const windows = chartWindows(r.chart.notes);
     const breaks = runBreaks(windows, r.errors, r.failed);
     if (breaks.length === 0) return;
