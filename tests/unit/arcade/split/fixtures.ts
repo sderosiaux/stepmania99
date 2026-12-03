@@ -1,0 +1,82 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { parseSimfile } from '../../../../src/parser/simfile';
+import { buildTimingData, type TimingData } from '../../../../src/core/timing-data';
+import type { Chart, Song } from '../../../../src/types';
+import { START_COLUMNS, endTimeOf, halfOf, laneOf, swappedAt, type SplitTrack } from '../../../../src/arcade/split/rules';
+
+// Split test fixtures: real charts, parsed by the game's own parser. A worktree's library is
+// tiny, so the screen tests build their songs here; the tracked simfiles under public/songs
+// give the generator real step patterns (streams, jacks, jumps, holds, one-sided rows).
+
+/** A .sm file with one dance-single chart; `measures` are rows of four columns, ',' between measures */
+export function sm(measures: readonly string[], opts: { bpm?: number; offset?: number; difficulty?: string; level?: number; music?: string; stops?: string } = {}): string {
+  return `#TITLE:Fixture;
+#ARTIST:Tests;
+#MUSIC:${opts.music ?? 'virtual'};
+#OFFSET:${opts.offset ?? 0};
+#BPMS:0.000=${opts.bpm ?? 120};
+#STOPS:${opts.stops ?? ''};
+#NOTES:
+     dance-single:
+     :
+     ${opts.difficulty ?? 'Easy'}:
+     ${opts.level ?? 1}:
+     0,0,0,0,0:
+${measures.join('\n,\n')}
+;`;
+}
+
+export function songOf(text: string, id = 'fixture'): Song {
+  const { song } = parseSimfile(text, id, '');
+  if (!song) throw new Error('fixture did not parse');
+  return song;
+}
+
+export function chartOf(text: string): { chart: Chart; timing: TimingData } {
+  const chart = songOf(text).charts[0]!;
+  return { chart, timing: buildTimingData(chart.timing) };
+}
+
+/** A measure of `n` rows (4, 8, 16…) from a function of the row index; '0000' where it returns null */
+export function measure(n: number, row: (i: number) => string | null): string {
+  return Array.from({ length: n }, (_, i) => row(i) ?? '0000').join('\n');
+}
+
+const SONGS = path.resolve(__dirname, '../../../../public/songs');
+
+function simfiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const p = path.join(dir, name);
+    if (statSync(p).isDirectory()) return simfiles(p);
+    return name.endsWith('.sm') ? [p] : [];
+  });
+}
+
+/** Every chart of every .sm tracked under public/songs */
+export function trackedCharts(): { name: string; chart: Chart; timing: TimingData }[] {
+  return simfiles(SONGS).flatMap((file) => {
+    const song = songOf(readFileSync(file, 'utf8'), path.basename(file));
+    return song.charts.map((chart) => ({ name: `${path.basename(file)} ${chart.difficulty} ${chart.level}`, chart, timing: buildTimingData(chart.timing) }));
+  });
+}
+
+/** The presses of a player who never misses: each move halfway between the last constraint and the next */
+export function perfectPresses(track: SplitTrack): { lane: number; t: number }[] {
+  const presses: { lane: number; t: number }[] = [];
+  for (const h of [0, 1]) {
+    let column = START_COLUMNS[h as 0 | 1];
+    let free = -Infinity;
+    for (const o of track.objects.filter((x) => halfOf(x.column) === h)) {
+      const want = o.kind === 'gem' ? o.column : column === o.column ? o.column ^ 1 : column;
+      if (want !== column) {
+        const t = free === -Infinity ? o.time - 100 : (free + o.time) / 2;
+        presses.push({ lane: laneOf(want, swappedAt(track.swaps, t)), t });
+        column = want;
+      }
+      free = Math.max(free, endTimeOf(o));
+    }
+  }
+  return presses.sort((a, b) => a.t - b.t);
+}
+
