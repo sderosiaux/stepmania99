@@ -54,7 +54,7 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 
 <img src="docs/media/jukebox.webp" alt="Jukebox playing a song on its own">
 
-`J` shuffles the songs you're looking at and lets the game play them on its own. `←` `→` to go back and forth, `⌫` to drop a song you never want to hear again (it remembers), `U` to undo.
+`J` shuffles the songs you're looking at and lets the game play them on its own. `←` `→` to go back and forth, `⌫` to drop a song you never want to hear again (it remembers), `U` to undo, `F` to keep one in your favorites.
 
 ## Controls
 
@@ -62,9 +62,9 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 |---|---|
 | Playing | Arrows or `S` `D` `K` `L`. USB dance pads and gamepads work too. |
 | In a song | `Esc` pause, then `Enter` resume after a 3-2-1 or `R` restart from the top · `V` effects on/off |
-| Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level or most played (the songs played, once there is one) · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice |
+| Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level, most played (the songs played, once there is one) or favorites (`Shift+G` from pack) · `F` mark a favorite · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice |
 | Options | `O` options panel · `-` `=` speed · `,` `.` rate · `[` `]` offset · `C` calibrate · `P` view · `T` assist clap · `N` no hands · `R` receptors · `H` hit ms · `B` dance pad setup |
-| Elsewhere | `J` jukebox · `M` multiplayer · `L` copy a link to this chart · hold `Tab` to fast-forward the menus |
+| Elsewhere | `F` on the results screen marks the song a favorite · `J` jukebox · `M` multiplayer · `L` copy a link to this chart · hold `Tab` to fast-forward the menus |
 
 **Calibrate before anything else.** `C` plays a clap; tap along with your eyes closed. It measures your offset from the audio alone, since a visual cue would add display lag to the number. On Bluetooth headphones expect 100 ms or more, and calibrate again when you switch outputs.
 

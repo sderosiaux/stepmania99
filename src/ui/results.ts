@@ -5,6 +5,7 @@ import { JUDGMENT_LABEL, THEME } from '../render/theme';
 import { escapeHtml, fitCanvas } from './dom';
 import { breakdown, coach } from './precision';
 import { chartStats } from './chart-stats';
+import { getFavorites, toggleFavorite } from './storage';
 
 // ============================================================================
 // Results: staged reveal (judgments → score → grade slam → badges), then the
@@ -47,6 +48,7 @@ export class ResultsScreen {
   private timers: number[] = [];
   private visible = false;
   private suggestion = 0;
+  private songId = '';
 
   constructor(
     parent: HTMLElement,
@@ -60,6 +62,7 @@ export class ResultsScreen {
   show(r: ResultsData, newRecord: boolean, multiplayer: boolean): void {
     this.visible = true;
     this.clearTimers();
+    this.songId = r.song.id;
     const stats = offsetStats(r.offsets);
     this.suggestion = !r.autoplay && r.offsets.length >= MIN_SAMPLES_FOR_SUGGESTION && Math.abs(stats.median) >= SUGGESTION_THRESHOLD_MS ? Math.round(stats.median) : 0;
     const grades: JudgmentGrade[] = ['marvelous', 'perfect', 'great', 'good', 'boo', 'miss'];
@@ -136,6 +139,7 @@ export class ResultsScreen {
           <canvas class="res-life"></canvas>
         </section>
         <footer class="res-actions">
+          <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>F</kbd> <span class="fav-star"></span> Favorite</button>
           ${multiplayer ? '' : '<button class="btn" data-act="retry"><kbd>R</kbd> Retry</button>'}
           <button class="btn btn-primary" data-act="continue"><kbd>Enter</kbd> Continue</button>
         </footer>
@@ -146,6 +150,8 @@ export class ResultsScreen {
     this.root.querySelector('[data-act="continue"]')!.addEventListener('click', () => this.leave('continue'));
     this.root.querySelector('[data-act="retry"]')?.addEventListener('click', () => this.leave('retry'));
     this.root.querySelector('[data-act="offset"]')?.addEventListener('click', () => this.applyOffset());
+    this.root.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
+    this.renderFavorite();
     window.addEventListener('keydown', this.onKey);
 
     this.drawHistogram(r.offsets);
@@ -165,6 +171,7 @@ export class ResultsScreen {
     if (e.code === 'Enter' || e.code === 'Escape') this.leave('continue');
     else if (e.code === 'KeyR' && this.root.querySelector('[data-act="retry"]')) this.leave('retry');
     else if (e.code === 'KeyO') this.applyOffset();
+    else if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey) this.markFavorite();
     else return;
     e.preventDefault();
   };
@@ -176,6 +183,21 @@ export class ResultsScreen {
     if (s) s.innerHTML = `Offset shifted by <b>${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms</b>. Retry to feel the difference.`;
     audio.play1('ui-select');
     this.suggestion = 0;
+  }
+
+  /** F: the song turned out worth finding again, or not */
+  private markFavorite(): void {
+    const on = toggleFavorite(this.songId);
+    audio.play1(on ? 'ui-select' : 'ui-back', { gain: 0.6 });
+    this.renderFavorite();
+  }
+
+  private renderFavorite(): void {
+    const b = this.root.querySelector('[data-act="fav"]') as HTMLElement;
+    const on = getFavorites().has(this.songId);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.fav-star')!.textContent = on ? '★' : '☆';
   }
 
   private leave(to: 'continue' | 'retry'): void {

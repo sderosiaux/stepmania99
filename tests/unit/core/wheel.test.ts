@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { availableSorts, buildRows, findRow, groupOf, nextSort, parseQuery, rowAfterSortChange, usableSort } from '../../../src/core/wheel';
+import { availableSorts, buildRows, findRow, groupOf, listsSong, nextSort, parseQuery, rowAfterSortChange, usableSort } from '../../../src/core/wheel';
 import type { ChartMeta, SongEntry } from '../../../src/core/manifest';
 import type { Difficulty } from '../../../src/types';
 
@@ -68,17 +68,17 @@ describe('personal levels', () => {
   });
 
   it('my: keeps the charts whose personal level rounds into the range, one row per chart', () => {
-    expect(keys(buildRows(songs, parseQuery('my:14-15'), 'pack', {}, myLevel))).toEqual(['Charlie::Medium', 'Charlie::Challenge']);
-    expect(keys(buildRows(songs, parseQuery('my:9'), 'pack', {}, myLevel))).toEqual(['Alpha::Hard']);
+    expect(keys(buildRows(songs, parseQuery('my:14-15'), 'pack', { myLevel }))).toEqual(['Charlie::Medium', 'Charlie::Challenge']);
+    expect(keys(buildRows(songs, parseQuery('my:9'), 'pack', { myLevel }))).toEqual(['Alpha::Hard']);
   });
 
   it('my: leaves out charts that have no personal level', () => {
-    expect(keys(buildRows(songs, parseQuery('my:1+'), 'pack', {}, myLevel))).not.toContain('Bravo::Challenge');
+    expect(keys(buildRows(songs, parseQuery('my:1+'), 'pack', { myLevel }))).not.toContain('Bravo::Challenge');
     expect(buildRows(songs, parseQuery('my:1+'), 'pack')).toEqual([]);
   });
 
   it('by my level: ordered by it, a chart without one standing at its own level', () => {
-    expect(keys(buildRows(songs, parseQuery(''), 'mine', {}, myLevel))).toEqual(['Alpha::Easy', 'Bravo::Challenge', 'Alpha::Hard', 'Charlie::Medium', 'Charlie::Challenge']);
+    expect(keys(buildRows(songs, parseQuery(''), 'mine', { myLevel }))).toEqual(['Alpha::Easy', 'Bravo::Challenge', 'Alpha::Hard', 'Charlie::Medium', 'Charlie::Challenge']);
   });
 
   it('by my level with none yet: the same wheel as by level', () => {
@@ -86,8 +86,8 @@ describe('personal levels', () => {
   });
 
   it('groups by the rounded personal level', () => {
-    const rows = buildRows(songs, parseQuery(''), 'mine', {}, myLevel);
-    expect(rows.map((r) => groupOf(r, 'mine', {}, myLevel))).toEqual([4, 9, 9, 14, 15]);
+    const rows = buildRows(songs, parseQuery(''), 'mine', { myLevel });
+    expect(rows.map((r) => groupOf(r, 'mine', { myLevel }))).toEqual([4, 9, 9, 14, 15]);
   });
 });
 
@@ -155,7 +155,7 @@ describe('most played', () => {
 
   it('orders songs by plays, the latest first among equals; songs never played are left out', () => {
     const more = [...songs, song('Delta', 'P3', [chart('Easy', 3)]), song('Echo', 'P0', [chart('Hard', 9)])];
-    expect(keys(buildRows(more, parseQuery(''), 'played', plays))).toEqual(['Charlie', 'Bravo', 'Alpha']);
+    expect(keys(buildRows(more, parseQuery(''), 'played', { plays: plays }))).toEqual(['Charlie', 'Bravo', 'Alpha']);
   });
 
   it('nothing played yet: an empty list', () => {
@@ -163,14 +163,14 @@ describe('most played', () => {
   });
 
   it('keeps one row per song unless a level is asked for', () => {
-    expect(buildRows(songs, parseQuery(''), 'played', plays).every((r) => r.chart === null)).toBe(true);
-    expect(keys(buildRows(songs, parseQuery('lv:12'), 'played', plays))).toEqual(['Charlie::Medium', 'Alpha::Hard']);
+    expect(buildRows(songs, parseQuery(''), 'played', { plays: plays }).every((r) => r.chart === null)).toBe(true);
+    expect(keys(buildRows(songs, parseQuery('lv:12'), 'played', { plays: plays }))).toEqual(['Charlie::Medium', 'Alpha::Hard']);
   });
 
   it('PgUp/PgDn groups: play counts', () => {
     const counts = { Alpha: { count: 1, last: 1 }, Bravo: { count: 3, last: 1 }, Charlie: { count: 3, last: 2 } };
-    const rows = buildRows([...songs, song('Delta', 'P3', [chart('Easy', 3)])], parseQuery(''), 'played', counts);
-    expect(rows.map((r) => groupOf(r, 'played', counts))).toEqual([3, 3, 1]);
+    const rows = buildRows([...songs, song('Delta', 'P3', [chart('Easy', 3)])], parseQuery(''), 'played', { plays: counts });
+    expect(rows.map((r) => groupOf(r, 'played', { plays: counts }))).toEqual([3, 3, 1]);
   });
 });
 
@@ -180,12 +180,12 @@ describe('rowAfterSortChange: where the cursor lands after switching the order',
   const lookingAtBravo = { songId: 'Bravo', difficulty: 'Challenge' as Difficulty };
 
   it('most played: on the most played song, wherever the cursor was', () => {
-    const rows = buildRows(songs, q, 'played', plays);
+    const rows = buildRows(songs, q, 'played', { plays: plays });
     expect(rows[rowAfterSortChange(rows, 'played', lookingAtBravo)]!.entry.id).toBe('Charlie');
   });
 
   it('most played lists only played songs, so the cursor is never on an unplayed one', () => {
-    const rows = buildRows(songs, q, 'played', plays);
+    const rows = buildRows(songs, q, 'played', { plays: plays });
     expect(rows.map((r) => r.entry.id)).toEqual(['Charlie', 'Bravo']);
     expect(rowAfterSortChange(rows, 'played', { songId: 'Alpha', difficulty: 'Easy' })).toBe(0);
   });
@@ -214,28 +214,72 @@ describe('Most played is only offered once a song has been played', () => {
   const played = { Alpha: { count: 1, last: 1 } };
 
   it('G skips it while nothing has been played', () => {
-    expect(availableSorts({}, songs)).toEqual(['pack', 'level', 'mine']);
-    expect(nextSort('mine', 1, {}, songs)).toBe('pack');
-    expect(nextSort('pack', -1, {}, songs)).toBe('mine');
+    expect(availableSorts(songs)).toEqual(['pack', 'level', 'mine']);
+    expect(nextSort('mine', 1, songs)).toBe('pack');
+    expect(nextSort('pack', -1, songs)).toBe('mine');
   });
 
   it('G offers it after the first play', () => {
-    expect(availableSorts(played, songs)).toEqual(['pack', 'level', 'mine', 'played']);
-    expect(nextSort('mine', 1, played, songs)).toBe('played');
-    expect(nextSort('played', 1, played, songs)).toBe('pack');
+    expect(availableSorts(songs, { plays: played })).toEqual(['pack', 'level', 'mine', 'played']);
+    expect(nextSort('mine', 1, songs, { plays: played })).toBe('played');
+    expect(nextSort('played', 1, songs, { plays: played })).toBe('pack');
   });
 
   it('a saved Most played with nothing played (history cleared) opens by pack', () => {
-    expect(usableSort('played', {}, songs)).toBe('pack');
-    expect(usableSort('played', played, songs)).toBe('played');
-    expect(usableSort('level', {}, songs)).toBe('level');
+    expect(usableSort('played', songs)).toBe('pack');
+    expect(usableSort('played', songs, { plays: played })).toBe('played');
+    expect(usableSort('level', songs)).toBe('level');
   });
 
   it('plays of songs this library does not have do not count: the list would be empty', () => {
     const elsewhere = { 'Gone/Song': { count: 7, last: 1 } };
-    expect(buildRows(songs, parseQuery(''), 'played', elsewhere)).toEqual([]);
-    expect(availableSorts(elsewhere, songs)).toEqual(['pack', 'level', 'mine']);
-    expect(nextSort('mine', 1, elsewhere, songs)).toBe('pack');
-    expect(usableSort('played', elsewhere, songs)).toBe('pack');
+    expect(buildRows(songs, parseQuery(''), 'played', { plays: elsewhere })).toEqual([]);
+    expect(availableSorts(songs, { plays: elsewhere })).toEqual(['pack', 'level', 'mine']);
+    expect(nextSort('mine', 1, songs, { plays: elsewhere })).toBe('pack');
+    expect(usableSort('played', songs, { plays: elsewhere })).toBe('pack');
+  });
+});
+
+describe('favorites', () => {
+  const favorites = new Set(['Charlie', 'Alpha']);
+  const plays = { Alpha: { count: 1, last: 1 } };
+
+  it('lists only the songs marked, in pack order, one row per song unless a level is asked for', () => {
+    expect(keys(buildRows(songs, parseQuery(''), 'favorites', { favorites }))).toEqual(['Alpha', 'Charlie']);
+    expect(keys(buildRows(songs, parseQuery('lv:12'), 'favorites', { favorites }))).toEqual(['Alpha::Hard', 'Charlie::Medium']);
+    expect(keys(buildRows(songs, parseQuery('p2'), 'favorites', { favorites }))).toEqual(['Charlie']);
+  });
+
+  it('PgUp/PgDn groups: packs', () => {
+    const rows = buildRows(songs, parseQuery(''), 'favorites', { favorites });
+    expect(rows.map((r) => groupOf(r, 'favorites'))).toEqual(['P1', 'P2']);
+  });
+
+  it('keeps the song being looked at when it is one, else opens on the first', () => {
+    const rows = buildRows(songs, parseQuery(''), 'favorites', { favorites });
+    expect(rows[rowAfterSortChange(rows, 'favorites', { songId: 'Charlie', difficulty: 'Medium' })]!.entry.id).toBe('Charlie');
+    expect(rowAfterSortChange(rows, 'favorites', { songId: 'Bravo', difficulty: 'Challenge' })).toBe(0);
+  });
+
+  it('only Most played and Favorites leave songs out', () => {
+    expect(listsSong('favorites', 'Bravo', { favorites })).toBe(false);
+    expect(listsSong('favorites', 'Alpha', { favorites })).toBe(true);
+    expect(listsSong('played', 'Bravo', { plays })).toBe(false);
+    for (const sort of ['pack', 'level', 'mine'] as const) expect(listsSong(sort, 'Bravo')).toBe(true);
+  });
+
+  it('offered once a song of this library is marked, last of the cycle: Shift+G from by pack lands on it', () => {
+    expect(availableSorts(songs, { plays })).toEqual(['pack', 'level', 'mine', 'played']);
+    expect(availableSorts(songs, { favorites })).toEqual(['pack', 'level', 'mine', 'favorites']);
+    expect(nextSort('pack', -1, songs, { plays, favorites })).toBe('favorites');
+    expect(nextSort('played', 1, songs, { plays, favorites })).toBe('favorites');
+    expect(nextSort('favorites', 1, songs, { plays, favorites })).toBe('pack');
+  });
+
+  it('a saved Favorites with none left, or only songs this library does not have, opens by pack', () => {
+    expect(usableSort('favorites', songs)).toBe('pack');
+    expect(usableSort('favorites', songs, { favorites: new Set(['Gone/Song']) })).toBe('pack');
+    expect(usableSort('favorites', songs, { favorites })).toBe('favorites');
+    expect(nextSort('favorites', 1, songs)).toBe('pack');
   });
 });
