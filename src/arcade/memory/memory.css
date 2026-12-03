@@ -1,0 +1,50 @@
+/* Memory: the four sockets are in the WebGL stage; length, lives, the answer's dots and what to do now on top; a card between attempts */
+
+.memory { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.memory.hidden { display: none; }
+.memory.running .arc-card { display: none; }
+.memory:not(.running) .mem-hud { display: none; }
+
+/* Length and lives on top; what to do now and the answer's dots under the sockets, where the eyes are */
+.mem-hud {
+  position: absolute; top: 6vh; left: 50%; transform: translateX(-50%);
+  display: grid; justify-items: center; gap: 0.75rem;
+}
+.mem-under { top: 71vh; gap: 0.9rem; }
+.mem-length { display: grid; justify-items: center; gap: 0.35rem; }
+.mem-length span { font: 700 0.75rem var(--font-ui); letter-spacing: 0.3em; text-transform: uppercase; color: var(--text-muted); }
+.mem-length b { font: 900 3.8rem/1 var(--font-display); text-shadow: 0 0 24px var(--accent-cyan); }
+
+.mem-lives { display: flex; gap: 0.5rem; }
+.mem-lives i {
+  width: 0.7rem; height: 0.7rem; border-radius: 50%; border: 1px solid var(--accent-magenta);
+  background: var(--accent-magenta); box-shadow: 0 0 10px var(--accent-magenta);
+  transition: background 0.25s, box-shadow 0.25s, border-color 0.25s;
+}
+.mem-lives i.lost { background: transparent; box-shadow: none; border-color: var(--line-strong); }
+
+/* One dot per arrow of the round, a gap every 4 as in the call; filled as the answer goes */
+.mem-dots { display: flex; gap: 4px; min-height: 8px; }
+.mem-dots i { width: 8px; height: 8px; border-radius: 2px; background: var(--line-strong); transition: background 0.12s; }
+.mem-dots i.gap { margin-left: 9px; }
+.mem-dots i.on { background: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan); }
+
+.mem-phase { font: 800 1.35rem/1 var(--font-display); letter-spacing: 0.32em; text-transform: uppercase; min-height: 1.35rem; }
+.mem-phase[data-kind='watch'] { color: var(--text-secondary); }
+.mem-phase[data-kind='turn'] { color: var(--accent-cyan); text-shadow: 0 0 16px var(--accent-cyan); }
+.mem-phase[data-kind='bad'] { color: var(--accent-danger); text-shadow: 0 0 16px var(--accent-danger); }
+
+.mem-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.mem-lost span { color: var(--text-secondary); }
+.arc-recent b small { font: 600 0.72rem var(--font-ui); color: var(--text-muted); letter-spacing: 0.04em; margin-right: 0.3rem; }
+
+/* Tile glyph: the four sockets in lane order, a short call lighting them, then a rest */
+.mem-g { opacity: 0.25; animation: mem-call 4s infinite; }
+.mem-g.l0 { animation-delay: 0s; }
+.mem-g.l2 { animation-delay: 0.45s; }
+.mem-g.l1 { animation-delay: 0.9s; }
+.mem-g.l3 { animation-delay: 1.35s; }
+@keyframes mem-call {
+  0%, 9% { opacity: 1; text-shadow: 0 0 14px currentColor; }
+  12%, 100% { opacity: 0.25; text-shadow: none; }
+}

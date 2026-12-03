@@ -328,8 +328,9 @@ export class AudioEngine {
   /**
    * A lane tone: one short synthesized note of a Cmaj7 chord per lane (← C4, ↓ E4, ↑ G4, → B4), on the sfx bus.
    * `at`: a song time to schedule it on the song timeline (cancelled by pause/stop, like scheduleAt); now otherwise.
+   * `bend`: semitones the pitch glides by over the note (Memory's falling tone before a reverse round).
    */
-  tone(lane: number, opts: { at?: number; gain?: number; durationMs?: number } = {}): void {
+  tone(lane: number, opts: { at?: number; gain?: number; durationMs?: number; bend?: number } = {}): void {
     const ctx = this.ctx;
     const hz = LANE_TONE_HZ[lane];
     if (!ctx || ctx.state !== 'running' || !this.buses || hz === undefined) return;
@@ -343,6 +344,10 @@ export class AudioEngine {
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.value = hz;
+    if (opts.bend) {
+      osc.frequency.setValueAtTime(hz, when);
+      osc.frequency.exponentialRampToValueAtTime(hz * 2 ** (opts.bend / 12), when + dur);
+    }
     const g = ctx.createGain();
     const peak = 0.35 * (opts.gain ?? 1);
     g.gain.setValueAtTime(0, when);
