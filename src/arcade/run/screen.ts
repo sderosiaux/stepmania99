@@ -284,6 +284,7 @@ export class RunScreen {
     const opts: PlayOptions = {
       initialLife: run.life,
       badge: `RUN · FLOOR ${floor}${floor === BOSS_FLOOR ? ' · BOSS' : ''}`,
+      quitLabel: 'abandon the run (it counts as a death)',
       rate: fx.rate,
       rules: fx.rules,
       removeMines: fx.removeMines,

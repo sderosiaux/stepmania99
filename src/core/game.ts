@@ -61,6 +61,8 @@ export interface GameOptions {
   badge?: string;
   /** Arcade: music rate for this chart instead of the player's setting (battles stay 1.0x) */
   rate?: number;
+  /** Arcade: what Esc on the pause card does, shown there ("abandon the run"); no R restart line */
+  quitLabel?: string;
   /** Arcade: the chart is played as given, the player's No hands and No mines left out (a generated chart is its game's protocol) */
   asWritten?: boolean;
   /** Arcade: background energy (0..1) at a song time, in place of the combo's (Ramp: it rises with the stage) */
@@ -321,7 +323,7 @@ export class GameController {
   pause(): void {
     if (this.phase === 'resuming') {
       this.phase = 'paused';
-      this.hud.showPause(true, false);
+      this.hud.showPause(true, false, this.opts.quitLabel);
       return;
     }
     if (!this.canPause) return;
@@ -335,7 +337,7 @@ export class GameController {
     if (this.phase !== 'playing') return;
     audio.pause(raw);
     this.phase = 'paused';
-    this.hud.showPause(true, false);
+    this.hud.showPause(true, false, this.opts.quitLabel);
   }
 
   /** Field stays frozen through a 3-2-1, then the song continues from the exact pause point */
