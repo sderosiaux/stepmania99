@@ -52,7 +52,7 @@ export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Se
       game.onFinish = (results) => done({ kind: 'finished', results });
       document.body.classList.add('in-game');
       window.addEventListener('keydown', onKey);
-      game.start(song, chart, { autoplay: false, multiplayer: false, rate: 1, ...opts }).catch((error: unknown) => {
+      game.start(song, chart, { autoplay: false, multiplayer: false, rate: 1, quitLabel: 'leave this chart', ...opts }).catch((error: unknown) => {
         game.stop();
         done({ kind: 'error', error });
       });

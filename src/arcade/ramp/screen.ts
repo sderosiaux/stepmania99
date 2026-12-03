@@ -202,6 +202,7 @@ export class RampScreen {
     this.lanes.stop();
     const outcome = await this.deps.playChart(plan.song, plan.chart, {
       badge: 'RAMP',
+      quitLabel: 'stop this attempt (not saved)',
       asWritten: true,
       energy: (ms) => stageEnergy(stageAt(plan, ms)),
       onFail: () => {
