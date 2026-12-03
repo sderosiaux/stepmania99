@@ -1,0 +1,72 @@
+/* Tempo: the silent ring is drawn in the WebGL stage; around it the tier and phase above, the count inside,
+   the early / late track under it (screen.ts sets --ring-*), and a card between attempts */
+
+.tempo { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; --ring-x: 50%; --ring-y: 46%; --ring-top: 22%; --ring-bottom: 70%; }
+.tempo.hidden { display: none; }
+.tempo.running .arc-card { display: none; }
+.tempo:not(.running) .tempo-play { display: none; }
+
+.tempo-head {
+  position: absolute; left: 50%; top: calc(var(--ring-top) - 2vh); transform: translate(-50%, -100%);
+  display: grid; justify-items: center; gap: 0.5rem; text-align: center; white-space: nowrap;
+  /* The backdrop's sun glows right behind: a dark halo keeps the text readable */
+  text-shadow: 0 0 10px var(--bg-void), 0 0 4px var(--bg-void);
+}
+.tempo-tier { font: 600 0.8rem var(--font-ui); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-secondary); }
+.tempo-phase { font: 900 1.15rem/1 var(--font-display); letter-spacing: 0.3em; min-height: 1.15rem; color: var(--accent-cyan); text-shadow: 0 0 16px var(--accent-cyan); }
+.tempo-phase[data-kind='silence'] { color: var(--text-secondary); text-shadow: none; }
+.tempo-phase[data-kind='break'] { color: var(--accent-danger); text-shadow: 0 0 18px var(--accent-danger); }
+.tempo-phase[data-kind='clear'] { color: var(--accent-gold); text-shadow: 0 0 18px var(--accent-gold); }
+.tempo-line { font: 600 0.92rem var(--font-ui); color: var(--text-secondary); letter-spacing: 0.04em; min-height: 1.2em; }
+
+.tempo-count { position: absolute; left: var(--ring-x); top: var(--ring-y); transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 0.3rem; }
+.tempo-count b { font: 900 clamp(3.4rem, 9vh, 6.4rem)/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--text-primary); transition: color 0.3s; }
+.tempo-count small { font: 700 0.72rem var(--font-ui); letter-spacing: 0.24em; text-transform: uppercase; color: var(--text-muted); }
+.tempo-count.dim b { color: var(--text-muted); }
+
+.tempo-track {
+  position: absolute; left: 50%; top: calc(var(--ring-bottom) + 4vh); transform: translateX(-50%);
+  width: min(560px, 70vw); display: grid; grid-template-columns: auto 1fr auto; gap: 0.9rem; align-items: center;
+}
+.tempo-track > span { font: 700 0.68rem var(--font-display); letter-spacing: 0.2em; color: var(--text-muted); }
+.tempo-rail { position: relative; height: 34px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); }
+/* ±90 ms of ±150: past the dashes, a tap breaks */
+.tempo-great { position: absolute; top: 0; bottom: 0; left: 20%; right: 20%; background: rgba(255, 255, 255, 0.035); border-left: 1px dashed var(--line-strong); border-right: 1px dashed var(--line-strong); }
+.tempo-zero { position: absolute; left: 50%; top: 5px; bottom: 5px; width: 2px; background: var(--text-secondary); transform: translateX(-50%); }
+.tempo-dot { --c: var(--judge-great); position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--c); box-shadow: 0 0 10px var(--c); }
+.tempo-dot[data-grade='marvelous'] { --c: var(--judge-marvelous); }
+.tempo-dot[data-grade='perfect'] { --c: var(--judge-perfect); }
+.tempo-dot[data-grade='good'] { --c: var(--judge-good); }
+.tempo-dot[data-grade='boo'] { --c: var(--judge-boo); }
+.tempo-dot[data-grade='miss'] { --c: var(--judge-miss); }
+/* Intro taps: shown, not counted */
+.tempo-dot.intro { background: transparent; border: 2px solid var(--c); box-shadow: none; }
+
+/* ---------------------------------------------------------------- card */
+
+.tempo-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.tempo-tags:empty { display: none; }
+.tempo-stats { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.tempo-stats li { display: grid; gap: 0.25rem; padding: 0.5rem 0.7rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.tempo-stats span { font: 600 0.7rem var(--font-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-secondary); }
+.tempo-stats b { font: 700 0.95rem var(--font-display); }
+
+.tempo-tiers { list-style: none; display: grid; grid-template-columns: repeat(8, 1fr); gap: 0.3rem; margin-top: -0.4rem; }
+.tempo-tiers li { height: 5px; border-radius: 3px; background: var(--line); }
+.tempo-tiers li.open { background: var(--accent-cyan); opacity: 0.45; }
+.tempo-tiers li.clear { background: var(--accent-gold); opacity: 0.7; }
+.tempo-tiers li.on { opacity: 1; box-shadow: 0 0 10px currentColor; }
+.tempo-tiers li.open.on { color: var(--accent-cyan); }
+.tempo-tiers li.clear.on { color: var(--accent-gold); }
+.tempo-pattern { color: var(--text-secondary); line-height: 1.5; }
+.tempo-pattern b { color: var(--text-primary); font-weight: 600; }
+
+.tempo .arc-recent b small { margin-left: 0.5rem; font: 600 0.75rem var(--font-ui); color: var(--text-muted); }
+
+/* ---------------------------------------------------------------- tile glyph: four clicks, then silence */
+
+.tempo-glyph { display: block; width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 3px solid currentColor; opacity: 0.25; animation: tempo-glyph 4.8s linear infinite; }
+@keyframes tempo-glyph {
+  0%, 12.5%, 25%, 37.5% { opacity: 1; box-shadow: 0 0 14px currentColor, inset 0 0 8px currentColor; }
+  6%, 18.5%, 31%, 43.5%, 100% { opacity: 0.25; box-shadow: none; }
+}
