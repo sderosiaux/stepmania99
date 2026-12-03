@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Jukebox } from '../../../src/core/jukebox';
+import { Jukebox, jukeboxAction } from '../../../src/core/jukebox';
 import type { SongEntry } from '../../../src/core/manifest';
 
 const entry = (id: string, silent = false): SongEntry => ({
@@ -93,5 +93,21 @@ describe('Jukebox', () => {
     expect(new Jukebox([], () => new Set()).next()).toBeNull();
     expect(new Jukebox(pool, () => new Set(pool.map((e) => e.id))).next()).toBeNull();
     expect(new Jukebox([entry('x', true)], () => new Set()).next()).toBeNull();
+  });
+});
+
+describe('jukebox keys', () => {
+  const key = (code: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => jukeboxAction({ code, ctrlKey: false, metaKey: false, ...mods });
+
+  it('F keeps the song in the favorites; Ctrl/Cmd+F is left to the browser', () => {
+    expect(key('KeyF')).toBe('favorite');
+    expect(key('KeyF', { ctrlKey: true })).toBeNull();
+    expect(key('KeyF', { metaKey: true })).toBeNull();
+  });
+
+  it('the other controls, and nothing for the keys the game keeps', () => {
+    expect(['Backspace', 'Delete', 'ArrowRight', 'ArrowLeft', 'KeyU', 'Escape'].map((c) => key(c))).toEqual(['drop', 'drop', 'next', 'previous', 'undo', 'exit']);
+    expect(key('KeyV')).toBeNull();
+    expect(key('Enter')).toBeNull();
   });
 });

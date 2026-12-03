@@ -17,7 +17,7 @@ import { audio } from './audio';
 import { GameController } from './core/game';
 import { loadManifest, loadSong } from './core/loader';
 import { closestChart, type SongEntry } from './core/manifest';
-import { Jukebox } from './core/jukebox';
+import { Jukebox, jukeboxAction } from './core/jukebox';
 import { buildTimingData, type TimingData } from './core/timing-data';
 import { Stage } from './render/stage';
 import { Hud } from './render/hud';
@@ -321,28 +321,27 @@ class App {
   }
 
   /** Jukebox controls; false for any other key (V, Enter on pause… keep working) */
-  private onJukeboxKey(code: string): boolean {
-    switch (code) {
-      case 'Backspace':
-      case 'Delete':
+  private onJukeboxKey(e: KeyboardEvent): boolean {
+    switch (jukeboxAction(e)) {
+      case 'drop':
         this.jukeboxDrop();
         return true;
-      case 'ArrowRight':
+      case 'next':
         this.jukeboxPlay(this.jukebox?.box.next() ?? null);
         return true;
-      case 'ArrowLeft': {
+      case 'previous': {
         // Already on the first song of the session: nothing to go back to
         const prev = this.jukebox?.box.previous();
         if (prev) this.jukeboxPlay(prev);
         return true;
       }
-      case 'KeyU':
+      case 'undo':
         this.jukeboxUndo();
         return true;
-      case 'KeyF':
+      case 'favorite':
         this.jukeboxFavorite();
         return true;
-      case 'Escape':
+      case 'exit':
         this.exitJukebox();
         return true;
       default:
@@ -428,7 +427,7 @@ class App {
 
   private onKey = (e: KeyboardEvent) => {
     if (this.screen !== 'gameplay' || !this.game || e.repeat) return;
-    if (this.jukebox && this.onJukeboxKey(e.code)) {
+    if (this.jukebox && this.onJukeboxKey(e)) {
       e.preventDefault();
       return;
     }
