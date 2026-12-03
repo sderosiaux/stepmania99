@@ -280,6 +280,11 @@ export class AudioEngine {
     return (this.clock.ctxTimeAt(perfMs) - this.songStartCtx) * 1000 * this.rate;
   }
 
+  /** The song timeline is paused: pausing cancelled what was scheduled, and scheduleAt / tone({ at }) do nothing until it plays again */
+  get paused(): boolean {
+    return this.pausedAtMs !== null;
+  }
+
   /** Song time at the AudioContext's scheduling clock (ahead of what is heard) */
   scheduledSongTimeMs(): number {
     if (!this.ctx || this.pausedAtMs !== null) return this.pausedAtMs ?? 0;

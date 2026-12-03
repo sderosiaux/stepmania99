@@ -60,6 +60,12 @@ export interface GameOptions {
   badge?: string;
   /** Arcade: music rate for this chart instead of the player's setting (battles stay 1.0x) */
   rate?: number;
+  /** Arcade: the chart is played as given, the player's No hands and No mines left out (a generated chart is its game's protocol) */
+  asWritten?: boolean;
+  /** Arcade: background energy (0..1) at a song time, in place of the combo's (Ramp: it rises with the stage) */
+  energy?: (songMs: number) => number;
+  /** Arcade: the life bar just emptied; the outro and the results follow */
+  onFail?: () => void;
   /** Pacemaker reference: personal-best loss curve, or null to pace against `paceTarget` */
   paceCurve?: number[] | null;
   paceTarget?: { label: string; percentage: number };
@@ -130,7 +136,7 @@ export class GameController {
     /** The part of the chart played: a practice loop or an arcade section */
     const range = p ?? opts.section;
     // Every battle player gets the same chart
-    const mods = applyChartMods(chart.notes, opts.multiplayer ? { noHands: false, noMines: false } : this.settings, range);
+    const mods = applyChartMods(chart.notes, opts.multiplayer || opts.asWritten ? { noHands: false, noMines: false } : this.settings, range);
     this.handsRemoved = mods.handsRemoved;
     this.minesRemoved = mods.minesRemoved;
     this.notes = mods.notes;
@@ -549,6 +555,7 @@ export class GameController {
     this.stage.background.hit(THEME.accent.danger, 1.5);
     if (this.opts.multiplayer) multiplayerGameManager.notifyDeath();
     this.outroAt = performance.now() + 3000;
+    this.opts.onFail?.();
   }
 
   private finish(): void {
@@ -572,7 +579,7 @@ export class GameController {
       height,
       time,
       beat,
-      energy: Math.min(1, this.score.combo / 150),
+      energy: this.opts.energy ? this.opts.energy(frozen) : Math.min(1, this.score.combo / 150),
       danger: this.score.life < 25 && this.phase !== 'done' && !this.opts.practice ? 1 - this.score.life / 25 : 0,
       dt,
     });
