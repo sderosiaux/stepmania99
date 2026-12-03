@@ -91,5 +91,8 @@ describe('Run options in the game controller', () => {
     expect(chartModsFor(off, { multiplayer: false, removeMines: true })).toEqual({ noHands: false, noMines: true });
     expect(chartModsFor({ noHands: true, noMines: true }, { multiplayer: false, removeMines: false })).toEqual({ noHands: true, noMines: true });
     expect(chartModsFor({ noHands: true, noMines: true }, { multiplayer: true, removeMines: true })).toEqual({ noHands: false, noMines: false });
+    // As written (Ramp): the player's comfort options stay out, the game's own mine removal still applies
+    expect(chartModsFor({ noHands: true, noMines: true }, { multiplayer: false, asWritten: true })).toEqual({ noHands: false, noMines: false });
+    expect(chartModsFor({ noHands: true, noMines: false }, { multiplayer: false, asWritten: true, removeMines: true })).toEqual({ noHands: false, noMines: true });
   });
 });
