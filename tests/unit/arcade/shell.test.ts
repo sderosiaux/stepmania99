@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), stopPreview: vi.fn() } }));
+
+import { ArcadeScreen } from '../../../src/arcade/shell';
+import { ARCADE_GAMES } from '../../../src/arcade/registry';
+import { ARCADE_GAME_IDS, type ArcadeContext, type ArcadeGameDef, type ArcadeGameId } from '../../../src/arcade/types';
+import { DEFAULT_SETTINGS } from '../../../src/types';
+
+function fakeGame(id: ArcadeGameId, status: () => string | null = () => null) {
+  const calls = { open: 0, close: 0, ctx: null as ArcadeContext | null };
+  const def: ArcadeGameDef = {
+    id,
+    name: id.toUpperCase(),
+    line: `${id} line`,
+    family: 'instrument',
+    glyph: '<span>·</span>',
+    status,
+    create(ctx) {
+      calls.ctx = ctx;
+      return {
+        open: () => {
+          calls.open++;
+          ctx.root.innerHTML = `<p class="inside">${id}</p>`;
+        },
+        close: () => calls.close++,
+      };
+    },
+  };
+  return { def, calls };
+}
+
+describe('arcade shell', () => {
+  let parent: HTMLElement;
+  let onExit: ReturnType<typeof vi.fn>;
+  let games: ReturnType<typeof fakeGame>[];
+  let shell: ArcadeScreen;
+  const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+  const tiles = () => [...parent.querySelectorAll<HTMLElement>('.arc-tile')];
+  const selected = () => tiles().findIndex((t) => t.classList.contains('on'));
+
+  beforeEach(() => {
+    parent = document.createElement('div');
+    document.body.appendChild(parent);
+    onExit = vi.fn();
+    games = ARCADE_GAME_IDS.map((id) => fakeGame(id, id === 'memory' ? () => 'Best 12' : () => null));
+    shell = new ArcadeScreen(
+      parent,
+      { stage: {} as never, hud: {} as never, settings: () => ({ ...DEFAULT_SETTINGS }), songs: () => [], onExit },
+      games.map((g) => g.def)
+    );
+  });
+
+  afterEach(() => {
+    shell.hide();
+    parent.remove();
+  });
+
+  it('the registry lists the nine games in mosaic order', () => {
+    expect(ARCADE_GAMES.map((g) => g.id)).toEqual(['reflex', 'vision', 'memory', 'tempo', 'ramp', 'split', 'run', 'siege', 'words']);
+  });
+
+  it('shows nine tiles with their status, New when never played', () => {
+    shell.show();
+    expect(tiles().map((t) => t.dataset.id)).toEqual([...ARCADE_GAME_IDS]);
+    expect(tiles()[2]!.querySelector('.arc-tile-status')!.textContent).toBe('Best 12');
+    expect(tiles()[0]!.querySelector('.arc-tile-status')!.textContent).toBe('New');
+  });
+
+  it('arrows move on a 3 × 3 grid and stop at its edges', () => {
+    shell.show();
+    expect(selected()).toBe(0);
+    key('ArrowLeft');
+    key('ArrowUp');
+    expect(selected()).toBe(0);
+    key('ArrowRight');
+    key('ArrowDown');
+    expect(selected()).toBe(4);
+    key('ArrowDown');
+    key('ArrowDown');
+    expect(selected()).toBe(7);
+  });
+
+  it('Enter opens the game in its own layer; exit closes it and brings the mosaic back', () => {
+    shell.show();
+    key('ArrowRight');
+    key('Enter');
+    const vision = games[1]!;
+    expect(vision.calls.open).toBe(1);
+    expect(shell.ownsStage).toBe(true);
+    expect(shell.openGame).toBe('vision');
+    expect(parent.querySelector('.arc-mosaic')!.classList.contains('hidden')).toBe(true);
+    expect(parent.querySelector('.arc-game.arc-vision .inside')!.textContent).toBe('vision');
+    // Keys belong to the game while it is open
+    key('ArrowRight');
+    key('Escape');
+    expect(onExit).not.toHaveBeenCalled();
+    vision.calls.ctx!.exit();
+    expect(vision.calls.close).toBe(1);
+    expect(shell.ownsStage).toBe(false);
+    expect(parent.querySelector('.arc-game')).toBeNull();
+    expect(parent.querySelector('.arc-mosaic')!.classList.contains('hidden')).toBe(false);
+    expect(selected()).toBe(1);
+  });
+
+  it('Esc on the mosaic leaves the arcade', () => {
+    shell.show();
+    key('Escape');
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(parent.querySelector('.arcade')!.classList.contains('hidden')).toBe(true);
+  });
+
+  it('show(id) goes straight to that game; hide() closes it', () => {
+    shell.show('words');
+    expect(games[8]!.calls.open).toBe(1);
+    shell.hide();
+    expect(games[8]!.calls.close).toBe(1);
+    expect(shell.ownsStage).toBe(false);
+  });
+
+  it('a game whose saved data breaks its status still gets a tile', () => {
+    games[0] = fakeGame('reflex', () => {
+      throw new Error('bad data');
+    });
+    shell = new ArcadeScreen(parent, { stage: {} as never, hud: {} as never, settings: () => ({ ...DEFAULT_SETTINGS }), songs: () => [], onExit }, games.map((g) => g.def));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    shell.show();
+    expect(parent.querySelectorAll('.arcade:not(.hidden) .arc-tile')[0]!.querySelector('.arc-tile-status')!.textContent).toBe('New');
+  });
+});

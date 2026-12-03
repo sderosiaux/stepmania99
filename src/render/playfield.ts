@@ -341,6 +341,10 @@ export interface FreeArrow {
   x: number;
   y: number;
   scale: number;
+  /** Any CSS color instead of the lane's (Vision draws white arrows: a color would give the direction away) */
+  color?: string;
+  /** 0..1, 1 by default: how lit the arrow is (Memory's dim sockets) */
+  fade?: number;
 }
 
 const additive = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) =>
@@ -846,8 +850,8 @@ export class Playfield {
       this.notes.setMatrixAt(n, this.tmpM);
       this.tmpM.compose(this.tmpV.set(a.x, a.y, 0.0), this.laneQ[a.lane]!, this.tmpS);
       this.outlines.setMatrixAt(n, this.tmpM);
-      this.notes.setColorAt(n, this.tmpC.set(this.palette.lane[a.lane]!));
-      this.fade.setX(n, 1);
+      this.notes.setColorAt(n, this.tmpC.set(a.color ?? this.palette.lane[a.lane]!));
+      this.fade.setX(n, a.fade ?? 1);
       n++;
     }
     this.notes.count = n;

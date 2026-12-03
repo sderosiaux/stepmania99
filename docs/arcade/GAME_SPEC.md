@@ -1,0 +1,528 @@
+# Arcade: game spec
+
+Nine keyboard micro-games behind one key, each built on the four arrows of the rhythm game and each testing or training one ability: reaction, sight, memory, inner tempo, speed, two-handed control, vocabulary, and the main game itself under roguelite pressure.
+
+This file is the design contract for the agents that build the arcade. Part A holds the rules every game shares. Part B has one section per game. Anything a game section does not say, Part A decides. Anything neither says is an open question (end of file), not a free choice.
+
+---
+
+# Part A: the arcade
+
+## A1. Concept
+
+A mosaic of nine tiles in the desktop app and the web build. Each tile is a short game with one rule set, one number to beat, and a history that remembers when you played. Three of them are instruments (the number is the point), two are record ladders, four are progression games with unlocks.
+
+| Tile | Family | One line |
+|---|---|---|
+| Reflex | instrument | An arrow pops up in its column, press it (exists) |
+| Vision | instrument | Read the center arrow and spot the flash at the edge, in a fraction of a second |
+| Tempo | instrument / ladder | Keep the beat after the metronome stops |
+| Memory | ladder | Repeat a growing sequence of arrows |
+| Ramp | ladder | An endless stream that speeds up until you break |
+| Run | progression | A roguelite of chart sections with cards between floors |
+| Siege | progression | The chart attacks the core from four sides |
+| Split | progression | One orb per hand, catch gems and dodge walls in time |
+| Words | progression | Type the translation before the word lands, English and French |
+
+## A2. Player fantasy
+
+"My hands and eyes are instruments, and this is the lab where I tune them." Mechanically: the same four arrows mean something different in every room. In Reflex they answer a light, in Tempo they replace a metronome, in Siege they aim, in Split they place, in Memory they recall.
+
+## A3. Design principles
+
+1. **One rule per game, learnable in one try.** The intro card explains the rule in two sentences at most. If a game needs a third sentence, the rule is wrong.
+2. **The arrows keep their meaning.** ← ↓ ↑ → are always the same keys (arrows or S D K L, a dance pad too), always in that left-to-right order, always in their lane colors (pink, cyan, green, orange). A game may place them differently (Siege puts them on four sides, Vision on a ring) but the direction of a key never contradicts the side of the screen where its target is.
+3. **Under two minutes per attempt, except the three long games.** Reflex, Vision, Tempo, Memory, Ramp and a Split track fit a coffee break. Run, Siege and Words are the long sessions (5 to 15 minutes).
+4. **Every number has a history.** Each finished attempt is kept with its date and time. Instruments show by time of day; ladders show the best and the last runs; progression games show unlocks.
+5. **Measurement games never lie about time.** A reaction is measured from the frame that drew the stimulus to the event timestamp of the press. A rhythm tap is measured on the audio clock with the player's calibrated offset. No game may time anything with `setTimeout` or with the frame a press was processed in.
+6. **Progression adds rules.** As a ladder or progression game advances, the player meets a new pattern kind, an inverted rule or a new verb. Speed alone never counts as a new stage.
+
+## A4. Entry and navigation
+
+- **Key:** the physical key `KeyQ` on song select (solo only, as Reflex today). On an AZERTY keyboard that key is labelled **A**, and the player calls the arcade "the A menu". Every label that names this key reads the layout (`navigator.keyboard.getLayoutMap()` where available, `Q` otherwise).
+- **Visible entry:** an `Arcade` button in the song-select header, next to Jukebox, showing that key label. The arcade is now a real feature, not an easter egg.
+- **Deep links:** `?arcade` opens the mosaic after the title screen; `?arcade=<tile id>` opens a game's intro card; `?reflex` keeps working and opens Reflex.
+- **Mosaic:** 3 × 3 tiles. Rows: Reflex, Vision, Memory / Tempo, Ramp, Split / Run, Siege, Words. Arrow keys move the selection, Enter opens the game's intro card, Esc returns to song select.
+- **Esc everywhere:** during an attempt, Esc stops it; the attempt is not saved, except in Run, where stopping counts as losing the run. On an intro or results card, Esc returns to the mosaic.
+- **Focus lost:** games timed against frames (Reflex, Vision, Memory) drop the attempt. Games on the audio clock (Tempo, Ramp, Run, Siege, Split) pause, as gameplay does. Words pauses.
+
+## A5. Tile anatomy
+
+Each tile shows the game name, its one-line rule, an animated glyph in lane colors (a few seconds of loop, CSS only), and one status line:
+
+- instruments: best and usual (median of the last 10), plus "new" if never played;
+- ladders: best, with the date it was set;
+- progression games: stars / rank / tier, whatever the game's progression unit is.
+
+The selected tile is lifted and glows; the others stay dim. No tile is locked.
+
+## A6. Shared screen flow
+
+`mosaic → intro card → attempt → results card → (again | mosaic)`
+
+- **Intro card:** title, the rule in at most two sentences, keys, the game's options if it has any (tier, direction, start checkpoint) chosen with ← →, and the history panel.
+- **Results card:** the attempt's number large, its comparison (new best / vs usual / first run), the two or three secondary stats that explain it, the history panel, `Enter` again, `Esc` back.
+- **History panel:** per game. Instruments: per input (keyboard / pad), best, median by time of day (night 0-6, morning 6-12, afternoon 12-18, evening 18-24), last 4 attempts with date and hour. Ladders and progression games: best, last 4 attempts, progression state.
+
+Reflex already follows this flow; it is the reference implementation.
+
+## A7. Shared laws
+
+| Law | Applies to | Rule |
+|---|---|---|
+| Lane input | all but Words | Lanes come from the game's input manager: keyboard arrows, S D K L, dance pad. Each press carries its event timestamp and its source. |
+| Frame timing | Reflex, Vision, Memory | A stimulus counts as shown from the rAF timestamp of the frame that draws it. |
+| Audio timing | Tempo, Ramp, Run, Siege, Split | Times are song time on the audio output clock; presses are mapped through it with the settings' offset. |
+| Judgment | Tempo, Ramp, Run, Siege | The game's windows: 22.5 / 45 / 90 / 135 / 180 ms. Great or better keeps a combo, unless a game says otherwise. |
+| Sources | instruments | Keyboard and pad attempts are stored apart and never compared. |
+| Records | all | Arcade attempts never touch song records, play counts or personal levels. |
+| Protocol | all | A game's rules and numbers are its protocol. Changing them means a new storage key, never two protocols mixed in one history. |
+| Saved data | all | Each game stores under `sm99.arcade.<game>.v1` (Reflex keeps `sm99.reflex.v3`). Data is checked on load; anything malformed is dropped, never repaired. |
+
+## A8. Art direction (shared)
+
+- Same world as the game: synthwave background, neon extruded arrows, bloom, the four lane colors. Night and Focus effects settings apply.
+- Each game adds one signature element and nothing else: Vision the mask burst, Tempo the silent ring, Memory the four sockets, Ramp the stage banner, Run the floor map, Siege the core, Split the two orbs, Words the falling glass cards.
+- Text is DOM over the canvas, as in the game (Orbitron numbers, Chakra Petch text). Big numbers are for the one number that matters.
+
+## A9. Sound (shared)
+
+- Sound effects come from the game's existing set (`assist-clap`, `ui-*`, `combo-break`, `mine-explode`, `clear-fanfare`…) plus one new primitive: **lane tones**, four short synthesized notes of a major-seventh chord, one per lane (← C, ↓ E, ↑ G, → B), used by Memory and Tempo's polyrhythm tier.
+- Only Run, Siege, Split and Ramp have music. The others are silent or clicked: music would give a rhythm to lean on.
+
+## A10. Technical constraints that shape design
+
+- Runs in the Electron desktop app (Chromium) and in a desktop browser. Keyboard first; pad where the game says so. Not designed for touch.
+- One WebGL stage for the whole app; a game adds its own objects to it and removes them when it leaves.
+- 60 Hz or 120 Hz displays: anything timed in frames (Vision) measures the refresh rate first.
+- `localStorage` only; no server.
+
+## A11. Delivery
+
+One pull request. The shell (mosaic, card flow, history panel, storage helper, lane tones, the layout-aware key label, a helper to play a chart outside song select) lands first; then each game is built against it, in parallel, in its own files. Each game ships with tests for its rules and a screenshot of each of its screens.
+
+---
+
+# Part B: the games
+
+Every section follows the same order: concept, loop, controls, rules, progression, representative situations, feedback, failure, numbers and storage, edge cases, validation, contract.
+
+## B1. Reflex (exists)
+
+No change to the rules. It moves under the arcade: Esc on its card returns to the mosaic, its tile shows best and usual, its storage stays `sm99.reflex.v3`. Its history must survive the move intact.
+
+---
+
+## B2. Vision
+
+**Concept.** Read a tiny arrow at the center and notice a flash at the edge, both shown for a few frames and then covered by a mask. The display time shrinks while you succeed and grows when you fail; your number is the shortest time at which you still get both right.
+
+**Fantasy.** "I take in the whole screen in one glance."
+
+**Loop.** `fixate → flash (center arrow + edge target) → mask → answer center → answer edge → display time adapts → next`
+
+**Controls.** Two presses per trial, in this order: the center arrow's direction, then the side where the edge target appeared (← left, → right, ↑ top, ↓ bottom). No time limit on answers. Keyboard only (a pad would add a foot delay that has nothing to do with sight).
+
+**Rules.**
+- **Trial.** A fixation dot shows for a random 500 to 1000 ms. Then, for D frames, the center shows a small white arrow (direction drawn at random) and one of four ring positions shows the target, a white star. Then all five positions show a mask (scrambled arrow fragments) for 200 ms. Then the screen asks.
+- **White only.** The center arrow is white, not lane-colored: color would give the direction away.
+- **Success.** Both answers right. A trial with one wrong answer is a failure.
+- **Staircase.** D starts at 16 frames at 60 Hz (the same 267 ms at any refresh rate). Two successes in a row lower D; one failure raises it. The step is 3 frames until the second reversal, then 1 frame. D never goes below 1 frame.
+- **End.** After 8 reversals, or 60 trials. The **threshold** is the mean display time, in ms, over the last 6 reversals.
+- **Honest frames.** Before the first trial, the game measures the refresh interval (median of 60 frames). For each trial, it checks the time between the frame that showed the stimulus and the frame that showed the mask. If that is off by more than half a frame (a dropped frame), the trial is discarded and repeated silently, not counted.
+
+**Progression.** Four levels, chosen on the intro card; the next one unlocks when a threshold at or under 120 ms is reached on the current one.
+
+| Level | What changes | What the player must learn |
+|---|---|---|
+| 1 Focus | center arrow only, no ring | read direction at a glance |
+| 2 Split | ring target at 30 % of screen height from center | split attention without moving the eyes |
+| 3 Clutter | 16 dim distractor shapes around the ring; the target is the only star | find the odd one out at the edge |
+| 4 Wide | ring at 45 % of screen height, clutter on | the far edge of the field |
+
+**Representative situations.** First trial at 267 ms: easy, both read clearly. Around trial 15 the display is ~80 ms and the center arrow starts to feel like a guess; the mask makes it impossible to "look again". On level 3, the first clutter trial usually fails: the eye catches a distractor first.
+
+**Feedback.** After the two answers: center and ring position flash green or red; the current display time shows small at the bottom ("83 ms"). No score until the end. The mask is the signature: a short burst of fragments in the lane colors.
+
+**Failure.** None. Every attempt ends with a threshold.
+
+**Numbers and storage.** Number: threshold in ms (lower is better), per level. History per level, per time of day (an instrument). Store each attempt with date, level, refresh rate, threshold, trial count, discarded-trial count.
+
+**Edge cases.** Window resized mid-attempt: drop the attempt (positions changed). Refresh rate under 50 Hz: refuse to start and say why. A key pressed during the flash or the mask: ignored (answers open after the mask).
+
+**Validation.** PASS: two attempts on the same level within a day give thresholds within 20 % of each other. PASS: level 2 thresholds are clearly higher than level 1 for the same player. FAIL: thresholds move with frame drops (check the discarded count).
+
+**Contract.** Display times are counted in frames and checked against measured frame times. The mask is mandatory. The center arrow is never colored.
+
+---
+
+## B3. Tempo
+
+**Concept.** Eight clicks give the tempo, then silence. Keep tapping on the beat that no longer plays. Every tap is judged against the invisible grid; the first tap out of the Great window ends the attempt. Your number is how many silent beats you held.
+
+**Fantasy.** "I am the metronome."
+
+**Loop.** `listen → tap along → silence → tap → see early/late → correct → hold or break`
+
+**Controls.** Any lane key is a tap (keyboard or pad). In the polyrhythm tier, ← ↓ are the left hand's stream and ↑ → the right hand's.
+
+**Rules.**
+- **Intro.** 8 clicks (accent on beats 1 and 5). Taps during the intro are judged and shown but do not count.
+- **Silence.** From beat 9, nothing plays. The grid continues. Each tap is matched to the nearest grid beat of the tier's pattern and judged with the game's windows, offset applied.
+- **Break.** The attempt ends on the first tap outside Great (more than 90 ms off), a second tap matched to a beat already tapped, or a grid beat that passes 90 ms without a tap.
+- **Clear.** 128 silent beats held clears the tier; the attempt ends there.
+- **Correction is the game.** Feedback after each tap shows how early or late it was. The player sees drift coming (late, late, later) and corrects before it breaks.
+
+**Progression.** Eight tiers. Holding 64 silent beats on a tier unlocks the next. Each tier changes what "the beat" is:
+
+| Tier | Pattern | Why it is different |
+|---|---|---|
+| 1 Pulse | 100 BPM, every beat | learn the game |
+| 2 Fast | 150 BPM, every beat | shorter intervals, less time to correct |
+| 3 Slow | 60 BPM, every beat | surprise: slow is harder, long intervals drift more |
+| 4 Eighths | 100 BPM clicks, tap eighth notes | subdivide in your head |
+| 5 Offbeat | 100 BPM clicks, tap between them | hold a beat against the one you heard |
+| 6 Accelerando | intro speeds from 100 to 120 BPM, continue at 120 | land on a tempo you only heard twice |
+| 7 Swing | tap swung eighths (2:1) | an uneven grid |
+| 8 Three over two | left hand 3 per bar, right hand 2 per bar, two lane tones in the intro | two clocks at once |
+
+**Representative situations.** Tier 1, first attempt: break around beat 20, three "late" in a row before it. Tier 3: the player who held 128 at tier 2 breaks at 30 and understands that slow is its own skill. Tier 5: the first offbeat taps land on the beat out of habit.
+
+**Feedback.** A large ring at the center pulses with each click during the intro and stays dark in silence. Each tap flashes the ring in the judgment's color and drops a dot on an early / late track under it (like the calibration screen). The silent-beat count is the big number. On a break, the ring cracks and the card says where: "beat 41, 96 ms late".
+
+**Failure.** The break ends the attempt. Retry is instant (Enter).
+
+**Numbers and storage.** Number: silent beats held, per tier. Secondary: mean offset (early or late tendency) and tempo drift over the last 8 taps ("slowing down 2.1 %"). History per tier, per input, with date and hour. Store tier, beats held, offsets of the silent taps.
+
+**Edge cases.** No tap at all after the intro: break at beat 9 + 90 ms. Taps faster than the pattern: the extra tap matches a beat already tapped, break. Calibration offset changed mid-session: applies from the next attempt.
+
+**Validation.** PASS: a player holds 32 silent beats on tier 1 within three attempts. PASS: most players hold fewer beats on tier 3 than on tier 2. FAIL: breaks feel random rather than announced by the early / late track.
+
+**Contract.** No visual or audio cue on the beat during silence, ever. Judging on the audio clock with the offset, like gameplay.
+
+---
+
+## B4. Memory
+
+**Concept.** The board plays a sequence of arrows with their tones; you play it back. Each round adds one arrow. Your number is the longest sequence you repeated.
+
+**Fantasy.** "I hold a melody of arrows in my head."
+
+**Loop.** `watch and listen → repeat → round +1 → (new rule appears) → repeat`
+
+**Controls.** Lane keys. Untimed answers, but no more than 3 s between two presses.
+
+**Rules.**
+- **Board.** Four dim arrow sockets in a row, lane order, fixed positions. A step lights its socket and plays its lane tone. No music.
+- **Accumulation.** Round n plays round n−1's sequence plus one new arrow at the end. The first round has 3 arrows.
+- **Random, with idioms.** New arrows are random, except that 1 in 5 additions completes a short idiom when it can (a staircase ←↓↑→, a trill ←→←→, a reversal). No lane three times in a row before round 8.
+- **Grouping.** The call leaves a slightly longer gap every 4 arrows, so a long sequence reads as groups.
+- **Mistake.** A wrong arrow, or 3 s without a press, costs one of 3 lives; the correct arrow flashes, then the same round plays again.
+- **End.** 0 lives.
+
+**Progression (within an attempt, by sequence length).** The rules widen as the sequence grows; the player meets each change once, at a fixed length:
+
+| From length | Change |
+|---|---|
+| 8 | the call plays 10 % faster, then another 10 % every 4 lengths |
+| 10 | **Reverse rounds**: every third round is announced by the sockets turning white and a falling tone; play it backwards. The next round goes forward again |
+| 14 | **Jumps**: a step can light two sockets at once; press both within 80 ms |
+
+**Across attempts.** Reaching length L unlocks starting a later attempt at L − 4 (chosen on the intro card), so a strong player does not replay the trivial rounds.
+
+**Representative situations.** Round 1 (3 arrows) to 7: pure recall, easy. Length 10: the first white board; most players fail it once, then understand. Length 14: the first jump lands inside a group and breaks the chunk the player had built.
+
+**Feedback.** Socket lights and tones during the call; your press lights its socket with the same tone; a wrong press buzzes and the socket that was due flashes. The length is the big number; lives are three small pips.
+
+**Failure.** Three lives; a mistake replays the round.
+
+**Numbers and storage.** Number: longest sequence repeated. Secondary: reverse rounds passed, mistakes. Best and last 4 attempts. Store date, start length, best length, mistakes.
+
+**Edge cases.** A press during the call: ignored. Two keys at once on a non-jump step: the first is the answer, the second is a mistake.
+
+**Validation.** PASS: a new player reaches length 8 on a second attempt. PASS: the reverse round is understood from the board turning white and the falling tone, without reading. FAIL: players lose their first life to timeouts (3 s is too short).
+
+**Contract.** Answers are judged on order only, never on timing. No music. Sockets never move.
+
+---
+
+## B5. Ramp
+
+**Concept.** An endless stream of arrows in the game's own scrolling playfield. Every 8 bars the tempo rises 5 % and the stream gets new kinds of patterns. Your number is the stage you reached.
+
+**Fantasy.** "How fast can I really read?"
+
+**Loop.** `read and hit → stage up (faster, new pattern kind) → life drains → break`
+
+**Controls.** Lane keys, keyboard or pad. The normal gameplay keys apply (pause, quit).
+
+**Rules.**
+- **Stream.** Sixteenth notes (4 per beat) generated without a song, over a click track (kick on every beat, accent on each stage change).
+- **Stage.** 8 bars (32 beats). Stage n runs at `100 × 1.05^n` BPM.
+- **Pattern kinds by stage.** 0-4: single notes, no lane twice in a row. 5-9: plus a jump on every beat. 10-14: plus two-note jacks. 15 and up: plus occasional hands (three arrows).
+- **Life.** The game's life bar and life rules, no refill between stages. The attempt ends when life is empty.
+- **Rate setting ignored.** Always 1.0×; scroll speed is the player's own setting.
+
+**Progression.** Every 5 stages reached unlocks starting there (checkpoints 0, 5, 10, 15…) on the intro card. The best stage is kept per checkpoint start, because starting fresh at stage 15 is harder than arriving there warm.
+
+**Representative situations.** Stage 0 to 4: a warm-up for him. Stage 10 (~163 BPM, 10.9 notes/s): the first jacks interrupt the stream reading. Stage 15+ (~208 BPM): hands appear, the life bar starts to move.
+
+**Feedback.** The playfield and HUD of the game. A stage banner on each change ("STAGE 11 · 171 BPM"), background energy rising with the stage. On the break: the stage, the BPM and the notes per second reached.
+
+**Failure.** Life at zero ends the attempt.
+
+**Numbers and storage.** Number: stage reached. Secondary: BPM and notes per second at the break, accuracy. Best per checkpoint, last 4 attempts.
+
+**Edge cases.** Pause: allowed (the clock stops), as in gameplay. A generated pattern must never ask for the same lane faster than a sixteenth at the current tempo (no impossible jacks).
+
+**Validation.** PASS: the break is caused by speed, not by a pattern that feels unfair. PASS: an attempt from stage 0 lasts 3 to 6 minutes for a strong player.
+
+**Contract.** Generated stream, no song. Arcade attempts never reach personal levels or records.
+
+---
+
+## B6. Run
+
+**Concept.** A roguelite of the main game. Seven floors: six sections of real charts from your library, then a full chart as the boss. Your life bar carries from floor to floor. Between floors you pick one card out of three: boons that keep you alive, or pacts that make the run harder and multiply your score.
+
+**Fantasy.** "I'm pushing my luck through my own library."
+
+**Loop.** `pick a chart (1 of 2) → play its section → pick a card (1 of 3) → next floor → … → boss`
+
+**Controls.** Gameplay keys during floors. On the map and card screens: ← → to choose, Enter to confirm.
+
+**Rules.**
+- **Comfort level R.** The median level of the last 20 charts the player cleared with grade A or better (from the score book), using the personal level when it exists, the chart's level otherwise. Fewer than 5 such charts: R = 6.
+- **Floors.** Target levels: R−1, R−1, R, R, R+1, R+1, and the boss at R+1. Ascension adds 1 to every floor.
+- **Route choice.** Each floor offers two charts near the target level, each shown with title, level and its personal weak patterns when known ("jacks, hands"). Choosing is a decision about your own weaknesses.
+- **Section.** 40 s of the chart, cut on measure boundaries, starting where the note density reaches the chart's median. Played once, no loop, failing allowed.
+- **Life.** Starts at the game's initial life, carries across floors, no refill except from cards.
+- **Death.** Life at zero ends the run. Esc in the pause menu abandons the run, which counts as a death on the current floor.
+- **Score.** Sum of the floors' scores × the run's multiplier (starts at 1).
+
+**Cards.** Starting pool of 8, plus 4 unlocked over runs. A card's text is one line.
+
+| Card | Kind | Effect | Lasts |
+|---|---|---|---|
+| Second Wind | boon | +25 life | now |
+| Shield | boon | the next miss or boo costs no life and keeps the combo; up to 3 charges | until used |
+| Steady Hands | boon | Good keeps combo and costs no life | next floor |
+| Clean Sweep *(unlock)* | boon | mines removed; every 50 combo gives +5 life | next floor |
+| Overdrive | pact | music at 1.1× | next floor; ×1.25 for the run |
+| Sudden | pact | notes appear only in the bottom 55 % of the field | next floor; ×1.2 for the run |
+| No Regen | pact | Marvelous and Perfect no longer give life | rest of the run; ×1.3 |
+| Glass | pact | only Perfect and better keep combo | rest of the run; ×1.4 |
+| Vampire *(unlock)* | pact | Marvelous gives double life; a miss costs double | rest of the run; ×1.2 |
+| Hidden *(unlock)* | pact | notes vanish in the top 40 % of the field | next floor; ×1.2 for the run |
+| All In *(unlock)* | pact | the multiplier doubles; life is set to 30 | now |
+| Breather | boon | the next floor's target level is one lower | next floor |
+
+**Interaction matrix.**
+
+| A | B | Result |
+|---|---|---|
+| Shield | Glass | charges absorb the combo breaks Glass causes: the safe way to take a big multiplier |
+| No Regen | Vampire | Vampire becomes the only life source: high risk, high payoff |
+| Sudden | Overdrive | less reading time twice over; a floor that ends many runs |
+| Steady Hands | Glass | Steady Hands wins for its floor: Good keeps combo again |
+| Breather | route choice | trade a lower target for picking the chart that matches your strengths |
+| All In | Second Wind | greed, then a heal to survive it |
+
+**Meta progression.** Stars: one per floor cleared, three for the boss. Every 10 stars unlocks the next card (fixed order: Clean Sweep, Vampire, Hidden, All In). Beating the boss unlocks the next Ascension, up to 5.
+
+**Representative situations.** Floor 1, life 50, offered Shield / Overdrive / Second Wind: a cautious player takes Shield, a greedy one Overdrive. Floor 4 with No Regen taken on floor 2: life is 38 and falling, every Good hurts. Boss with ×2.2 multiplier and two Shield charges: a full chart at R+1 to bank the score.
+
+**Feedback.** A floor map between floors: seven dots, current position, life bar, multiplier, active cards as small neon tiles with their charges. In play, the game's HUD plus shield pips and a multiplier badge. A death shows the floor, the card that hurt most (the last pact taken) and the stars earned.
+
+**Failure.** Death ends the run; stars earned so far are kept.
+
+**Numbers and storage.** Number: run score. Secondary: floors reached, multiplier, cards taken. Best per Ascension, last 4 runs, stars, unlocks, highest Ascension. The run in progress is not saved: closing the app mid-run loses it.
+
+**Edge cases.** Library too small for a target level: take the nearest level available and say so on the route screen. A chart that fails to load: replace it with the other route. Rate setting: ignored; only Overdrive changes rate.
+
+**Validation.** PASS: players take at least one pact in most runs. PASS: a run lasts 8 to 12 minutes. FAIL: one card is taken in nearly every run (dominant strategy).
+
+**Contract.** Real charts from the library, real judging, real life rules, each changed only by the cards above. Arcade floors never reach personal levels or song records.
+
+---
+
+## B7. Siege
+
+**Concept.** The notes of a chart become enemies that rush the core from the four sides of the screen, left notes from the left, up notes from the top. Hit each one when it touches the core's ring. Kills give experience; each level-up pauses the song and offers three upgrades.
+
+**Fantasy.** "I'm the turret at the center of the song."
+
+**Loop.** `enemies approach on four sides → hit on arrival → XP → level-up → pick an upgrade → the next wave plays differently`
+
+**Controls.** Lane keys aim at their side. **Space** fires a shockwave (from the Shockwave upgrade). On the level-up screen: ← ↑ → pick one of three upgrades.
+
+**Rules.**
+- **Arena.** The core is a neon ring at the center. Each side is a lane: ← left, → right, ↑ top, ↓ bottom. Enemies are the lane's arrow, in its color, traveling straight to the ring along their side's axis.
+- **Arrival.** Every enemy takes 1.6 s from the screen edge to the ring and arrives exactly at its note's time.
+- **Hit.** Press its side's key as it touches the ring; judged with the game's windows. Great or better destroys it cleanly. Good and Boo destroy it but chip the core. Miss: the enemy crashes into the core.
+- **Holds.** An enemy with a tail: hold the key until the tail reaches the ring.
+- **Mines.** Friendly satellites: pressing that side while one touches the ring hurts the core.
+- **Core.** The game's life rules, shown as the ring's fill. Empty: defeat.
+- **XP.** Marvelous 3, Perfect 2, Great 1. Level-up at 30, 70, 120, 180, 250… XP.
+- **Level-up.** The song pauses, three upgrades show on ← ↑ →, the player picks one, the game's 3-2-1 resume follows.
+
+**Upgrades.** Starting pool of 5, plus 2 unlocked by rank.
+
+| Upgrade | Effect | Stacks |
+|---|---|---|
+| Pierce | a Marvelous also destroys the next enemy on that side if it is within 120 ms | 3 (150, 180 ms) |
+| Shockwave | 1 charge per 40 combo, up to 2: Space destroys every enemy in the inner quarter of every side | 2 (charge every 30 combo) |
+| Plating | +20 core max and heal 20 | 3 |
+| Slow Field | enemies visually slow over the last 30 % of their path (timing unchanged: more reading time near the ring) | 2 |
+| Overcharge | Marvelous scores double; Good and Boo hurt the core twice as much | 1 |
+| Turret *(rank 2)* | the side with the most misses so far defends itself for its next 24 enemies | 1 per level-up |
+| Leech *(rank 3)* | holds heal 1 per beat held | 2 |
+
+**Interaction matrix.**
+
+| A | B | Result |
+|---|---|---|
+| Pierce | jacks in the chart | fast repeated notes on one side become one press |
+| Shockwave | dense bursts (jumps from two sides) | Space rescues the part of the song you can't read |
+| Overcharge | Slow Field | more reading time makes the risk of Overcharge affordable |
+| Turret | your weak side | the game names the weakness (most misses) and covers it for a while |
+| Leech | hold-heavy charts | chart choice starts to matter |
+
+**Song choice and rank.** An attempt is one song. The intro card offers 3 random songs from the current rank's band (chart levels 3-5 at rank 1, 5-7, 7-9, 9-11, 11+ at rank 5). Clearing a song gives stars (1 cleared, 2 at 90 %+, 3 full combo); every 6 stars raises the rank.
+
+**Representative situations.** First song, rank 1, a level 4 chart: the cross layout reads easily; the first level-up comes a minute in. Rank 3, a level 8 chart with jumps from two sides at once: the first Shockwave saves the song. A chart with long holds after picking Leech twice: the core heals through the hard part.
+
+**Feedback.** Hits burst at the ring in the judgment color; misses explode on the core and shake the camera. XP fills a thin arc around the ring; level-up flashes it white. Upgrade cards are neon tiles with one line each.
+
+**Failure.** Empty core ends the song in defeat; nothing is gained but the attempt is kept in history.
+
+**Numbers and storage.** Number: score per song. Secondary: accuracy, level reached, upgrades taken. Stars, rank, unlocks, best per song, last 4 attempts.
+
+**Edge cases.** A chart with no notes on a side: that side stays empty. Rate setting: ignored. Pause during a level-up: the choice waits.
+
+**Validation.** PASS: a player who knows the game reads the cross layout without misses on a level 4 chart within two songs. PASS: choices at level-up are not always the same upgrade. FAIL: Shockwave is pressed whenever charged, regardless of the song (it should be saved for bursts).
+
+**Contract.** Every enemy is a note of a real chart, judged on the audio clock with the offset. An enemy's side always matches its key.
+
+---
+
+## B8. Split
+
+**Concept.** Two orbs at the bottom of four columns: the left hand moves one between the two left columns, the right hand moves the other between the two right columns. Gems and walls fall in time with the music. Be under every gem, never under a wall.
+
+**Fantasy.** "My hands are two players."
+
+**Loop.** `read both halves → place each orb → catch / dodge → the halves ask for different things at the same time`
+
+**Controls.** ← puts the left orb in column 1, ↓ in column 2; ↑ puts the right orb in column 3, → in column 4. An orb stays where it was put. Keyboard or pad.
+
+**Rules.**
+- **Position, not taps.** What counts is where an orb is when an object reaches its line.
+- **Gem.** Orb in its column on arrival: caught. A move into the gem's column within 50 ms of its arrival is a **sharp catch** (bonus).
+- **Wall.** Orb in its column on arrival: hit, one of 3 lives lost.
+- **Always solvable.** In one half, a wall and a gem never share a row in the same column, and a wall never arrives with less than one eighth note after the previous object in that half.
+- **Generation.** From a library song and one of its charts: a note in lane c becomes a gem in column c; a wall is added in the other column of that half on the same row with a probability set by the track's stage; holds become long walls (stage 7+).
+- **End.** The song ends (stars), or 3 lives are lost.
+
+**Progression.** Tracks are library songs, proposed in order of chart level: the next track is the cleared level + 1. New rules arrive with the track number:
+
+| Tracks | Change |
+|---|---|
+| 1-3 | gems only: learn to place |
+| 4-6 | walls on some rows |
+| 7-9 | long walls (from holds): stay out for their whole length |
+| 10+ | **Swap**: for 8 bars at a time, the colors of the halves swap and the left hand's keys move the right orb; announced by the swap of colors and a rising tone one bar before |
+
+**Representative situations.** Track 1: gems on the beat, both hands mirror each other. Track 5: a wall on the left while a gem comes on the right, the left hand learns to stay. Track 10: the first Swap; almost everyone loses a life in its first bar and then gets it.
+
+**Feedback.** Orbs glow in their half's colors; a catch sparkles, a sharp catch rings; a wall hit cracks the orb and dims the screen for a moment. Stars on the card: 1 finished, 2 at 90 % gems, 3 without a hit.
+
+**Failure.** Three lives; a lost track keeps its best stars.
+
+**Numbers and storage.** Number: stars per track, gems caught. Next track, best per track, last 4 attempts.
+
+**Edge cases.** A chart with notes only in one half: walls are drawn more often in the empty half so both hands work. Holding two keys of one half: the last one pressed wins.
+
+**Validation.** PASS: track 5 is cleared by a new player within three attempts. PASS: players say the Swap was surprising and fair. FAIL: losses come from unreadable rows (two objects too close) rather than from the hands' independence.
+
+**Contract.** Generated from real songs and charts on the audio clock. The solvability rules are never broken.
+
+---
+
+## B9. Words
+
+**Concept.** Word cards fall in three slots. Type the translation and press Enter before a card lands. Words you miss come back more often; words you know come back rarely. English to French, French to English, or mixed.
+
+**Fantasy.** "A translator under fire."
+
+**Loop.** `read a card → type → Enter → card shatters (or shakes) → the word's memory updates → faster cards`
+
+**Controls.** The whole keyboard. Text input supports dead keys and composition (AZERTY ^ + e = ê). Enter submits; Tab or ↓ moves to the next card on screen; Esc pauses.
+
+**Rules.**
+- **Direction.** Chosen on the intro card: EN→FR, FR→EN, Mixed. A card shows its source language flag.
+- **Matching.** Case does not matter; spaces at the ends do not matter. Exact accents: **Perfect**. Right letters, wrong or missing accents: **Good** (half points, the correct spelling is shown for a second). French nouns are accepted with or without their article. Every entry has a list of accepted translations.
+- **Wrong submit.** The card shakes, the input clears, the card keeps falling.
+- **Landing.** A card that lands costs one of 3 lives and shows its answer for 2 s.
+- **Speed.** Fall speed rises every 10 words; two cards can be on screen from word 10, three from word 20.
+- **Memory of words.** Each word has a box 0 to 5 per direction. Right: up one box. Landed or abandoned: back to 0. A card is a due word 70 % of the time (the lowest boxes, the longest unseen first) and a new word from the current tier 30 % of the time.
+
+**Progression.** Three tiers of vocabulary by frequency: the 300 most common words, the next 700, the next 1000. A tier unlocks when 80 % of the previous one is at box 3 or more in at least one direction. The intro card shows tier mastery as a bar.
+
+**Representative situations.** First run, EN→FR, tier 1: "house", "to eat", "always" fall slowly; the player meets the accent rule on "déjà". Mixed direction, word 25: three cards on screen, one French one English, and the player has to switch keyboards in their head. A week later: the words lost last time return first.
+
+**Feedback.** Cards are glass panels with neon edges. While typing, the input glows when what you typed is the start of an accepted answer and turns red when it is not. A right answer shatters the card into particles; Perfect in cyan, Good in green with the correct spelling. Lives are three shards.
+
+**Failure.** Three lives. The attempt's learning is kept (boxes updated) even when it ends early.
+
+**Numbers and storage.** Number: words cleared. Secondary: accuracy, words moved up, new words met. Per word and direction: box and last seen date. Best and last 4 attempts per direction.
+
+**Edge cases.** A word with the same spelling in both languages ("table"): skipped in mixed mode. Two cards with the same answer on screen: Enter clears the lowest. The vocabulary file fails to load: the tile says so and stays unplayable.
+
+**Content.** About 2000 entries: English headword, part of speech, accepted French translations (with gender for nouns), accepted English translations for the French side, frequency rank. Written for this repo and checked by a second pass (see Settled questions).
+
+**Validation.** PASS: after 5 runs, words missed in the first run are answered faster. PASS: the accent rule is understood from the Good feedback without explanation. FAIL: the prefix glow makes the game trivial (it would show answers letter by letter: it only says right or wrong so far, never the next letter).
+
+**Contract.** Text input through a real input element (composition events), never by mapping key codes to letters. The prefix glow never reveals a letter.
+
+---
+
+# Edge cases shared by all games
+
+- A game left mid-attempt by the app closing: the attempt is lost, never half-saved (Run included).
+- Night effects: lane colors turn grey; every game must still be readable from shape and position alone.
+- A pad unplugged mid-attempt: lanes still work from the keyboard; the attempt's source is the one used most.
+- Two games never run at once; leaving a game removes everything it added to the stage.
+
+# Unknowns and design risks
+
+- **Run balance.** Card multipliers and the comfort level R are first guesses. Risk: one card dominates. Validation: log the cards taken per run for the first 20 runs.
+- **Siege readability at high density.** Four sides at once may be unreadable above level 9. Mitigation in the spec: rank bands; validate before raising them.
+- **Vision threshold for unlocks (120 ms).** A guess. Validate on the first attempts and adjust before shipping.
+- **Words content quality.** Wrong translations would teach mistakes. Every entry is checked by a second pass before it ships.
+
+# Prototype plan
+
+1. Shell: mosaic, cards, history, storage, lane tones, key label, play-a-chart helper; Reflex moved in. Proves the flow.
+2. Each game's smallest playable: one tier, one level or one track, no meta progression. Proves its core rule is fun.
+3. Then progression per game.
+
+# Validation of the arcade as a whole
+
+- PASS: from the mosaic, a player starts any game and understands its rule from the intro card alone.
+- PASS: each tile's status line changes after one attempt.
+- FAIL: two games feel like the same game with different art.
+
+# Implementation contract (all games)
+
+1. Never time a stimulus or a press with timers or processing time: frame timestamps for visual stimuli, the audio clock for anything on a beat, event timestamps for presses.
+2. Never write to song records, play counts, the run log or personal levels from the arcade.
+3. Never change a game's protocol without a new storage key.
+4. Never let a key's direction contradict the side of the screen where its target is.
+5. Never leave objects on the stage or listeners on the window after leaving a game.
+6. Every game ships with tests for its rules and its saved-data checks.
+
+# Settled questions
+
+- **Words vocabulary:** written for this repo. About 2000 frequent entries (English headword, part of speech, accepted French translations with gender for nouns, accepted English translations for the French side, frequency rank), authored by one agent and checked entry by entry by a second, independent one. No outside data, no outside license.
+- **"English & French":** both translation directions (EN→FR, FR→EN, mixed), chosen on the intro card. The interface stays in English like the rest of the app.

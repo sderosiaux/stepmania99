@@ -209,7 +209,7 @@ export interface InputEvent {
 // Screens / results
 // ============================================================================
 
-export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'pad-setup' | 'reflex';
+export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'pad-setup' | 'arcade';
 
 export interface DirectionStats {
   count: number;
@@ -262,6 +262,8 @@ export interface ResultsData {
   rate: number;
   /** Life after each judgment, with its song time */
   lifeHistory: { time: number; life: number }[];
+  /** Life when the run ended (0 on a fail) */
+  finalLife: number;
   directionStats: Record<Direction, DirectionStats>;
   autoplay: boolean;
   /** Arrows the No hands option took out: still a record, but not a run for personal levels */

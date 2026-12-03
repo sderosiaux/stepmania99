@@ -8,8 +8,6 @@ import {
   WAIT_MIN_MS,
   bestRun,
   byDayPart,
-  dayPart,
-  median,
   parseReflexRun,
   shuffledDeck,
   summarize,
@@ -21,7 +19,8 @@ import {
   waitMs,
   type ReflexRun,
   type ReflexTrial,
-} from '../../../src/core/reflex';
+} from '../../../../src/arcade/reflex/rules';
+import { dayPart, median } from '../../../../src/arcade/history';
 
 /** Deterministic random: a fixed sequence, cycled */
 const seq =

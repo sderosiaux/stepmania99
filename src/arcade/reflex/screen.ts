@@ -1,30 +1,31 @@
-import { audio } from '../audio';
-import type { JudgmentGrade, Settings, InputSource } from '../types';
-import type { Stage } from '../render/stage';
-import type { FreeArrow } from '../render/playfield';
-import { input, type InputManager } from '../input';
+import { audio } from '../../audio';
+import type { JudgmentGrade, Settings, InputSource } from '../../types';
+import type { Stage } from '../../render/stage';
+import type { FreeArrow } from '../../render/playfield';
+import { input, type InputManager } from '../../input';
 import {
   ReflexSession,
   REFLEX_TRIALS,
   WARMUP_TRIALS,
-  DAY_PARTS,
   bestRun,
   byDayPart,
+  reflexRuns,
   summarize,
   targetBox,
   targetIn,
   usual,
   type ReflexEvent,
   type ReflexRun,
-} from '../core/reflex';
-import { getReflexRuns, saveReflexRun } from './storage';
+} from './rules';
+import { dayPartsHtml, emptyHistoryHtml, recentHtml } from '../history';
+import { actionsHtml, bigNumberHtml, cardHtml, msText as ms, tagHtml } from '../ui';
 
 // ============================================================================
-// Reflex drill screen (Q on song select, or ?reflex). No lanes, no receptors:
+// Reflex drill screen (an arcade tile, or ?reflex). No lanes, no receptors:
 // one neon arrow at a time pops up somewhere in its quarter of the screen
 // (← ↓ ↑ →, the lane order), the player presses its direction. Each run opens
 // with warm-up arrows, announced on screen as such: they count for nothing.
-// Rules and numbers are in core/reflex.ts; this screen draws them (the
+// Rules and numbers are in rules.ts; this screen draws them (the
 // stage's playfield in free mode) and keeps the runs.
 //
 // The arrow counts as shown from the rAF timestamp of the frame that draws it,
@@ -49,16 +50,14 @@ const EDGE_MARGIN = 0.9;
 const HUD_SHARE = 0.14;
 const LANE_ARROWS = ['←', '↓', '↑', '→'];
 const SOURCE_LABEL: Record<InputSource, string> = { keyboard: 'Keyboard', gamepad: 'Pad' };
-const when = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export type ReflexStage = Pick<Stage, 'playfield' | 'background' | 'size' | 'render' | 'setPerspective' | 'setFocus' | 'freeArea' | 'worldToScreen'>;
 export type ReflexInput = Pick<InputManager, 'start' | 'stop' | 'drain' | 'pollGamepads'>;
 
 export interface ReflexCallbacks {
+  /** Esc on the card: the arcade takes the player back to the mosaic (and calls close()) */
   onClose: () => void;
 }
-
-const ms = (v: number | null): string => (v === null || !Number.isFinite(v) ? '—' : `${Math.round(v)}`);
 
 export class ReflexScreen {
   private readonly root: HTMLElement;
@@ -94,7 +93,7 @@ export class ReflexScreen {
       </header>
       <div class="reflex-zones">${'<i></i>'.repeat(3)}</div>
       <div class="reflex-pop"></div>
-      <div class="reflex-card glass"></div>`;
+      <div class="arc-card glass"></div>`;
     parent.appendChild(this.root);
   }
 
@@ -151,7 +150,7 @@ export class ReflexScreen {
   }
 
   private start(now: number): void {
-    const runs = getReflexRuns();
+    const runs = reflexRuns.all();
     const last = runs.at(-1);
     this.reference = last ? usual(runs, last.source) : null;
     this.session = new ReflexSession(now);
@@ -233,7 +232,7 @@ export class ReflexScreen {
   }
 
   private finish(s: ReflexSession): void {
-    const before = getReflexRuns();
+    const before = reflexRuns.all();
     const run = s.run(Date.now());
     const best = bestRun(before, run.source);
     this.result = {
@@ -242,7 +241,7 @@ export class ReflexScreen {
       previousBest: best ? summarize(best).median : null,
       usual: usual(before, run.source),
     };
-    saveReflexRun(run);
+    reflexRuns.add(run);
     this.session = null;
     this.target = null;
     const m = summarize(run).median;
@@ -271,7 +270,7 @@ export class ReflexScreen {
       if (this.session) {
         audio.play1('ui-back', { gain: 0.6 });
         this.abort('Run stopped, not saved.');
-      } else this.close();
+      } else this.cb.onClose();
     } else if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && !this.session) {
       e.preventDefault();
       this.start(this.now());
@@ -282,7 +281,9 @@ export class ReflexScreen {
     if (this.session && (document.hidden || !document.hasFocus())) this.abort('The window lost focus: run not saved.');
   };
 
+  /** Tear down: listeners, frames, input, layout. Safe to call more than once */
   close(): void {
+    if (!this.visible) return;
     this.visible = false;
     cancelAnimationFrame(this.raf);
     this.session = null;
@@ -294,8 +295,6 @@ export class ReflexScreen {
     document.removeEventListener('visibilitychange', this.onBlur);
     this.root.classList.add('hidden');
     if (this.settings) this.stage.setPerspective(this.settings.perspective);
-    audio.play1('ui-back');
-    this.cb.onClose();
   }
 
   // --------------------------------------------------------------------------
@@ -384,67 +383,61 @@ export class ReflexScreen {
     this.root.classList.remove('running');
     this.root.classList.add('carded');
     this.root.classList.toggle('has-result', this.result !== null);
-    const runs = getReflexRuns();
+    const runs = reflexRuns.all();
     const res = this.result;
     const source = res?.run.source ?? runs.at(-1)?.source ?? 'keyboard';
     if (res) this.updateBars();
     else this.resetBars();
-    (this.root.querySelector('.reflex-card') as HTMLElement).innerHTML = `
-      <section class="reflex-run">${res ? this.runHtml(res) : this.introHtml()}</section>
-      <section class="reflex-history">${this.historyHtml(runs, source, res?.run ?? null)}</section>`;
+    (this.root.querySelector('.arc-card') as HTMLElement).innerHTML = cardHtml(res ? this.runHtml(res) : this.introHtml(), this.historyHtml(runs, source, res?.run ?? null));
   }
 
   private introHtml(): string {
     return `
       <h2>Reflex</h2>
-      <p class="reflex-lead">One arrow at a time pops up after a random wait, somewhere in its quarter of the screen: ← ↓ ↑ →, left to right, as on the playfield. Press its direction, as fast as you can. ${WARMUP_TRIALS} warm-up arrows to get in the zone, not counted, then ${REFLEX_TRIALS} that count: about a minute. Pressing before it shows is a false start.</p>
-      ${this.notice ? `<p class="reflex-notice">${this.notice}</p>` : ''}
-      <div class="reflex-actions"><span><kbd>Enter</kbd> or <kbd>↑</kbd> Start</span><span><kbd>Esc</kbd> Back</span></div>`;
+      <p class="arc-lead">One arrow at a time pops up after a random wait, somewhere in its quarter of the screen: ← ↓ ↑ →, left to right, as on the playfield. Press its direction, as fast as you can. ${WARMUP_TRIALS} warm-up arrows to get in the zone, not counted, then ${REFLEX_TRIALS} that count: about a minute. Pressing before it shows is a false start.</p>
+      ${this.notice ? `<p class="arc-notice">${this.notice}</p>` : ''}
+      ${actionsHtml([
+        [['Enter', '↑'], 'Start'],
+        [['Esc'], 'Back'],
+      ])}`;
   }
 
   private runHtml(res: NonNullable<ReflexScreen['result']>): string {
     const sum = summarize(res.run);
     const m = sum.median;
     let tag = '';
-    if (!Number.isFinite(m)) tag = '<b class="reflex-tag bad">More than half missed: no time</b>';
-    else if (res.first) tag = `<b class="reflex-tag">First run on ${SOURCE_LABEL[res.run.source].toLowerCase()}</b>`;
-    else if (res.previousBest === null || m < res.previousBest)
-      tag = `<b class="reflex-tag best">New best${res.previousBest === null ? '' : ` · ${ms(res.previousBest - m)} ms faster`}</b>`;
+    if (!Number.isFinite(m)) tag = tagHtml('More than half missed: no time', 'bad');
+    else if (res.first) tag = tagHtml(`First run on ${SOURCE_LABEL[res.run.source].toLowerCase()}`);
+    else if (res.previousBest === null || m < res.previousBest) tag = tagHtml(`New best${res.previousBest === null ? '' : ` · ${ms(res.previousBest - m)} ms faster`}`, 'best');
     else if (res.usual !== null) {
       const d = Math.round(m - res.usual);
-      tag = `<b class="reflex-tag ${d <= 0 ? 'good' : ''}">${d === 0 ? 'Your usual' : `${d < 0 ? '−' : '+'}${Math.abs(d)} ms vs your usual ${ms(res.usual)}`}</b>`;
+      tag = tagHtml(d === 0 ? 'Your usual' : `${d < 0 ? '−' : '+'}${Math.abs(d)} ms vs your usual ${ms(res.usual)}`, d <= 0 ? 'good' : 'plain');
     }
     return `
-      <div class="reflex-median"><span>Median</span><b>${ms(m)}</b><small>ms</small></div>
+      ${bigNumberHtml('Median', ms(m), 'ms')}
       ${tag}
-      <p class="reflex-sub">Fastest ${ms(sum.fastest)} ms · ${sum.right}/${REFLEX_TRIALS} right${sum.falseStarts ? ` · ${sum.falseStarts} false start${sum.falseStarts > 1 ? 's' : ''}` : ''} · ${SOURCE_LABEL[res.run.source]}</p>
+      <p class="arc-sub">Fastest ${ms(sum.fastest)} ms · ${sum.right}/${REFLEX_TRIALS} right${sum.falseStarts ? ` · ${sum.falseStarts} false start${sum.falseStarts > 1 ? 's' : ''}` : ''} · ${SOURCE_LABEL[res.run.source]}</p>
       <ul class="reflex-lanes" title="Median per direction">${sum.perLane.map((v, i) => `<li><small>${LANE_ARROWS[i]}</small>${ms(v)}</li>`).join('')}</ul>
-      <p class="reflex-hint">A wrong arrow or a miss counts as the slowest time.</p>
-      <div class="reflex-actions"><span><kbd>Enter</kbd> or <kbd>↑</kbd> Again</span><span><kbd>Esc</kbd> Back</span></div>`;
+      <p class="arc-hint">A wrong arrow or a miss counts as the slowest time.</p>
+      ${actionsHtml([
+        [['Enter', '↑'], 'Again'],
+        [['Esc'], 'Back'],
+      ])}`;
   }
 
   private historyHtml(runs: ReflexRun[], source: InputSource, current: ReflexRun | null): string {
     const mine = runs.filter((r) => r.source === source);
     if (mine.length === 0) {
-      return `<h3>History</h3><p class="reflex-empty">Every run is kept with its date and time, per input. After a few, this shows when you are fastest: morning, afternoon, late at night.</p>`;
+      return emptyHistoryHtml('Every run is kept with its date and time, per input. After a few, this shows when you are fastest: morning, afternoon, late at night.');
     }
     const best = bestRun(mine, source);
-    const parts = byDayPart(mine, source);
-    const rows = DAY_PARTS.map((p) => {
-      const d = parts[p.id];
-      return `<li class="${d.runs ? '' : 'none'}" title="${p.from}–${p.to}h"><span>${p.label}</span><b>${ms(d.median)}</b><small>${d.runs} run${d.runs === 1 ? '' : 's'}</small></li>`;
-    }).join('');
     const recent = mine
       .slice(-RECENT_ROWS)
       .reverse()
-      .map((r) => {
-        const cls = [r === best ? 'best' : '', current && r.date === current.date ? 'now' : ''].filter(Boolean).join(' ');
-        return `<li class="${cls}"><span>${when.format(r.date)}</span><b>${ms(summarize(r).median)}</b></li>`;
-      })
-      .join('');
+      .map((r) => ({ date: r.date, value: ms(summarize(r).median), best: r === best, now: current !== null && r.date === current.date }));
     return `
       <h3>${SOURCE_LABEL[source]} · ${mine.length} run${mine.length === 1 ? '' : 's'} · best <b>${ms(best ? summarize(best).median : null)}</b> ms</h3>
-      <ul class="reflex-parts">${rows}</ul>
-      <ul class="reflex-recent">${recent}</ul>`;
+      ${dayPartsHtml(byDayPart(mine, source), ms)}
+      ${recentHtml(recent)}`;
   }
 }

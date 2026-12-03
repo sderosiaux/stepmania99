@@ -35,7 +35,8 @@ export function chartTotals(chart: Pick<Chart, 'notes'>): { steps: number; freez
   return { steps, freezes };
 }
 
-export function createScoreState(totalSteps: number, totalFreezes: number): ScoreState {
+/** `life`: where the bar starts, the usual 50 unless an arcade run carries it over */
+export function createScoreState(totalSteps: number, totalFreezes: number, life = INITIAL_LIFE): ScoreState {
   return {
     totalSteps,
     totalFreezes,
@@ -44,7 +45,7 @@ export function createScoreState(totalSteps: number, totalFreezes: number): Scor
     minesHit: 0,
     combo: 0,
     maxCombo: 0,
-    life: INITIAL_LIFE,
+    life: clampLife(life),
     failed: false,
     exScore: 0,
   };

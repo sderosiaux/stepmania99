@@ -1,5 +1,7 @@
-import type { InputSource } from '../types';
-import { INPUT_SOURCES } from '../types';
+import type { InputSource } from '../../types';
+import { INPUT_SOURCES } from '../../types';
+import { bestOf, byDayPart as byDayPartOf, median, usualOf, type DayPart } from '../history';
+import { runStore } from '../storage';
 
 // ============================================================================
 // Reflex drill: an arrow lights up after a random wait, hit it.
@@ -217,14 +219,6 @@ export class ReflexSession {
 // Stats
 // ----------------------------------------------------------------------------
 
-/** Median; null for no values. Infinity is a value: it sorts last */
-export function median(values: readonly number[]): number | null {
-  if (values.length === 0) return null;
-  const s = [...values].sort((a, b) => a - b);
-  const mid = s.length >> 1;
-  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
-}
-
 /**
  * A wrong arrow or no answer counts as infinitely slow. The median of right answers alone
  * would reward guessing fast; a mean would let one daydream outweigh twenty good reactions.
@@ -261,46 +255,28 @@ const runMedian = (r: ReflexRun): number => summarize(r).median;
 
 /** The run with the lowest median on this input, if one has a time */
 export function bestRun(runs: readonly ReflexRun[], source: InputSource): ReflexRun | null {
-  let best: ReflexRun | null = null;
-  let bestMs = Infinity;
-  for (const r of runs) {
-    if (r.source !== source) continue;
-    const m = runMedian(r);
-    if (m < bestMs) [best, bestMs] = [r, m];
-  }
-  return best;
+  return bestOf(
+    runs.filter((r) => r.source === source),
+    runMedian,
+    true
+  );
 }
 
 /** Usual level: the median of the last `n` runs' medians on this input (runs oldest first) */
 export function usual(runs: readonly ReflexRun[], source: InputSource, n = 10): number | null {
-  const last = runs.filter((r) => r.source === source).slice(-n);
-  const m = median(last.map(runMedian));
-  return m === null || !Number.isFinite(m) ? null : m;
-}
-
-export const DAY_PARTS = [
-  { id: 'night', label: 'Night', from: 0, to: 6 },
-  { id: 'morning', label: 'Morning', from: 6, to: 12 },
-  { id: 'afternoon', label: 'Afternoon', from: 12, to: 18 },
-  { id: 'evening', label: 'Evening', from: 18, to: 24 },
-] as const;
-export type DayPart = (typeof DAY_PARTS)[number]['id'];
-
-/** Local time of day */
-export function dayPart(date: number): DayPart {
-  const h = new Date(date).getHours();
-  return DAY_PARTS.find((p) => h >= p.from && h < p.to)!.id;
+  return usualOf(
+    runs.filter((r) => r.source === source),
+    runMedian,
+    n
+  );
 }
 
 /** Per time of day, on this input: how many runs, and the median of their medians */
 export function byDayPart(runs: readonly ReflexRun[], source: InputSource): Record<DayPart, { runs: number; median: number | null }> {
-  const out = {} as Record<DayPart, { runs: number; median: number | null }>;
-  for (const p of DAY_PARTS) {
-    const here = runs.filter((r) => r.source === source && dayPart(r.date) === p.id);
-    const m = median(here.map(runMedian));
-    out[p.id] = { runs: here.length, median: m === null || !Number.isFinite(m) ? null : m };
-  }
-  return out;
+  return byDayPartOf(
+    runs.filter((r) => r.source === source),
+    runMedian
+  );
 }
 
 // ----------------------------------------------------------------------------
@@ -322,3 +298,6 @@ export function parseReflexRun(raw: unknown): ReflexRun | null {
   if (!Array.isArray(r.trials) || r.trials.length !== REFLEX_TRIALS || !r.trials.every(isTrial)) return null;
   return { date: r.date, source: r.source as InputSource, trials: r.trials.map(([l, o]: ReflexTrial) => [l, o]), falseStarts: r.falseStarts as number };
 }
+
+/** Other protocols, not read, not mixed in: v1 arrows anywhere on screen, v2 no warm-up */
+export const reflexRuns = runStore('sm99.reflex.v3', parseReflexRun);

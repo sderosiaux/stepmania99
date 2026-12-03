@@ -14,6 +14,7 @@ import { THEME } from '../render/theme';
 import { openMultiplayerModal, roomBarHtml, bindRoomBar } from './multiplayer-ui';
 import { BAR_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
 import { openOptionsPanel } from './options-panel';
+import { keyLabel } from '../arcade/keys';
 
 // ============================================================================
 // Song select: music wheel (left), song + chart detail (right), options bar.
@@ -33,8 +34,8 @@ export interface SongSelectCallbacks {
   onSettings: (s: Settings) => void;
   /** Shuffle the listed songs (search applied), each on the chart nearest to `difficulty` */
   onJukebox: (entries: SongEntry[], difficulty: Difficulty) => void;
-  /** Q, unlisted: the reflex drill */
-  onReflex: () => void;
+  /** The arcade (physical KeyQ: A on AZERTY) */
+  onArcade: () => void;
 }
 
 const WHEEL_SPAN = 6;
@@ -107,6 +108,7 @@ export class SongSelectScreen {
         <label class="search"><kbd>/</kbd><input type="search" placeholder="Search · lv:12 · my:12" aria-label="Search songs" /><span class="search-count"></span></label>
         <button class="sort-toggle" data-act="sort" title="Order the wheel by pack, level, my level, plays or favorites (Shift+G goes back)"><kbd>G</kbd><span>By</span><b></b></button>
         <div class="select-room"></div>
+        <button class="btn btn-ghost" data-act="arcade" title="Nine micro-games on the four arrows"><kbd>Q</kbd> Arcade</button>
         <button class="btn btn-ghost" data-act="jukebox" title="Songs play themselves, shuffled from this list"><kbd>J</kbd> Jukebox</button>
         <button class="btn btn-ghost" data-act="mp"><kbd>M</kbd> Multiplayer</button>
       </header>
@@ -120,6 +122,7 @@ export class SongSelectScreen {
     parent.appendChild(this.root);
     this.root.querySelector('[data-act="mp"]')!.addEventListener('click', () => this.openMultiplayer());
     this.root.querySelector('[data-act="jukebox"]')!.addEventListener('click', () => this.startJukebox());
+    this.root.querySelector('[data-act="arcade"]')!.addEventListener('click', () => !multiplayerClient.getRoom() && this.cb.onArcade());
     this.root.querySelector('[data-act="sort"]')!.addEventListener('click', (e) => this.toggleSort((e as MouseEvent).shiftKey ? -1 : 1));
     this.root.querySelector('.wheel')!.addEventListener(
       'wheel',
@@ -168,6 +171,8 @@ export class SongSelectScreen {
 
   show(entries: SongEntry[], settings: Settings): void {
     this.settings = settings;
+    // The arcade's key is physical (KeyQ): print what the player's layout writes on it
+    (this.root.querySelector('[data-act="arcade"] kbd') as HTMLElement).textContent = keyLabel('KeyQ');
     const before = this.current;
     const plays = getPlays();
     // Marked or unmarked meanwhile, on the results screen or in the jukebox
@@ -328,7 +333,7 @@ export class SongSelectScreen {
         void this.copyLink();
         break;
       case 'KeyQ':
-        if (!e.repeat && solo) this.cb.onReflex();
+        if (!e.repeat && solo) this.cb.onArcade();
         break;
       default: {
         const opt = optionForKey(e);

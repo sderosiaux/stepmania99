@@ -1,5 +1,8 @@
 import { OutputClock } from './clock';
 
+/** Lane tones: a Cmaj7 chord, C4 E4 G4 B4, in lane order */
+const LANE_TONE_HZ = [261.63, 329.63, 392.0, 493.88];
+
 // ============================================================================
 // Audio engine
 //
@@ -73,7 +76,7 @@ export class AudioEngine {
   /** Music rate: song ms advance `rate` times faster than real ms */
   private rate = 1;
   private pausedAtMs: number | null = null;
-  private scheduled: AudioBufferSourceNode[] = [];
+  private scheduled: AudioScheduledSourceNode[] = [];
 
   // Preview
   private preview: { source: AudioBufferSourceNode; gain: GainNode; url: string; startCtx: number; start: number; end: number } | null = null;
@@ -315,6 +318,40 @@ export class AudioEngine {
     if (opts.rate) src.playbackRate.value = opts.rate;
     src.start(0, entry.onset);
     if (opts.duck) this.duck(entry.buffer.duration);
+  }
+
+  /**
+   * A lane tone: one short synthesized note of a Cmaj7 chord per lane (← C4, ↓ E4, ↑ G4, → B4), on the sfx bus.
+   * `at`: a song time to schedule it on the song timeline (cancelled by pause/stop, like scheduleAt); now otherwise.
+   */
+  tone(lane: number, opts: { at?: number; gain?: number; durationMs?: number } = {}): void {
+    const ctx = this.ctx;
+    const hz = LANE_TONE_HZ[lane];
+    if (!ctx || ctx.state !== 'running' || !this.buses || hz === undefined) return;
+    let when = ctx.currentTime;
+    if (opts.at !== undefined) {
+      if (this.pausedAtMs !== null) return;
+      when = this.songStartCtx + opts.at / 1000 / this.rate;
+      if (when < ctx.currentTime) return;
+    }
+    const dur = (opts.durationMs ?? 220) / 1000;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = hz;
+    const g = ctx.createGain();
+    const peak = 0.35 * (opts.gain ?? 1);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(peak, when + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    osc.connect(g).connect(this.buses.sfx);
+    osc.start(when);
+    osc.stop(when + dur + 0.02);
+    if (opts.at !== undefined) {
+      this.scheduled.push(osc);
+      osc.onended = () => {
+        this.scheduled = this.scheduled.filter((x) => x !== osc);
+      };
+    }
   }
 
   has(id: SfxId): boolean {

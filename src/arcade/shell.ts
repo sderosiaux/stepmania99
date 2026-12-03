@@ -1,0 +1,182 @@
+import './arcade.css';
+import type { Settings } from '../types';
+import type { SongEntry } from '../core/manifest';
+import type { Stage } from '../render/stage';
+import type { Hud } from '../render/hud';
+import { audio } from '../audio';
+import { escapeHtml } from '../ui/dom';
+import { ARCADE_GAMES } from './registry';
+import { makePlayChart } from './play';
+import type { ArcadeContext, ArcadeGame, ArcadeGameDef, ArcadeGameId } from './types';
+
+// ============================================================================
+// Arcade shell: the mosaic of nine tiles, and the door to each game.
+//
+// Opening a tile gives the game a fresh layer and the stage (ArcadeContext);
+// leaving it (ctx.exit, or the shell hiding) calls the game's close() and
+// removes the layer. While a game is open it draws the stage itself, so the
+// app's menu backdrop stops (ownsStage).
+// ============================================================================
+
+const COLUMNS = 3;
+
+export interface ArcadeDeps {
+  stage: Stage;
+  hud: Hud;
+  settings(): Settings;
+  songs(): readonly SongEntry[];
+  /** Esc on the mosaic: back to song select */
+  onExit(): void;
+}
+
+export class ArcadeScreen {
+  private readonly root: HTMLElement;
+  private readonly mosaic: HTMLElement;
+  private visible = false;
+  private index = 0;
+  private current: { def: ArcadeGameDef; game: ArcadeGame; layer: HTMLElement } | null = null;
+
+  constructor(
+    parent: HTMLElement,
+    private readonly deps: ArcadeDeps,
+    private readonly games: readonly ArcadeGameDef[] = ARCADE_GAMES
+  ) {
+    this.root = document.createElement('div');
+    this.root.className = 'arcade hidden';
+    this.root.innerHTML = `
+      <div class="arc-mosaic">
+        <header class="arc-head"><h1>Arcade</h1><p>Nine games on four arrows</p></header>
+        <div class="arc-grid"></div>
+        <footer class="arc-foot"><span><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> Choose</span><span><kbd>Enter</kbd> Play</span><span><kbd>Esc</kbd> Back</span></footer>
+      </div>`;
+    this.mosaic = this.root.querySelector('.arc-mosaic') as HTMLElement;
+    parent.appendChild(this.root);
+  }
+
+  /** A game is open and draws its own frames */
+  get ownsStage(): boolean {
+    return this.current !== null;
+  }
+
+  /** The tile open right now, if any */
+  get openGame(): ArcadeGameId | null {
+    return this.current?.def.id ?? null;
+  }
+
+  /** Show the mosaic, or go straight to a game's intro card */
+  show(gameId?: ArcadeGameId): void {
+    this.visible = true;
+    this.root.classList.remove('hidden');
+    audio.stopPreview(300);
+    window.addEventListener('keydown', this.onKey);
+    const at = gameId ? this.games.findIndex((g) => g.id === gameId) : -1;
+    if (at >= 0) {
+      this.index = at;
+      this.openTile(this.games[at]!);
+    } else this.showMosaic();
+  }
+
+  /** Leave the arcade entirely: closes the game if one is open */
+  hide(): void {
+    this.closeGame();
+    this.visible = false;
+    this.root.classList.add('hidden');
+    window.removeEventListener('keydown', this.onKey);
+  }
+
+  private showMosaic(): void {
+    this.mosaic.classList.remove('hidden');
+    const grid = this.mosaic.querySelector('.arc-grid') as HTMLElement;
+    grid.innerHTML = this.games
+      .map((g, i) => {
+        const status = safeStatus(g);
+        return `<button class="arc-tile${i === this.index ? ' on' : ''}" data-id="${g.id}" data-family="${g.family}">
+          <div class="arc-glyph">${g.glyph}</div>
+          <div class="arc-tile-name">${escapeHtml(g.name)}</div>
+          <div class="arc-tile-line">${escapeHtml(g.line)}</div>
+          <div class="arc-tile-status${status ? '' : ' new'}">${status ? escapeHtml(status) : 'New'}</div>
+        </button>`;
+      })
+      .join('');
+    grid.querySelectorAll<HTMLElement>('.arc-tile').forEach((tile, i) => {
+      tile.addEventListener('click', () => {
+        this.index = i;
+        this.openTile(this.games[i]!);
+      });
+      tile.addEventListener('mouseenter', () => this.select(i));
+    });
+  }
+
+  private select(i: number): void {
+    if (i === this.index) return;
+    this.index = i;
+    this.mosaic.querySelectorAll('.arc-tile').forEach((t, j) => t.classList.toggle('on', j === i));
+    audio.play1('ui-move', { gain: 0.6 });
+  }
+
+  private onKey = (e: KeyboardEvent) => {
+    if (!this.visible || this.current || e.repeat) return;
+    const n = this.games.length;
+    const move: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS };
+    if (e.code in move) {
+      e.preventDefault();
+      const next = this.index + move[e.code]!;
+      if (next >= 0 && next < n) this.select(next);
+    } else if (e.code === 'Enter') {
+      e.preventDefault();
+      this.openTile(this.games[this.index]!);
+    } else if (e.code === 'Escape') {
+      e.preventDefault();
+      audio.play1('ui-back');
+      this.hide();
+      this.deps.onExit();
+    }
+  };
+
+  private openTile(def: ArcadeGameDef): void {
+    this.closeGame();
+    this.mosaic.classList.add('hidden');
+    const layer = document.createElement('div');
+    layer.className = `arc-game arc-${def.id}`;
+    this.root.appendChild(layer);
+    const ctx: ArcadeContext = {
+      root: layer,
+      stage: this.deps.stage,
+      hud: this.deps.hud,
+      settings: () => this.deps.settings(),
+      songs: () => this.deps.songs(),
+      exit: () => this.exitGame(),
+      playChart: makePlayChart({ stage: this.deps.stage, hud: this.deps.hud, settings: () => this.deps.settings() }),
+    };
+    const game = def.create(ctx);
+    this.current = { def, game, layer };
+    audio.play1('ui-select', { gain: 0.7 });
+    game.open();
+  }
+
+  private closeGame(): void {
+    const c = this.current;
+    if (!c) return;
+    this.current = null;
+    c.game.close();
+    c.layer.remove();
+  }
+
+  /** ctx.exit(): back to the mosaic, statuses refreshed */
+  private exitGame(): void {
+    if (!this.current) return;
+    this.closeGame();
+    audio.play1('ui-back');
+    if (this.visible) this.showMosaic();
+  }
+}
+
+/** A broken status (saved data a game can't read) must not take the mosaic down */
+function safeStatus(g: ArcadeGameDef): string | null {
+  try {
+    return g.status();
+  } catch (e) {
+    console.warn(`Arcade: no status for ${g.id}`, e);
+    return null;
+  }
+}
