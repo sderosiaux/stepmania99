@@ -21,7 +21,7 @@ A mosaic of eight tiles in the desktop app and the web build. Each tile is a sho
 | Ramp | ladder | An endless stream that speeds up until you break |
 | Run | progression | A roguelite of chart sections with cards between floors |
 | Siege | progression | The chart attacks the core from four sides |
-| Words | progression | Type the translation before the word lands, English and French |
+| Words | progression | Type the words before they land, in English or in French |
 
 ## A2. Player fantasy
 
@@ -482,7 +482,7 @@ Split (one orb per hand, gems and walls from a chart) was built and dropped afte
 - **Run balance.** Card multipliers and the comfort level R are first guesses. Risk: one card dominates. Validation: log the cards taken per run for the first 20 runs.
 - **Siege readability at high density.** Four sides at once may be unreadable above level 9. Mitigation in the spec: rank bands; validate before raising them.
 - **Vision threshold for unlocks (120 ms).** A guess. Validate on the first attempts and adjust before shipping.
-- **Words content quality.** Wrong translations would teach mistakes. Every entry is checked by a second pass before it ships.
+- **Words content quality.** A misspelled word would teach a mistake: the English and French headwords (`en[0]`, `fr[0]`) were checked by a second pass.
 
 # Prototype plan
 
@@ -508,4 +508,4 @@ Split (one orb per hand, gems and walls from a chart) was built and dropped afte
 # Settled questions
 
 - **Words vocabulary:** written for this repo. About 2000 frequent entries (English headword, part of speech, accepted French translations with gender for nouns, accepted English translations for the French side, frequency rank), authored by one agent and checked entry by entry by a second, independent one. No outside data, no outside license.
-- **"English & French":** both translation directions (EN→FR, FR→EN, mixed), chosen on the intro card. The interface stays in English like the rest of the app.
+- **"English & French":** first read as translation (EN→FR, FR→EN, mixed) and built that way; after the first playtest (2026-12-04) the user said he meant a typing game in one language: pick English or Français, type the words of that language. No translation. The interface stays in English like the rest of the app.
