@@ -19,21 +19,33 @@ export type PlayOutcome =
   | { kind: 'quit'; life: number }
   | { kind: 'error'; error: unknown };
 
-export type PlayOptions = Omit<Partial<GameOptions>, 'multiplayer' | 'jukebox'>;
+/** A practice loop is song select's; an arcade game plays a `section` once */
+export type PlayOptions = Omit<Partial<GameOptions>, 'multiplayer' | 'jukebox' | 'practice'>;
 
 export type PlayChart = (song: Song, chart: Chart, opts?: PlayOptions) => Promise<PlayOutcome>;
 
-export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Settings }): PlayChart {
+/**
+ * `signal`: the shell aborts it when the game closes, so a chart can never outlive its game
+ * (it then resolves as a quit with the life at that moment).
+ */
+export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Settings }, signal?: AbortSignal): PlayChart {
   return (song, chart, opts = {}) =>
     new Promise<PlayOutcome>((resolve) => {
+      if (signal?.aborted) return resolve({ kind: 'quit', life: 0 });
       const game = new GameController(deps.stage, deps.hud, deps.settings());
       let settled = false;
       const done = (o: PlayOutcome) => {
         if (settled) return;
         settled = true;
         window.removeEventListener('keydown', onKey);
+        signal?.removeEventListener('abort', onAbort);
         document.body.classList.remove('in-game');
         resolve(o);
+      };
+      const onAbort = () => {
+        const life = game.life;
+        game.stop();
+        done({ kind: 'quit', life });
       };
       const onKey = (e: KeyboardEvent) => {
         if (e.repeat) return;
@@ -52,7 +64,10 @@ export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Se
       game.onFinish = (results) => done({ kind: 'finished', results });
       document.body.classList.add('in-game');
       window.addEventListener('keydown', onKey);
-      game.start(song, chart, { autoplay: false, multiplayer: false, rate: 1, quitLabel: 'leave this chart', ...opts }).catch((error: unknown) => {
+      signal?.addEventListener('abort', onAbort);
+      // Defaults after the spread: an option passed as undefined must not bring back the player's rate or song select's pause card
+      const options: GameOptions = { ...opts, autoplay: false, multiplayer: false, rate: opts.rate ?? 1, quitLabel: opts.quitLabel ?? 'leave this chart' };
+      game.start(song, chart, options).catch((error: unknown) => {
         game.stop();
         done({ kind: 'error', error });
       });

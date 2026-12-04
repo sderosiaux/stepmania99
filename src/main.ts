@@ -134,8 +134,8 @@ class App {
 
   async init(): Promise<void> {
     const loading = document.getElementById('loading')!;
-    // Key labels follow the layout (KeyQ reads A on AZERTY) before any screen prints one
-    await loadKeyLabels();
+    // Key labels follow the layout (KeyQ reads A on AZERTY); read alongside the manifest, and never worth more than a second's wait
+    const labels = Promise.race([loadKeyLabels(), new Promise<void>((r) => setTimeout(r, 1000))]);
     try {
       this.songs = await loadManifest();
       // Personal levels come in behind the menus: the wheel does not wait for them
@@ -143,6 +143,7 @@ class App {
     } catch (e) {
       console.error(e);
     }
+    await labels;
     loading.classList.add('hidden');
     this.showTitle();
     this.menuLoop();

@@ -171,8 +171,14 @@ export class SongSelectScreen {
 
   show(entries: SongEntry[], settings: Settings): void {
     this.settings = settings;
-    // The arcade's key is physical (KeyQ): print what the player's layout writes on it
-    (this.root.querySelector('[data-act="arcade"] kbd') as HTMLElement).textContent = keyLabel('KeyQ');
+    // Hotkeys are physical keys: print what the player's layout writes on them (KeyQ reads A on AZERTY, KeyA reads Q)
+    for (const [act, code] of [
+      ['arcade', 'KeyQ'],
+      ['jukebox', 'KeyJ'],
+      ['mp', 'KeyM'],
+      ['sort', 'KeyG'],
+    ] as const)
+      (this.root.querySelector(`[data-act="${act}"] kbd`) as HTMLElement).textContent = keyLabel(code);
     const before = this.current;
     const plays = getPlays();
     // Marked or unmarked meanwhile, on the results screen or in the jukebox
@@ -793,10 +799,10 @@ export class SongSelectScreen {
         ${inRoom
           ? this.isGuest ? '<span class="cta-wait">Waiting for the host…</span>' : '<span class="cta-wait">Start the battle from the room bar</span>'
           : `<button class="btn btn-play" data-act="play"><kbd>Enter</kbd> Play</button>
-             <button class="btn btn-ghost" data-act="practice"><kbd>S</kbd> Practice</button>
-             <button class="btn btn-ghost" data-act="demo"><kbd>A</kbd> Autoplay</button>`}
-        <button class="btn btn-ghost" data-act="link" title="Copy a link that opens this chart"><kbd>L</kbd> Share</button>
-        <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>F</kbd> <span class="fav-star"></span> Favorite</button>
+             <button class="btn btn-ghost" data-act="practice"><kbd>${keyLabel('KeyS')}</kbd> Practice</button>
+             <button class="btn btn-ghost" data-act="demo"><kbd>${keyLabel('KeyA')}</kbd> Autoplay</button>`}
+        <button class="btn btn-ghost" data-act="link" title="Copy a link that opens this chart"><kbd>${keyLabel('KeyL')}</kbd> Share</button>
+        <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>${keyLabel('KeyF')}</kbd> <span class="fav-star"></span> Favorite</button>
       </div>`;
 
     el.querySelectorAll<HTMLButtonElement>('.rung:not(:disabled)').forEach((r) =>
