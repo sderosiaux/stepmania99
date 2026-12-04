@@ -17,6 +17,8 @@ const noop: object = new Proxy(() => noop, { get: () => noop, apply: () => noop 
 
 const note = (id: number, lane = 0): Note => ({ id, time: id * 500, beat: id, lane, direction: DIRECTIONS[lane]!, type: 'tap', quant: 4 });
 const miss = (n: Note): JudgeEvent => ({ kind: 'tap', note: n, grade: 'miss', offset: 180, time: n.time + 180 });
+const great = (n: Note): JudgeEvent => ({ kind: 'tap', note: n, grade: 'great', offset: 60, time: n.time + 60 });
+const boo = (n: Note): JudgeEvent => ({ kind: 'tap', note: n, grade: 'boo', offset: 160, time: n.time + 160 });
 
 interface Inner {
   opts: GameOptions;
@@ -72,6 +74,26 @@ describe('Run options in the game controller', () => {
     expect(inner.results()).toMatchObject({ shieldsLeft: 0, finalLife: 20 });
   });
 
+  it('Glass in play: a Great costs 5 life; a shield charge takes it instead, and is reported', () => {
+    const onShield = vi.fn();
+    const { inner, notes } = controller({ rules: { comboFrom: 'perfect', shields: 1 }, initialLife: 50, onShield });
+    inner.handle([great(notes[0]!)]);
+    expect(onShield).toHaveBeenCalledWith(0);
+    expect(inner.score.life).toBe(50.5);
+    inner.handle([great(notes[1]!)]);
+    expect(inner.score.life).toBe(45.5);
+    expect(inner.results()).toMatchObject({ shieldsLeft: 0, finalLife: 45.5 });
+  });
+
+  it('Steady Hands in play: a Boo costs nothing; without rules the same Great and Boo play as always', () => {
+    const steady = controller({ rules: { comboFrom: 'boo' }, initialLife: 50 });
+    steady.inner.handle([great(steady.notes[0]!), boo(steady.notes[1]!)]);
+    expect(steady.inner.score.life).toBe(50.5);
+    const plain = controller({ initialLife: 50 });
+    plain.inner.handle([great(plain.notes[0]!), boo(plain.notes[1]!)]);
+    expect(plain.inner.score.life).toBe(45.5);
+  });
+
   it('the playfield gets the Sudden / Hidden visibility only when asked', () => {
     const frames: PlayfieldFrame[] = [];
     const stage = { playfield: { update: (f: PlayfieldFrame) => frames.push(f) }, background: noop, size: { width: 800, height: 600 }, render: noop };
@@ -94,5 +116,6 @@ describe('Run options in the game controller', () => {
     // As written (Ramp): the player's comfort options stay out, the game's own mine removal still applies
     expect(chartModsFor({ noHands: true, noMines: true }, { multiplayer: false, asWritten: true })).toEqual({ noHands: false, noMines: false });
     expect(chartModsFor({ noHands: true, noMines: false }, { multiplayer: false, asWritten: true, removeMines: true })).toEqual({ noHands: false, noMines: true });
+    expect(chartModsFor({ noHands: true, noMines: true }, { multiplayer: false, asWritten: true, removeMines: true })).toEqual({ noHands: false, noMines: true });
   });
 });

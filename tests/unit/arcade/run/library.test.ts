@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chartChoices, comfortLevel, floorTarget, pickRoutes, type Clear } from '../../../../src/arcade/run/library';
+import { chartChoices, comfortLevel, firstOfEachDifficulty, floorTarget, pickRoutes, type Clear } from '../../../../src/arcade/run/library';
 import { entry, seeded } from './fixtures';
 import type { LetterGrade } from '../../../../src/types';
 
@@ -65,10 +65,19 @@ describe('route choice', () => {
     expect(chartChoices([empty], () => undefined)).toEqual([]);
   });
 
+  it('two charts under one difficulty (an Edit read as a Medium): only the first, the one a loaded song finds', () => {
+    const dup = entry('dup', [['Medium', 5], ['Medium', 12], ['Hard', 9]]);
+    expect(chartChoices([dup], () => undefined).map((c) => `${c.chart.difficulty} ${c.chart.level}`)).toEqual(['Medium 5', 'Hard 9']);
+    expect(firstOfEachDifficulty(dup.charts).map((c) => c.level)).toEqual([5, 9]);
+    // The first without notes hides the second all the same: it is the one that would be played
+    const silent = { ...dup, charts: [{ difficulty: 'Medium' as const, level: 5, steps: 0 }, { difficulty: 'Medium' as const, level: 12, steps: 50 }] };
+    expect(chartChoices([silent], () => undefined)).toEqual([]);
+  });
+
   it('two charts at the target, from two different songs', () => {
     for (let seed = 1; seed <= 50; seed++) {
-      const { routes, exact } = pickRoutes(plain, 7, new Set(), seeded(seed));
-      expect(exact).toBe(true);
+      const { routes, off } = pickRoutes(plain, 7, new Set(), seeded(seed));
+      expect(off).toBeNull();
       expect(routes.map((r) => r.chart.level)).toEqual([7, 7]);
       expect(new Set(routes.map((r) => r.entry.id))).toEqual(new Set(['b', 'c']));
     }
@@ -82,25 +91,42 @@ describe('route choice', () => {
   });
 
   it('nothing at the target: the nearest, and it says so', () => {
-    const { routes, exact } = pickRoutes(plain, 5, new Set(), seeded(3));
-    expect(exact).toBe(false);
+    const { routes, off } = pickRoutes(plain, 5, new Set(), seeded(3));
+    expect(off).toBe('none');
     expect(routes.every((r) => Math.abs(r.chart.level - 5) === 1)).toBe(true);
     const far = pickRoutes(plain, 20, new Set(), seeded(3));
-    expect(far.exact).toBe(false);
+    expect(far.off).toBe('none');
     expect(far.routes.map((r) => r.chart.level).sort()).toEqual([11, 12]);
+  });
+
+  it('the target only in songs already played: the nearest fresh ones, and it says why', () => {
+    // Level 7 is b's and c's; a and d are fresh
+    for (let seed = 1; seed <= 30; seed++) {
+      const { routes, off } = pickRoutes(plain, 7, new Set(['b', 'c']), seeded(seed));
+      expect(off).toBe('played');
+      expect(new Set(routes.map((r) => r.entry.id))).toEqual(new Set(['a', 'd']));
+    }
   });
 
   it('songs already played in the run are left out while others remain', () => {
     const { routes } = pickRoutes(plain, 7, new Set(['b']), seeded(1));
     expect(routes.map((r) => r.entry.id)).not.toContain('b');
     expect(routes[0]!.entry.id).toBe('c');
-    // Only one fresh song left: played ones come back rather than a single route
-    const tight = pickRoutes(plain, 7, new Set(['a', 'b', 'c']), seeded(1));
-    expect(tight.routes).toHaveLength(2);
+    // Only one fresh song left: it comes first, a played one beside it rather than a single route
+    for (let seed = 1; seed <= 30; seed++) {
+      const tight = pickRoutes(plain, 7, new Set(['a', 'b', 'c']), seeded(seed));
+      expect(tight.routes.map((r) => r.entry.id)[0]).toBe('d');
+      expect(tight.routes).toHaveLength(2);
+      // The played one is at the target: an exact route, no notice
+      expect(tight.routes[1]!.chart.level).toBe(7);
+      expect(tight.off).toBeNull();
+    }
+    // No fresh song left: every song is back
+    expect(pickRoutes(plain, 7, new Set(['a', 'b', 'c', 'd']), seeded(1)).routes.map((r) => r.chart.level)).toEqual([7, 7]);
   });
 
   it('a one-song library gives one route, an empty one none', () => {
     expect(pickRoutes(chartChoices([library[0]!], () => undefined), 6, new Set(), seeded(1)).routes).toHaveLength(1);
-    expect(pickRoutes([], 6, new Set(), seeded(1))).toEqual({ routes: [], exact: false });
+    expect(pickRoutes([], 6, new Set(), seeded(1))).toEqual({ routes: [], off: 'none' });
   });
 });

@@ -68,7 +68,8 @@ export function takeCard(r: RunState, id: CardId): RunState {
     case 'shield':
       return { ...next, shields: Math.min(MAX_SHIELDS, r.shields + 1) };
     case 'all-in':
-      return { ...next, life: ALL_IN_LIFE };
+      // Down to 30, never up: taken low, it is a free ×2 only once a run (offerCards)
+      return { ...next, life: Math.min(r.life, ALL_IN_LIFE) };
     default:
       return next;
   }

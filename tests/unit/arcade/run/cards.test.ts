@@ -39,9 +39,16 @@ describe('Run cards: the table', () => {
     for (const id of CARD_IDS) expect(CARDS[id].text).not.toMatch(/\n/);
     expect(cardTerms(CARDS.overdrive)).toBe('Next floor · ×1.25 for the run');
     expect(cardTerms(CARDS.glass)).toBe('Rest of the run · ×1.4');
-    expect(cardTerms(CARDS['all-in'])).toBe('Now · multiplier ×2');
+    expect(cardTerms(CARDS['all-in'])).toBe('Now · multiplier ×2 · once a run');
     expect(cardTerms(CARDS.shield)).toBe('Until used · up to 3 charges');
     expect(cardTerms(CARDS.breather)).toBe('Next floor');
+  });
+
+  it('the texts say what the cards do in this game', () => {
+    expect(CARDS.glass.text).toBe('Only Perfect and better keep the combo; a Great costs 5 life');
+    expect(CARDS['steady-hands'].text).toBe('Great, Good and Boo cost no life and keep the combo');
+    expect(CARDS.shield.text).toContain('Great under Glass');
+    expect(CARDS['all-in'].text).toBe('The multiplier doubles; life drops to 30 if it is higher');
   });
 });
 
@@ -95,6 +102,15 @@ describe('Run cards: the offer', () => {
     expect(seen.has('overdrive')).toBe(true);
   });
 
+  it('All In: offered at most once per run', () => {
+    const seen = { before: false, after: false };
+    for (let seed = 1; seed <= 300; seed++) {
+      if (offerCards(cardPool(40), [], 0, seeded(seed)).includes('all-in')) seen.before = true;
+      if (offerCards(cardPool(40), [after('all-in', 2)], 0, seeded(seed)).includes('all-in')) seen.after = true;
+    }
+    expect(seen).toEqual({ before: true, after: false });
+  });
+
   it('the same seed gives the same offer', () => {
     expect(offerCards(cardPool(40), [], 0, seeded(7))).toEqual(offerCards(cardPool(40), [], 0, seeded(7)));
   });
@@ -123,9 +139,14 @@ describe('Run cards: what a floor is played with', () => {
     expect(floorEffects(taken, 7, 0).active).toEqual(['no-regen', 'glass', 'vampire']);
   });
 
+  it('Steady Hands: Great, Good and Boo keep the combo (and so cost nothing) on its floor only', () => {
+    expect(floorEffects([after('steady-hands', 1)], 2, 0).rules).toEqual({ shields: 0, comboFrom: 'boo' });
+    expect(floorEffects([after('steady-hands', 1)], 3, 0).rules).toEqual({ shields: 0 });
+  });
+
   it('Steady Hands wins over Glass for its floor, Glass is back after', () => {
     const taken = [after('glass', 1), after('steady-hands', 2)];
-    expect(floorEffects(taken, 3, 0).rules.comboFrom).toBe('good');
+    expect(floorEffects(taken, 3, 0).rules.comboFrom).toBe('boo');
     expect(floorEffects(taken, 4, 0).rules.comboFrom).toBe('perfect');
   });
 

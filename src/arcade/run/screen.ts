@@ -1,5 +1,5 @@
 import { audio } from '../../audio';
-import type { Chart, Difficulty, Settings, Song } from '../../types';
+import { KEY_TO_DIRECTION, type Chart, type Difficulty, type Settings, type Song } from '../../types';
 import type { SongEntry } from '../../core/manifest';
 import type { PatternFeature } from '../../core/patterns';
 import { buildTimingData } from '../../core/timing-data';
@@ -10,7 +10,7 @@ import type { PlayChart, PlayOptions } from '../play';
 import { emptyHistoryHtml, recentHtml } from '../history';
 import { actionsHtml, bigNumberHtml, cardHtml, optionHtml, tagHtml } from '../ui';
 import { CARDS, CARD_IDS, MAX_SHIELDS, cardPool, cardTerms, offerCards, starsToNextUnlock, type CardId, type FloorEffects } from './cards';
-import { FLOORS, chartChoices, comfortLevel, floorTarget, pickRoutes, type ChartChoice, type Clear, type Routes } from './library';
+import { FLOORS, chartChoices, comfortLevel, firstOfEachDifficulty, floorTarget, pickRoutes, type ChartChoice, type Clear, type Routes } from './library';
 import { cutSection, type Section } from './section';
 import {
   BOSS_FLOOR,
@@ -39,10 +39,14 @@ import {
 // a dance pad all choose; Enter (or ↑ after a short lock, for a pad) confirms.
 // During a floor the game controller owns the stage, the input and Esc: this
 // screen only shows its badge (multiplier, shields, cards in force) and waits.
+// Floors are played as written: the player's No hands and No mines never
+// apply (Clean Sweep's mine removal does), so a run is the same game for all.
 //
 // Esc between floors asks once more, then abandons: a death on the coming
-// floor, as Esc on the pause menu is (spec A4, B6). The run in progress is
-// never saved; a finished run (death or boss) is, with its stars.
+// floor, as Esc on the pause menu is (spec A4, B6). While it asks, any key only
+// takes the question back. The run in progress is never saved; a finished run
+// (death or boss) is, with its stars. Leaving the arcade mid-run is neither: no
+// run is recorded, as when the app closes.
 // ============================================================================
 
 /** ↑ confirms only this long after a screen came up: the floor's last stomp on a pad must not pick a card */
@@ -97,7 +101,6 @@ interface EndState {
 
 const fmt = (n: number): string => Math.round(n).toLocaleString('en-US');
 const mult = (m: number): string => `×${m.toFixed(2)}`;
-const chartKey = (c: ChartChoice) => `${c.entry.id}::${c.chart.difficulty}`;
 
 export class RunScreen {
   private readonly root: HTMLElement;
@@ -108,7 +111,7 @@ export class RunScreen {
   private phase: Phase = 'intro';
   private run: RunState | null = null;
   private ascension = 0;
-  private routes: Routes = { routes: [], exact: true };
+  private routes: Routes = { routes: [], off: null };
   private offer: CardId[] = [];
   private pick = 0;
   private notice = '';
@@ -116,7 +119,7 @@ export class RunScreen {
   private armed = false;
   /** Bumped by close() and by an abandon: an awaited load or floor that comes back late is dropped */
   private token = 0;
-  /** Charts that failed to load in this run: never offered again */
+  /** Songs that failed to load or to play in this run: none of their charts is offered again */
   private failed = new Set<string>();
   private lastFloor: { title: string; score: number; percentage: number; life: number } | null = null;
   private end: EndState | null = null;
@@ -170,16 +173,19 @@ export class RunScreen {
     this.raf = requestAnimationFrame(loop);
   }
 
-  /** Tear down; safe twice. A floor being played cannot be stopped from here: its outcome is dropped */
+  /**
+   * Tear down; safe twice. Mid-floor the shell has already aborted the chart (ctx.playChart's signal),
+   * which stops the game controller and resolves as a quit: that quit comes back after this and is
+   * dropped (token, visible), so leaving mid-run records nothing. It is not a death.
+   */
   close(): void {
     if (!this.visible) return;
     this.visible = false;
     this.token++;
+    this.run = null;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKey);
     this.root.classList.add('hidden');
-    // Mid-floor the game controller still owns the input and the stage, and gives them back when it ends
-    if (this.phase === 'play') return;
     this.lanes.stop();
     if (this.settings) this.deps.stage.setPerspective(this.settings.perspective);
   }
@@ -220,22 +226,24 @@ export class RunScreen {
     this.showRoutes('');
   }
 
-  /** R from the score book, levels personal when known */
+  /** R from the score book, levels personal when known; a chart's level is that of the first under its difficulty */
   private comfort(): { level: number; charts: number } {
     const lib = this.deps.library;
     const chartLevel = new Map<string, number>();
-    for (const e of lib.songs()) for (const c of e.charts) chartLevel.set(`${e.id}::${c.difficulty}`, c.level);
+    for (const e of lib.songs()) for (const c of firstOfEachDifficulty(e.charts)) chartLevel.set(`${e.id}::${c.difficulty}`, c.level);
     return comfortLevel(lib.clears(), (songId, difficulty) => lib.level(songId, difficulty as Difficulty) ?? chartLevel.get(`${songId}::${difficulty}`));
   }
 
-  private choices(): ChartChoice[] {
+  /** Every chart of the library, the failed songs' included */
+  private allChoices(): ChartChoice[] {
     const lib = this.deps.library;
-    return chartChoices(lib.songs(), (id, d) => lib.level(id, d)).filter((c) => !this.failed.has(chartKey(c)));
+    return chartChoices(lib.songs(), (id, d) => lib.level(id, d));
   }
 
   private showRoutes(notice: string): void {
     const run = this.run!;
-    this.routes = pickRoutes(this.choices(), targetNow(run), new Set(run.played), this.random);
+    const choices = this.allChoices().filter((c) => !this.failed.has(c.entry.id));
+    this.routes = pickRoutes(choices, targetNow(run), new Set(run.played), this.random);
     if (this.routes.routes.length === 0) {
       this.stopUnsaved('No chart of your library could be loaded: run stopped, not saved.');
       return;
@@ -263,6 +271,7 @@ export class RunScreen {
     let section: Section | null = null;
     try {
       song = await this.deps.library.loadSong(choice.entry);
+      // The first under its difficulty, as offered (chartChoices)
       const found = song.charts.find((c) => c.difficulty === choice.chart.difficulty);
       if (!found) throw new Error(`No ${choice.chart.difficulty} chart`);
       chart = found;
@@ -286,6 +295,7 @@ export class RunScreen {
       badge: `RUN · FLOOR ${floor}${floor === BOSS_FLOOR ? ' · BOSS' : ''}`,
       quitLabel: 'abandon the run (it counts as a death)',
       rate: fx.rate,
+      asWritten: true,
       rules: fx.rules,
       removeMines: fx.removeMines,
       onShield: (left) => this.shieldUsed(left),
@@ -293,7 +303,8 @@ export class RunScreen {
       ...(fx.visibility ? { visibility: fx.visibility } : {}),
     };
     const outcome = await this.deps.playChart(song, chart, opts);
-    if (token !== this.token) return;
+    // Closed mid-floor (the shell's abort resolves as a quit) or abandoned: dropped, nothing recorded
+    if (token !== this.token || !this.visible) return;
     this.enterScreens();
 
     if (outcome.kind === 'error') {
@@ -314,10 +325,10 @@ export class RunScreen {
     }
   }
 
-  /** The chosen chart did not load: the other route instead, or two new ones */
+  /** The chosen chart did not load: its song is out for the run, the other route plays instead, or two new ones show */
   private loadFailed(choice: ChartChoice, fallback: ChartChoice | null): void {
-    this.failed.add(chartKey(choice));
-    if (fallback && !this.failed.has(chartKey(fallback))) {
+    this.failed.add(choice.entry.id);
+    if (fallback && !this.failed.has(fallback.entry.id)) {
       this.notice = `${choice.entry.title} could not be loaded: playing ${fallback.entry.title} instead.`;
       void this.playFloor(fallback, null);
       return;
@@ -381,6 +392,11 @@ export class RunScreen {
   // --------------------------------------------------------------------------
 
   private onLane(lane: number, now: number): void {
+    // While Esc asks, a lane press only takes the question back: ↑ must not also take a route or a card
+    if (this.armed) {
+      this.disarm();
+      return;
+    }
     const n = this.phase === 'route' ? this.routes.routes.length : this.phase === 'cards' ? this.offer.length : 0;
     if (lane === LANE_LEFT || lane === LANE_RIGHT) {
       const d = lane === LANE_LEFT ? -1 : 1;
@@ -396,26 +412,30 @@ export class RunScreen {
 
   private onKey = (e: KeyboardEvent) => {
     if (!this.visible || e.repeat || this.phase === 'play') return;
-    if (e.code === 'Escape') {
+    if (e.code === 'Escape' || e.code === 'Enter') {
       e.preventDefault();
-      this.escape();
-    } else if (e.code === 'Enter') {
-      e.preventDefault();
-      // A → pressed just before is still queued for the next frame: it moves the choice first.
-      // If that queue changed the screen (↑ confirmed), this Enter was meant for the old one
+      // A → pressed just before is still queued for the next frame: it acts first (moves the choice,
+      // and must not take back the question this Esc is about to ask). If that queue changed the
+      // screen (↑ confirmed), this key was meant for the old one
       const screen = this.screens;
       this.pumpLanes(this.now());
-      if (this.screens === screen) this.confirm();
-    } else if (this.armed) {
-      this.armed = false;
-      this.render();
+      if (this.screens !== screen) return;
+      if (e.code === 'Escape') this.escape();
+      else this.confirm();
+    } else if (this.armed && KEY_TO_DIRECTION[e.code] === undefined) {
+      // A lane key (arrows, S D K L) also reaches the input manager: onLane takes the question back then
+      this.disarm();
     }
   };
 
+  private disarm(): void {
+    this.armed = false;
+    this.render();
+  }
+
   private confirm(): void {
     if (this.armed) {
-      this.armed = false;
-      this.render();
+      this.disarm();
       return;
     }
     if (this.phase === 'intro' || this.phase === 'end') this.begin();
@@ -498,10 +518,14 @@ export class RunScreen {
     const max = runProgress.get().ascension;
     const comfortLine =
       charts >= 5 ? `From your last ${charts} charts cleared with A or better.` : `The default: fewer than 5 charts cleared with A or better (${charts} so far).`;
+    // The chosen Ascension included, and never under level 1
+    const targets = Array.from({ length: FLOORS }, (_, i) => floorTarget(level, this.ascension, i + 1));
+    const [lo, hi] = [Math.min(...targets), Math.max(...targets)];
+    const aim = `Floors aim at ${lo === hi ? `level ${lo}` : `${lo} to ${hi}`}${this.ascension ? ` at Ascension ${this.ascension}` : ''}.`;
     return `
       <h2>Run</h2>
       <p class="arc-lead">Seven floors of your own library: six 40-second sections, then a full chart as the boss, on one life bar. Between floors, take one card of three: boons keep you alive, pacts make it harder and multiply your score.</p>
-      <div class="run-comfort"><span>Comfort level</span><b>${level}</b><small>${comfortLine} Floors aim at ${level - 1} to ${level + 1}.</small></div>
+      <div class="run-comfort"><span>Comfort level</span><b>${level}</b><small>${comfortLine} ${aim}</small></div>
       ${max > 0 ? this.ascensionHtml(max) : '<p class="arc-hint">Beat the boss to unlock Ascension 1: every floor one level higher.</p>'}
       ${this.notice ? `<p class="arc-notice">${escapeHtml(this.notice)}</p>` : ''}
       <p class="arc-hint">Esc on the pause menu abandons the run: it counts as a death. Stars from cleared floors are kept.</p>
@@ -595,7 +619,8 @@ export class RunScreen {
       head = `<p class="run-kicker">${where} · target level ${target}${shift} · ${floor === BOSS_FLOOR ? 'the full chart' : 'a 40-second section'}</p><h2>Choose your chart</h2>`;
       const loading = this.phase === 'loading';
       body = `<div class="run-picks routes${loading ? ' loading' : ''}">${this.routes.routes.map((c, i) => this.routeHtml(c, i === this.pick, target, floor === BOSS_FLOOR)).join('')}</div>`;
-      if (!this.routes.exact && !loading) body += `<p class="arc-notice">Nothing at level ${target} in your library: the nearest charts instead.</p>`;
+      const off = loading ? '' : this.offTargetNotice(target);
+      if (off) body += `<p class="arc-notice">${off}</p>`;
     }
     const notice = this.notice ? `<p class="arc-notice">${escapeHtml(this.notice)}</p>` : '';
     const esc = this.armed
@@ -610,6 +635,14 @@ export class RunScreen {
             [['Esc'], 'Abandon'],
           ]);
     return `${this.mapHtml(run)}<div class="run-step">${head}${body}${notice}${esc}${actions}</div>`;
+  }
+
+  /** Why no route is at the target, in words that are true */
+  private offTargetNotice(target: number): string {
+    if (this.routes.off === 'played') return `Every level-${target} chart left is in a song already played this run: nearest level offered.`;
+    if (this.routes.off !== 'none') return '';
+    const failedThere = this.allChoices().some((c) => this.failed.has(c.entry.id) && Math.round(c.level) === target);
+    return failedThere ? `No level-${target} chart left that loads: nearest level offered.` : `Nothing at level ${target} in your library: the nearest charts instead.`;
   }
 
   /** The signature: seven floors, where the run is, its life, multiplier, shields and the cards in force */

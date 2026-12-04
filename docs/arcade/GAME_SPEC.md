@@ -296,15 +296,17 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 **Loop.** `pick a chart (1 of 2) → play its section → pick a card (1 of 3) → next floor → … → boss`
 
-**Controls.** Gameplay keys during floors. On the map and card screens: ← → to choose, Enter to confirm.
+**Controls.** Gameplay keys during floors. On the map and card screens: ← → to choose, Enter to confirm (↑ confirms too, one second after the screen comes up, for a dance pad).
 
 **Rules.**
 - **Comfort level R.** The median level of the last 20 charts the player cleared with grade A or better (from the score book), using the personal level when it exists, the chart's level otherwise. Fewer than 5 such charts: R = 6.
-- **Floors.** Target levels: R−1, R−1, R, R, R+1, R+1, and the boss at R+1. Ascension adds 1 to every floor.
-- **Route choice.** Each floor offers two charts near the target level, each shown with title, level and its personal weak patterns when known ("jacks, hands"). Choosing is a decision about your own weaknesses.
+- **Floors.** Target levels: R−1, R−1, R, R, R+1, R+1, and the boss at R+1. Ascension adds 1 to every floor. No target goes under level 1. The intro card shows the range the chosen Ascension gives.
+- **Route choice.** Each floor offers two charts near the target level, from two songs not played yet in this run, each shown with title, level and its personal weak patterns when known ("jacks, hands"). When only one fresh song is left, it comes first, next to the nearest song already played; when none is left, every song is back. Choosing is a decision about your own weaknesses.
+- **One chart per difficulty.** A song can hold two charts under one difficulty name (an Edit is read as a Medium). A loaded song is searched by difficulty, which finds the first one, so only that one is offered, counted for R and played.
 - **Section.** 40 s of the chart, cut on measure boundaries, starting where the note density reaches the chart's median. Played once, no loop, failing allowed.
+- **As written.** Floors play the chart as written: the player's No hands and No mines settings never apply. Clean Sweep's mine removal does.
 - **Life.** Starts at the game's initial life, carries across floors, no refill except from cards.
-- **Death.** Life at zero ends the run. Esc in the pause menu abandons the run, which counts as a death on the current floor.
+- **Death.** Life at zero ends the run. Esc in the pause menu abandons the run, which counts as a death on the current floor. Between floors (route, loading, cards) Esc asks first and a second Esc abandons the same way; while it asks, any other key, ↑ included, only takes the question back.
 - **Score.** Sum of the floors' scores × the run's multiplier (starts at 1).
 
 **Cards.** Starting pool of 8, plus 4 unlocked over runs. A card's text is one line.
@@ -312,44 +314,54 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 | Card | Kind | Effect | Lasts |
 |---|---|---|---|
 | Second Wind | boon | +25 life | now |
-| Shield | boon | the next miss or boo costs no life and keeps the combo; up to 3 charges | until used |
-| Steady Hands | boon | Good keeps combo and costs no life | next floor |
+| Shield | boon | the next miss, boo, or Great broken by Glass costs no life and keeps the combo; up to 3 charges. A Good, a freeze NG and a mine are not absorbed | until used |
+| Steady Hands | boon | Great, Good and Boo cost no life and keep the combo. Misses, freeze NGs and mines still cost | next floor |
 | Clean Sweep *(unlock)* | boon | mines removed; every 50 combo gives +5 life | next floor |
 | Overdrive | pact | music at 1.1× | next floor; ×1.25 for the run |
-| Sudden | pact | notes appear only in the bottom 55 % of the field | next floor; ×1.2 for the run |
-| No Regen | pact | Marvelous and Perfect no longer give life | rest of the run; ×1.3 |
-| Glass | pact | only Perfect and better keep combo | rest of the run; ×1.4 |
+| Sudden | pact | notes appear only in the 55 % of the field nearest the receptors | next floor; ×1.2 for the run |
+| No Regen | pact | no judgment gives life: Marvelous, Perfect, Great and held freezes. Under Vampire, Marvelous still does; cards still heal | rest of the run; ×1.3 |
+| Glass | pact | only Perfect and better keep the combo, and a Great costs 5 life (a Boo's cost) | rest of the run; ×1.4 |
 | Vampire *(unlock)* | pact | Marvelous gives double life; a miss costs double | rest of the run; ×1.2 |
-| Hidden *(unlock)* | pact | notes vanish in the top 40 % of the field | next floor; ×1.2 for the run |
-| All In *(unlock)* | pact | the multiplier doubles; life is set to 30 | now |
+| Hidden *(unlock)* | pact | notes vanish in the 40 % of the field nearest the receptors | next floor; ×1.2 for the run |
+| All In *(unlock)* | pact | the multiplier doubles; life drops to 30 if it is higher (never a heal); offered once per run | now |
 | Breather | boon | the next floor's target level is one lower | next floor |
+
+Glass and Steady Hands carry a life cost because in this game the combo counts for neither the score (a percentage of judgments) nor the life (a fixed change per judgment, 0 for a Good). A card that only moved the line that keeps the combo would change nothing.
+
+No Regen blocks every judgment that heals, not only Marvelous and Perfect: a Great (+0.5) and a held freeze (+1) heal too, and the matrix needs Vampire's Marvelous to be the only judgment left that heals.
+
+Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "top 40 %" of the screen, they would turn into each other between the flat layout (receptors at the top) and the tilted one (receptors at the bottom).
+
+**Offer.** Three cards from the pool, at least one boon and one pact when the pool has both. Never offered: a rest-of-the-run pact already in force, All In once taken, Shield at 3 charges.
 
 **Interaction matrix.**
 
 | A | B | Result |
 |---|---|---|
-| Shield | Glass | charges absorb the combo breaks Glass causes: the safe way to take a big multiplier |
-| No Regen | Vampire | Vampire becomes the only life source: high risk, high payoff |
+| Shield | Glass | a charge takes what Glass does to a Great: no 5 life lost, the combo goes on, the Great counts as a plain Great. The safe way to take a big multiplier |
+| No Regen | Vampire | Vampire's Marvelous becomes the only judgment that heals: high risk, high payoff |
 | Sudden | Overdrive | less reading time twice over; a floor that ends many runs |
-| Steady Hands | Glass | Steady Hands wins for its floor: Good keeps combo again |
+| Steady Hands | Glass | Steady Hands wins for its floor: a Great keeps the combo and costs nothing. Glass is back on the next floor |
+| Steady Hands | Shield | on that floor no charge goes to a Great, a Good or a Boo; a miss still takes one |
 | Breather | route choice | trade a lower target for picking the chart that matches your strengths |
 | All In | Second Wind | greed, then a heal to survive it |
+| All In | life under 30 | All In costs no life then: a free ×2, offered once per run |
 
 **Meta progression.** Stars: one per floor cleared, three for the boss. Every 10 stars unlocks the next card (fixed order: Clean Sweep, Vampire, Hidden, All In). Beating the boss unlocks the next Ascension, up to 5.
 
-**Representative situations.** Floor 1, life 50, offered Shield / Overdrive / Second Wind: a cautious player takes Shield, a greedy one Overdrive. Floor 4 with No Regen taken on floor 2: life is 38 and falling, every Good hurts. Boss with ×2.2 multiplier and two Shield charges: a full chart at R+1 to bank the score.
+**Representative situations.** Floor 1, life 50, offered Shield / Overdrive / Second Wind: a cautious player takes Shield, a greedy one Overdrive. Floor 4 with No Regen taken on floor 2: life is 38 and only goes down until a card heals it; every boo and miss is permanent. Boss at ×2.18 (Glass, No Regen, Sudden) with two Shield charges: a full chart at R+1 where the first two Greats, boos or misses cost nothing and every Great after them costs 5 life; clearing it adds the boss's score, multiplied like every floor's.
 
 **Feedback.** A floor map between floors: seven dots, current position, life bar, multiplier, active cards as small neon tiles with their charges. In play, the game's HUD plus shield pips and a multiplier badge. A death shows the floor, the card that hurt most (the last pact taken) and the stars earned.
 
 **Failure.** Death ends the run; stars earned so far are kept.
 
-**Numbers and storage.** Number: run score. Secondary: floors reached, multiplier, cards taken. Best per Ascension, last 4 runs, stars, unlocks, highest Ascension. The run in progress is not saved: closing the app mid-run loses it.
+**Numbers and storage.** Number: run score. Secondary: floors reached, multiplier, cards taken. Best per Ascension, last 4 runs, stars, unlocks, highest Ascension. The run in progress is not saved: closing the app mid-run loses it, and so does leaving the arcade mid-floor. Neither records a run or a death.
 
-**Edge cases.** Library too small for a target level: take the nearest level available and say so on the route screen. A chart that fails to load: replace it with the other route. Rate setting: ignored; only Overdrive changes rate.
+**Edge cases.** Library too small for a target level: take the nearest level available and say why on the route screen: nothing at that level in the library, every chart at that level is in a song already played this run, or the only ones left failed to load. A chart that fails to load: replace it with the other route; its song is not offered again in this run, and if both routes fail two other charts are offered. Rate setting: ignored; only Overdrive changes rate.
 
 **Validation.** PASS: players take at least one pact in most runs. PASS: a run lasts 8 to 12 minutes. FAIL: one card is taken in nearly every run (dominant strategy).
 
-**Contract.** Real charts from the library, real judging, real life rules, each changed only by the cards above. Arcade floors never reach personal levels or song records.
+**Contract.** Real charts from the library, played as written, real judging, real life rules, each changed only by the cards above. Arcade floors never reach personal levels or song records.
 
 ---
 
