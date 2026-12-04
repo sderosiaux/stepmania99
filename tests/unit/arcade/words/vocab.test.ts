@@ -1,14 +1,14 @@
 /**
  * Schema of public/arcade/words.json, the Words vocabulary.
  * The game drops malformed entries at load; this test keeps the file from shipping any,
- * so the tiers (1-300, 301-1000, 1001-2000) always hold the counts they promise.
- * It also keeps what a card accepts true to what the card shows: its word and part of speech.
+ * so the rank bands (1-300, 301-1000, 1001-2000) always hold the counts they promise.
+ * The game shows en[0] and fr[0] only; the file keeps its translation fields, checked here as they are.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { AnswerIndex, cardKey, fold, judge, type Direction } from '../../../../src/arcade/words/match';
-import { genderOf, parseEntry, pluralOf, type WordEntry } from '../../../../src/arcade/words/vocab';
+import { fold } from '../../../../src/arcade/words/match';
+import { parseEntry } from '../../../../src/arcade/words/vocab';
 
 const POS = ['noun', 'verb', 'adjective', 'adverb', 'pronoun', 'preposition', 'conjunction', 'determiner', 'number', 'interjection'];
 const ARTICLES = ['le ', 'la ', "l'", 'les ', 'un ', 'une '];
@@ -28,9 +28,12 @@ const file = JSON.parse(readFileSync(resolve(process.cwd(), 'public/arcade/words
 const entries = file.entries;
 const strings = (e: Entry, k: 'en' | 'fr'): string[] => e[k] as string[];
 /** The entries as the game reads them (every one parses: see 'the game keeps every entry') */
-const parsed = entries.map((e) => parseEntry(e)).filter((e): e is WordEntry => e !== null);
-const byId = new Map(parsed.map((e) => [e.id, e]));
-const index = new AnswerIndex(parsed);
+const parsed = entries.map((e) => parseEntry(e)).filter((e) => e !== null);
+const byId = new Map(entries.map((e) => [e.id as string, e]));
+/** The gender of a noun's French form fr[i] */
+const genderOf = (e: Entry, i: number): unknown => (Array.isArray(e.genders) ? e.genders[i] : i === 0 ? e.gender : undefined);
+/** Is a noun's French form fr[i] plural? */
+const pluralOf = (e: Entry, i: number): boolean => e.plural === true || (Array.isArray(e.plural) && e.plural[i] === true);
 
 describe('words vocabulary', () => {
   it('version 1, exactly 2000 entries', () => {
@@ -97,7 +100,7 @@ describe('words vocabulary', () => {
   });
 
   it('two spellings of one word (coeur, cœur) have one gender', () => {
-    const bad = parsed.filter((e) => e.pos === 'noun' && e.fr.some((f, i) => e.fr.some((o, j) => j > i && fold(o) === fold(f) && genderOf(e, i) !== genderOf(e, j))));
+    const bad = entries.filter((e) => e.pos === 'noun' && strings(e, 'fr').some((f, i) => strings(e, 'fr').some((o, j) => j > i && fold(o) === fold(f) && genderOf(e, i) !== genderOf(e, j))));
     expect(bad.map((e) => e.id)).toEqual([]);
   });
 
@@ -114,7 +117,7 @@ describe('words vocabulary', () => {
   it('nouns plural in French are marked so, form by form', () => {
     const plural = (id: string, form: string): boolean => {
       const e = byId.get(id)!;
-      return pluralOf(e, e.fr.indexOf(form));
+      return pluralOf(e, strings(e, 'fr').indexOf(form));
     };
     for (const [id, form] of [
       ['glasses', 'lunettes'],
@@ -142,7 +145,7 @@ describe('words vocabulary', () => {
   it('second forms carry their own gender', () => {
     const gender = (id: string, form: string) => {
       const e = byId.get(id)!;
-      return genderOf(e, e.fr.indexOf(form));
+      return genderOf(e, strings(e, 'fr').indexOf(form));
     };
     expect(gender('friend', 'amie')).toBe('f');
     expect(gender('friend', 'copain')).toBe('m');
@@ -162,85 +165,6 @@ describe('words vocabulary', () => {
       return !head?.startsWith('to ') || !strings(e, 'en').includes(head.slice(3));
     });
     expect(bad.map((e) => e.id)).toEqual([]);
-  });
-
-  // A card shows its word, its part of speech, and on FR→EN nouns the gender: entries that show the
-  // same card (the key the game groups answers by) must accept the same answers, or the card would take
-  // one entry's answers under the other's id. Entries showing the same word as another part of speech
-  // are another card: "light" the noun and "light" the adjective keep apart.
-  it('entries that show the same card accept the same answers', () => {
-    const bad: string[] = [];
-    const answers = (e: WordEntry, dir: Direction): string =>
-      [...new Set(dir === 'en' ? e.fr.map((f, i) => `${f}:${genderOf(e, i) ?? ''}${pluralOf(e, i) ? ':pl' : ''}`) : e.en.map((a) => a.toLowerCase()))].sort().join('|');
-    for (const dir of ['en', 'fr'] as const) {
-      const groups = new Map<string, WordEntry[]>();
-      for (const e of parsed) groups.set(cardKey(e, dir), [...(groups.get(cardKey(e, dir)) ?? []), e]);
-      for (const [key, group] of groups) if (new Set(group.map((e) => answers(e, dir))).size > 1) bad.push(`${key}: ${group.map((e) => e.id).join(', ')}`);
-    }
-    expect(bad).toEqual([]);
-  });
-
-  // The second pass once made entries sharing a shown word accept each other's answers across parts of
-  // speech; these were among them, or came with the same mistake
-  it.each([
-    ['light_noun', 'en', 'légère'],
-    ['light_noun', 'en', 'la légère'],
-    ['light_adj', 'en', 'lumière'],
-    ['kind_noun', 'en', 'gentil'],
-    ['kind_adj', 'en', 'sorte'],
-    ['right_noun', 'en', 'bonne'],
-    ['right_noun', 'en', 'juste'],
-    ['about_adv', 'en', 'sur'],
-    ['about_prep', 'en', 'environ'],
-    ['so_adv', 'en', 'donc'],
-    ['so_conj', 'en', 'tellement'],
-    ['second_noun', 'en', 'deuxième'],
-    ['can', 'fr', 'power'],
-    ['power', 'fr', 'can'],
-    ['his', 'fr', 'sound'],
-    ['sound', 'fr', 'his'],
-    ['person', 'fr', 'nobody'],
-    ['nobody', 'fr', 'person'],
-    ['death', 'fr', 'dead'],
-    ['dead', 'fr', 'death'],
-    ['smile_noun', 'fr', 'to smile'],
-    ['health', 'fr', 'cheers'],
-    ['cheers', 'fr', 'health'],
-    ['flat', 'fr', 'dish'],
-    ['dish', 'fr', 'flat'],
-    ['personal', 'fr', 'staff'],
-    ['staff', 'fr', 'personal'],
-    ['public', 'fr', 'audience'],
-    ['married', 'fr', 'groom'],
-    ['groom', 'fr', 'married'],
-    ['foreign', 'fr', 'foreigner'],
-    ['foreigner', 'fr', 'foreign'],
-    ['unknown', 'fr', 'stranger'],
-    ['stranger', 'fr', 'unknown'],
-    ['high', 'fr', 'top'],
-    ['top', 'fr', 'high'],
-    ['not', 'fr', 'step'],
-    ['ready', 'fr', 'loan'],
-    ['badly', 'fr', 'evil'],
-    ['badly', 'fr', 'harm'],
-    ['straight', 'fr', 'law'],
-    ['nine', 'fr', 'new'],
-    ['their', 'fr', 'them'],
-    ['if', 'fr', 'so'],
-    ['east', 'fr', 'is'],
-    ['all', 'fr', 'everything'],
-    ['tower', 'fr', 'turn'],
-    ['wave', 'fr', 'vague'],
-  ] as const)('%s (%s) does not accept "%s"', (id, dir, typed) => {
-    expect(judge(index.answers(byId.get(id)!, dir), typed)).toBeNull();
-  });
-
-  it('a word keeps every sense of its own part of speech', () => {
-    // "temps" the noun is time and weather; "encore" the adverb is still and again
-    expect(judge(index.answers(byId.get('time')!, 'fr'), 'weather')!.grade).toBe('perfect');
-    expect(judge(index.answers(byId.get('still')!, 'fr'), 'again')!.grade).toBe('perfect');
-    expect(judge(index.answers(byId.get('right_noun')!, 'en'), 'le droit')!.grade).toBe('perfect');
-    expect(judge(index.answers(byId.get('right_noun')!, 'en'), 'la droite')!.grade).toBe('perfect');
   });
 
   it('no French noun answer starts with an article', () => {

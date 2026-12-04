@@ -434,40 +434,39 @@ Split (one orb per hand, gems and walls from a chart) was built and dropped afte
 
 ## B9. Words
 
-**Concept.** Word cards fall in three slots. Type the translation and press Enter before a card lands. Words you miss come back more often; words you know come back rarely. English to French, French to English, or mixed.
+**Concept.** Glass cards fall in three slots, each with one word of the language picked on the intro card, English or French. Type the word before its card lands. There is no translation: the run is about typing what you see, French accents included.
 
-**Fantasy.** "A translator under fire."
+**Fantasy.** "My fingers keep up with my eyes, in either language."
 
-**Loop.** `read a card → type → Enter → card shatters (or shakes) → the word's memory updates → faster cards`
+**Loop.** `read a card → type it → the card shatters → faster cards, rarer words`
 
-**Controls.** The whole keyboard. Text input supports dead keys and composition (AZERTY ^ + e = ê). Enter (on the main keys or the keypad) submits; Tab or ↓ moves to the next card on screen; Esc pauses.
+**Controls.** The whole keyboard. Text goes through a real text field, so dead keys and composition work (AZERTY ^ then e gives ê). Enter, on the main keys or the keypad, submits. Esc pauses.
 
 **Rules.**
-- **Direction.** Chosen on the intro card: EN→FR, FR→EN, Mixed. A card shows its source language flag, its word and its part of speech. A FR→EN noun card also shows the gender, and "pl." when the noun is plural in French ("lunettes · noun · f. pl.").
-- **Matching.** Case does not matter, nor the spaces at the ends, nor how many spaces sit between two words (non-breaking ones included): "l' eau" is "l'eau". Exact accents: **Perfect**. Right letters, wrong or missing accents: **Good** (half points, a correct spelling is shown for a second). English verbs are accepted with or without "to". Every entry has a list of accepted translations. Entries that show the same card (same word, same part of speech, and on FR→EN nouns the same gender) accept each other's answers; an answer never comes from another part of speech: "light" the noun takes "lumière", never "légère".
-- **French articles.** A French noun is accepted bare, or with an article that fits the form typed: le or un for a masculine singular, la or une for a feminine singular, l' before a vowel, les or des for a noun plural in French ("les lunettes"). A singular never takes les or des. Each form has its own gender: "le copain", "la copine". Month names take no article ("mai", never "le mai"). Before an h, mute or aspirated, both l' and le / la are accepted ("le homme" passes: a known compromise), and a Good there shows the noun without its article.
-- **Wrong submit.** The card shakes, the input clears, the card keeps falling. Enter with no card on screen does nothing.
-- **Landing.** A card that lands costs one of 3 lives and shows its answer for 2 s.
-- **Speed.** A card takes 12 s to fall at first; every 10 words cleared, falls get 1.1 times faster. One card at a time until word 10, then two (the second comes half a fall after the first), three from word 20 (a third of a fall apart). An empty screen gets its next card 0.7 s later.
-- **Memory of words.** Each word has a box 0 to 5 per direction. Right: up one box. Landed or abandoned: back to 0. A card is a due word 70 % of the time (the lowest boxes, the longest unseen first) and a new word from the current tier 30 % of the time.
+- **Language.** English or Français, picked with ← → on the intro card. The whole run stays in that language. English shows the headword `en[0]` without a leading "to " ("eat", not "to eat"); French shows `fr[0]`. A word met again further down the list ("light" the noun, then "light" the adjective) is the same word to type, so only its most frequent entry is kept.
+- **Matching.** Case does not matter, nor the spaces at the ends, nor how many spaces sit between two words (non-breaking ones included). A typed ’ counts as the word's '. The moment the typed text equals a card's word, that card clears with no Enter: **Perfect**. Enter submits the text. The same letters with an accent off (é è ê à ç ù û î ï ô œ, missing, wrong or added) clear the card as **Good**: half the points, and the right spelling shows for a second. Anything else is a wrong submit: the field shakes and clears, and the cards keep falling. Enter with nothing typed, or with no card on screen, does nothing.
+- **Glow.** While you type, the card whose word starts with the text is lit and the field glows cyan. When no card's word starts with it, the field glows red. With several such cards, the lowest is lit. The glow folds accents, so it never turns red on a text that Enter would take as a Good.
+- **Landing.** A card that reaches the floor costs one of 3 lives and is gone. If the text in the field was aimed at it and fits no other card, the text goes too.
+- **Speed.** A card takes 12 s to fall at first, and every 10 words cleared the falls get 1.1 times faster. One card at a time until word 10, then two (the second comes half a fall after the first), three from word 20 (a third of a fall apart). An empty screen gets its next card 0.7 s later, so a fast typist is never kept waiting.
+- **Words drawn.** Ranks 1–300 at first. Ranks 301–1000 join from word 15 and 1001–2000 from word 30, all drawn evenly from what is in play, so rarer and longer words show up as the run goes on. No word comes twice before every word in play has come once. A new card never shares the screen with the same word or with a word that starts it or that it starts, accents folded: "ce" and "ceci", "sale" and "salé". Otherwise typing "ce" would clear "ce" on the way to "ceci".
 
-**Progression.** Three tiers of vocabulary by frequency: the 300 most common words, the next 700, the next 1000. A tier unlocks when 80 % of the previous one is at box 3 or more in at least one direction. The intro card shows tier mastery as a bar.
+**Progression.** Inside a run: faster every 10 words, a second and a third card at 10 and 20, rarer words at 15 and 30; a banner names each change. Across runs, the best words and the best speed per language. Words has no unlocks: the rank bands are its stages.
 
-**Representative situations.** First run, EN→FR, tier 1: "house", "to eat", "always" fall slowly; the player meets the accent rule on "déjà". Mixed direction, word 25: three cards on screen, one French one English, and the player has to switch keyboards in their head. A week later: the words lost last time return first.
+**Representative situations.** First run in French: "je", "être", "faire" fall slowly, one at a time. "etre" keeps "être" lit but does not clear it; Enter does, as a Good, and "être" flashes. English, word 12: "house" and "hour" fall side by side. "hou" lights the lower one, "hour" clears its card at the r. French, word 40: rank 1765 can come up ("tremblement de terre"), a card falls in about 8 s, and a 40 wpm typist starts losing lives.
 
-**Feedback.** Cards are glass panels with neon edges. While typing, the input glows when what you typed can still become an accepted answer and turns red when it cannot. The glow never gives the gender away: an article of the other gender glows too, and the gender is judged at Enter. A right answer shatters the card into particles; Perfect in cyan, Good in green with the correct spelling. Lives are three shards.
+**Feedback.** Glass cards with neon edges, gold in English and magenta in French, reddening over the last 40 % of the fall. A Perfect shatters the card in cyan with a ring on the stage; a Good shatters it in green and flashes the right spelling. A landed card flashes red on the floor and fades. Lives are three shards. The HUD shows words cleared, the language, words per minute so far, the speed and the points.
 
-**Failure.** Three lives. The attempt's learning is kept (boxes updated) even when it ends early.
+**Failure.** Three lives. Esc pauses and blurs the cards: reading time is play time. Esc again stops the run, which is not saved. Losing focus pauses.
 
-**Numbers and storage.** Number: words cleared. Secondary: accuracy, words moved up, new words met. Per word and direction: box and last seen date. Best and last 4 attempts per direction.
+**Numbers and storage.** Number: words cleared. Secondary: words per minute (the letters of the words cleared, a run of spaces counted as one, divided by 5, per minute of play, pauses excluded), accuracy (cleared ÷ (cleared + wrong submits + landed)), Perfect and Good, points (100 and 50). Per language: best words (points break a tie), best words per minute, the last 4 runs with date and hour. The tile shows the bests of the language last played ("EN 42 words · 61 wpm"). Storage key `sm99.arcade.words.v2`, one record per run: date, language, Perfect, Good, wrong, landed, letters, play time. A run with more landings than lives, fewer letters than words cleared, or a field of the wrong type is dropped. The translation game's keys (`sm99.arcade.words.v1` and the word boxes) are no longer read.
 
-**Edge cases.** A word with the same spelling in both languages ("table"): skipped in mixed mode. A new card never shows a word already on screen, nor a word that answers a card on screen or that a card on screen answers ("woman" never falls next to "femme"); the same holds against the last 4 cards drawn. Two cards with the same answer on screen: Enter clears the lowest, an exact spelling before an accent slip. The vocabulary file fails to load: the tile and the intro card say so and the game can't start; each return to the mosaic tries the file again. Storage refuses a run: its results still show, marked not saved.
+**Edge cases.** The word file fails to load: the tile and the intro card say so and the game can't start; each return to the mosaic tries the file again. Every word in play already shown: the pool starts over. No word fits beside the cards on screen: no card this time, the next frame tries again. Storage refuses a run: its results still show, marked not saved, and nothing throws in the frame loop. A composition cut short by a pause or by the end of a run is dropped, and the field is read again on resume. An Enter typed for the last word does not start a new run: on the results card, Enter waits 0.8 s; changing the language there does not restart that wait.
 
-**Content.** About 2000 entries: English headword, part of speech, accepted French translations, accepted English translations for the French side, frequency rank. A French noun gives the gender of each form and which forms are plural in French. Epicene forms (élève, prof, ado) are written masculine, and only the masculine article is accepted for them. Written for this repo and checked by a second pass (see Settled questions).
+**Content.** `public/arcade/words.json`: 2000 entries ranked by frequency, written for this repo. The game reads `id`, `rank`, `en[0]` and `fr[0]`. The translation fields stay in the file, checked by its schema test.
 
-**Validation.** PASS: after 5 runs, words missed in the first run are answered faster. PASS: the accent rule is understood from the Good feedback without explanation. FAIL: the prefix glow makes the game trivial (it would show answers letter by letter: it only says right or wrong so far, never the next letter).
+**Validation.** PASS: a player understands from the first Good that accents count, without being told. PASS: words per minute go up over a player's first 5 runs in one language. FAIL: a 40 wpm typist loses a life before word 10.
 
-**Contract.** Text input through a real input element (composition events), never by mapping key codes to letters. The prefix glow never reveals a letter, nor a gender.
+**Contract.** Text input through a real input element (composition events), never by mapping key codes to letters. Only spelling is judged; card positions follow frame time, and the run's clock stops while paused.
 
 ---
 

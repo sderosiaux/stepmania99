@@ -1,31 +1,28 @@
-import { arcadeKey, isCount, isObject, runStore, stateStore, type StateStore } from '../storage';
+import { arcadeKey, isCount, isFiniteNumber, isObject, runStore } from '../storage';
 import { bestOf } from '../history';
-import { AnswerIndex, judge, onTheWay, type AnswerSet, type Direction, type Grade } from './match';
-import { REPEAT_GAP, initialMemory, parseMemory, pickWord, recordMiss, recordOf, recordRight, serializeMemory, unlockTiers, type WordsMemory } from './memory';
-import type { Tier, Vocabulary, WordEntry } from './vocab';
+import { clean, exact, loose, onTheWay } from './match';
+import type { Lang, Word } from './vocab';
 
 // ============================================================================
-// Words: one run (spec B9, Loop, Rules, Failure).
+// Words: one run (spec B9, Rules, Failure, Numbers).
 //
-// Cards fall in three slots. Typing goes to one hidden text field; Enter
-// clears the lowest card the answer matches (an exact match before an accent
-// slip: "où" clears "where" even under "or"). An answer no card takes is a
-// wrong submit: the focused card shakes and keeps falling. A card that lands
-// costs one of 3 lives. Every 10 words cleared the cards fall faster; two
-// can be on screen from word 10, three from word 20.
+// Cards fall in three slots, each with one word of the run's language. The
+// text typed so far is checked on every change: equal to a card's word, that
+// card clears at once (Perfect). Enter submits the text: the same letters
+// with an accent off clear the card as a Good; anything else is a wrong
+// submit, and the cards keep falling. A card that lands costs one of 3
+// lives. Every 10 words cleared the cards fall faster; two can be on screen
+// from word 10, three from word 20.
 //
-// The focus is the card the glow speaks about. Tab or ↓ moves it; it also
-// follows the typing when what was typed fits another card and no longer the
-// focused one, so a green glow and an accepted Enter never disagree.
+// The run draws from the most frequent words first: ranks 1-300, then
+// 301-1000 join from word 15 and 1001-2000 from word 30, so rarer and
+// longer words come as the run goes on. No word comes twice before every
+// word in play has come once, and a new card never clashes with one on
+// screen (the same word, or one that starts the other).
 //
-// A new card keeps clear of the cards on screen and of the last few drawn,
-// by prompt group rather than by word id: never the same word shown twice,
-// and never a card whose word is another's answer ("woman" over "femme" would
-// give both away). Enter with no card on screen does nothing.
-//
-// Driven by explicit times on the game's own clock (ms, stopped while paused)
-// and a seeded random, so tests replay any run. Words is not a measurement
-// game: card positions follow frame time, nothing is judged on time.
+// Driven by explicit times on the game's own clock (ms, stopped while
+// paused) and a seeded random, so tests replay any run. Card positions
+// follow frame time; what is judged is spelling, never timing.
 // ============================================================================
 
 export const LIVES = 3;
@@ -39,98 +36,118 @@ export const TWO_CARDS_FROM = 10;
 export const THREE_CARDS_FROM = 20;
 /** The screen is empty: the next card comes after this */
 export const BREATH_MS = 700;
+export type Grade = 'perfect' | 'good';
 export const POINTS: Record<Grade, number> = { perfect: 100, good: 50 };
+/** The ranks in play, by words cleared: the rarer words join as the run goes on */
+export const RANK_BANDS: readonly { from: number; upTo: number }[] = [
+  { from: 0, upTo: 300 },
+  { from: 15, upTo: 1000 },
+  { from: 30, upTo: 2000 },
+];
+/** Words per minute count 5 characters as a word, as typing tests do */
+export const CHARS_PER_WORD = 5;
 
-export type Mode = Direction | 'mix';
-export const MODES: readonly Mode[] = ['en', 'fr', 'mix'];
-export const MODE_LABEL: Record<Mode, string> = { en: 'EN → FR', fr: 'FR → EN', mix: 'Mixed' };
+export const LANGS: readonly Lang[] = ['en', 'fr'];
+export const LANG_LABEL: Record<Lang, string> = { en: 'English', fr: 'Français' };
+export const LANG_CODE: Record<Lang, string> = { en: 'EN', fr: 'FR' };
 
 export const speedStep = (cleared: number): number => Math.floor(cleared / WORDS_PER_STEP);
 export const fallMs = (cleared: number): number => FALL_START_MS / SPEEDUP ** speedStep(cleared);
 export const maxCards = (cleared: number): number => (cleared >= THREE_CARDS_FROM ? 3 : cleared >= TWO_CARDS_FROM ? 2 : 1);
+/** The highest rank in play after `cleared` words */
+export const rankLimit = (cleared: number): number => RANK_BANDS.filter((b) => cleared >= b.from).at(-1)!.upTo;
 
 export interface Card {
   /** Unique within the run */
   id: number;
-  entry: WordEntry;
-  dir: Direction;
+  word: Word;
   slot: number;
   spawnAt: number;
   fallMs: number;
-  answers: AnswerSet;
-  /** First time this word is met in this direction */
-  isNew: boolean;
 }
 
 export type WordsEvent =
   | { type: 'spawn'; card: Card }
-  | { type: 'clear'; card: Card; grade: Grade; text: string; points: number; movedUp: boolean }
-  | { type: 'wrong'; card: Card | null }
+  | { type: 'clear'; card: Card; grade: Grade; points: number }
+  | { type: 'wrong' }
   | { type: 'land'; card: Card; livesLeft: number }
-  | { type: 'unlock'; tier: Tier }
-  | { type: 'over'; abandoned: Card[] };
+  | { type: 'over' };
+
+/** What the glow says about the text typed so far, and the card it points at */
+export interface Aim {
+  /** null: nothing typed */
+  glow: 'right' | 'wrong' | null;
+  target: Card | null;
+}
 
 export interface WordsRun {
   /** Date.now() when the run ended */
   date: number;
-  mode: Mode;
-  /** Highest tier unlocked when the run started */
-  tier: Tier;
+  lang: Lang;
   perfect: number;
   good: number;
   /** Submits no card took */
   wrong: number;
-  /** Words met for the first time (in the card's direction) */
-  newWords: number;
-  /** Right answers that raised a box */
-  movedUp: number;
-  points: number;
+  /** Cards that reached the floor */
+  landed: number;
+  /** Characters of the words cleared */
+  chars: number;
+  /** Time in play, pauses excluded */
+  playMs: number;
 }
 
 export const clearedOf = (r: Pick<WordsRun, 'perfect' | 'good'>): number => r.perfect + r.good;
-/** Right submits over all submits; null before any */
-export const accuracyOf = (r: Pick<WordsRun, 'perfect' | 'good' | 'wrong'>): number | null => {
-  const n = r.perfect + r.good + r.wrong;
+export const pointsOf = (r: Pick<WordsRun, 'perfect' | 'good'>): number => r.perfect * POINTS.perfect + r.good * POINTS.good;
+/** Characters of the words cleared over 5, per minute of play; 0 before any play */
+export const wpmOf = (r: Pick<WordsRun, 'chars' | 'playMs'>): number => (r.playMs > 0 ? r.chars / CHARS_PER_WORD / (r.playMs / 60000) : 0);
+/** Cleared over everything the run asked: cleared, wrong submits, landed; null before any */
+export const accuracyOf = (r: Pick<WordsRun, 'perfect' | 'good' | 'wrong' | 'landed'>): number | null => {
+  const n = clearedOf(r) + r.wrong + r.landed;
   return n ? clearedOf(r) / n : null;
 };
+/** Characters a cleared word counts for: as shown, its spaces as one */
+export const charsOf = (w: Word): number => [...w.key].length;
+
+/**
+ * Two words that must not share the screen: one is the other, or starts it, accents folded. Typing "ce"
+ * would clear "ce" on the way to "ceci", and "sale" and "salé" would take each other's Enter
+ */
+export const clash = (a: Word, b: Word): boolean => a.bare.startsWith(b.bare) || b.bare.startsWith(a.bare);
 
 export class WordsSession {
   cards: Card[] = [];
-  /** Id of the focused card */
-  focus: number | null = null;
   lives = LIVES;
   perfect = 0;
   good = 0;
   wrong = 0;
-  newWords = 0;
-  movedUp = 0;
-  points = 0;
-  /** The words that landed, in order */
-  readonly missed: { entry: WordEntry; dir: Direction }[] = [];
+  landed = 0;
+  chars = 0;
   over = false;
-  readonly startTier: Tier;
+  /** The latest time the run was told about: its play time */
+  clock: number;
   private nextId = 1;
   private lastSpawnAt = -Infinity;
   private emptySince: number;
-  /** Cards drawn lately, newest last */
-  private readonly recent: { entry: WordEntry; dir: Direction }[] = [];
-  private readonly answersIndex: AnswerIndex;
+  /** Keys of the words shown since the pool last started over */
+  private used = new Set<string>();
 
   constructor(
-    private readonly vocab: Vocabulary,
-    public memory: WordsMemory,
-    readonly mode: Mode,
+    /** The language's words, by rank */
+    private readonly pool: readonly Word[],
+    readonly lang: Lang,
     start: number,
-    private readonly random: () => number = Math.random,
-    index?: AnswerIndex
+    private readonly random: () => number = Math.random
   ) {
-    this.startTier = memory.tier;
     this.emptySince = start;
-    this.answersIndex = index ?? new AnswerIndex(vocab.entries);
+    this.clock = start;
   }
 
   get cleared(): number {
     return this.perfect + this.good;
+  }
+
+  get points(): number {
+    return pointsOf(this);
   }
 
   /** 0 at the top, 1 on the floor */
@@ -145,23 +162,19 @@ export class WordsSession {
     return best;
   }
 
-  get focused(): Card | null {
-    return this.cards.find((c) => c.id === this.focus) ?? null;
-  }
-
   /** The clock reached `t`: cards land (in the order they reach the floor), then new ones come */
-  tick(t: number, date: number): WordsEvent[] {
+  tick(t: number): WordsEvent[] {
     if (this.over) return [];
+    this.clock = Math.max(this.clock, t);
     const out: WordsEvent[] = [];
     const landing = this.cards.filter((c) => t - c.spawnAt >= c.fallMs).sort((a, b) => a.spawnAt + a.fallMs - (b.spawnAt + b.fallMs));
     for (const card of landing) {
-      this.remove(card, card.spawnAt + card.fallMs, t);
+      this.remove(card, card.spawnAt + card.fallMs);
       this.lives--;
-      this.missed.push({ entry: card.entry, dir: card.dir });
-      this.memory = recordMiss(this.memory, card.entry.id, card.dir, date);
+      this.landed++;
       out.push({ type: 'land', card, livesLeft: this.lives });
       if (this.lives <= 0) {
-        out.push(this.finish(date));
+        out.push(this.finish());
         return out;
       }
     }
@@ -180,138 +193,130 @@ export class WordsSession {
     return t >= this.lastSpawnAt + fallMs(this.cleared) / maxCards(this.cleared);
   }
 
+  /**
+   * The next word: one of the words in play not shown yet (all of them shown: the pool starts over), never
+   * one that clashes with a card on screen. None fits: no card this time, the next tick tries again
+   */
+  pick(): Word | null {
+    const limit = rankLimit(this.cleared);
+    const inPlay = this.pool.filter((w) => w.rank <= limit);
+    let fresh = inPlay.filter((w) => !this.used.has(w.key));
+    if (fresh.length === 0) {
+      this.used = new Set(this.cards.map((c) => c.word.key));
+      fresh = inPlay.filter((w) => !this.used.has(w.key));
+    }
+    const fits = fresh.filter((w) => !this.cards.some((c) => clash(c.word, w)));
+    if (fits.length === 0) return null;
+    return fits[Math.floor(this.random() * fits.length)]!;
+  }
+
   private spawn(t: number): Card | null {
-    const dir: Direction = this.mode === 'mix' ? (this.random() < 0.5 ? 'en' : 'fr') : this.mode;
-    const index = this.answersIndex;
-    const nearOneOf =
-      (cards: readonly { entry: WordEntry; dir: Direction }[]) =>
-      (e: WordEntry): boolean =>
-        cards.some((c) => index.near(e, dir, c.entry, c.dir));
-    const request = { entries: this.vocab.entries, memory: this.memory, dir, sameInBoth: this.mode === 'mix' ? index.sameInBoth : null, random: this.random };
-    // A vocabulary smaller than the gap would run dry: only the cards on screen are kept out then
-    const pick = pickWord({ ...request, excluded: nearOneOf([...this.cards, ...this.recent]) }) ?? pickWord({ ...request, excluded: nearOneOf(this.cards) });
-    if (!pick) return null;
+    const word = this.pick();
+    if (!word) return null;
     const used = new Set(this.cards.map((c) => c.slot));
     const free = Array.from({ length: SLOTS }, (_, i) => i).filter((s) => !used.has(s));
     const slot = free[Math.floor(this.random() * free.length)]!;
-    const isNew = !recordOf(this.memory, pick.entry.id, dir);
-    const card: Card = { id: this.nextId++, entry: pick.entry, dir, slot, spawnAt: t, fallMs: fallMs(this.cleared), answers: this.answersIndex.answers(pick.entry, dir), isNew };
+    const card: Card = { id: this.nextId++, word, slot, spawnAt: t, fallMs: fallMs(this.cleared) };
     this.cards.push(card);
-    this.recent.push({ entry: pick.entry, dir });
-    if (this.recent.length > REPEAT_GAP) this.recent.shift();
-    if (isNew) this.newWords++;
+    this.used.add(word.key);
     this.lastSpawnAt = t;
-    if (this.focus === null) this.focus = card.id;
     return card;
   }
 
-  /** Enter with `text` at `t`; with no card on screen it is no submit at all (no wrong, no accuracy lost) */
-  submit(text: string, t: number, date: number): WordsEvent[] {
-    if (this.over || !text.trim() || this.cards.length === 0) return [];
-    let hit: { card: Card; grade: Grade; text: string } | null = null;
-    for (const card of this.cards) {
-      const j = judge(card.answers, text);
-      if (!j) continue;
-      const better = !hit || (j.grade === 'perfect' && hit.grade === 'good') || (j.grade === hit.grade && this.progress(card, t) > this.progress(hit.card, t));
-      if (better) hit = { card, grade: j.grade, text: j.text };
-    }
-    if (!hit) {
-      this.wrong++;
-      return [{ type: 'wrong', card: this.focused }];
-    }
-    const { card, grade } = hit;
-    const before = recordOf(this.memory, card.entry.id, card.dir)?.[0] ?? null;
-    this.memory = recordRight(this.memory, card.entry.id, card.dir, date);
-    const movedUp = recordOf(this.memory, card.entry.id, card.dir)![0] !== before;
-    if (movedUp) this.movedUp++;
-    if (grade === 'perfect') this.perfect++;
-    else this.good++;
-    const points = POINTS[grade];
-    this.points += points;
-    this.remove(card, t, t);
-    const out: WordsEvent[] = [{ type: 'clear', card, grade, text: hit.text, points, movedUp }];
-    const tier = this.memory.tier;
-    this.memory = unlockTiers(this.memory, this.vocab.entries);
-    if (this.memory.tier !== tier) out.push({ type: 'unlock', tier: this.memory.tier });
-    return out;
+  /** The text changed to `text` at `t`: typed exactly, a card's word clears it at once */
+  input(text: string, t: number): WordsEvent[] {
+    if (this.over) return [];
+    const card = this.cards.find((c) => exact(text, c.word.text));
+    return card ? this.clear(card, 'perfect', t) : [];
   }
 
   /**
-   * The glow for what is typed, about the focused card (null: nothing typed). With `follow` (the text
-   * just changed), a text that no longer fits the focused card but fits another moves the focus
-   * there (the lowest such card); after Tab it does not, or Tab could never leave a card
+   * Enter with `text` at `t`: exact is Perfect, accents off is Good (the lowest such card), anything else is
+   * wrong. Nothing typed, or no card on screen: no submit at all (no wrong, no accuracy lost)
    */
-  typed(text: string, t: number, follow = true): 'right' | 'wrong' | null {
-    const f = this.focused;
-    const fits = f ? onTheWay(f.answers, text) : onTheWay([], text);
-    if (fits === null) return null;
-    if (fits) return 'right';
-    if (!follow) return 'wrong';
-    const other = this.lowest(
+  submit(text: string, t: number): WordsEvent[] {
+    if (this.over || clean(text) === '' || this.cards.length === 0) return [];
+    const perfect = this.cards.find((c) => exact(text, c.word.text));
+    if (perfect) return this.clear(perfect, 'perfect', t);
+    const good = this.lowest(
       t,
-      this.cards.filter((c) => c !== f && onTheWay(c.answers, text))
+      this.cards.filter((c) => loose(text, c.word.text))
     );
-    if (!other) return 'wrong';
-    this.focus = other.id;
-    return 'right';
+    if (good) return this.clear(good, 'good', t);
+    this.wrong++;
+    return [{ type: 'wrong' }];
   }
 
-  /** Tab or ↓ (step 1), Shift+Tab or ↑ (step -1): the next card from left to right, round */
-  moveFocus(step: 1 | -1): void {
-    if (this.cards.length === 0) return;
-    const order = [...this.cards].sort((a, b) => a.slot - b.slot);
-    const at = order.findIndex((c) => c.id === this.focus);
-    this.focus = order[(at + step + order.length) % order.length]!.id;
+  /** The glow: right while a card's word starts with the text (accents folded), the lowest such card targeted */
+  aim(text: string, t: number): Aim {
+    if (clean(text) === '') return { glow: null, target: null };
+    const target = this.lowest(
+      t,
+      this.cards.filter((c) => onTheWay(text, c.word.text))
+    );
+    return { glow: target ? 'right' : 'wrong', target };
   }
 
-  /** The run stops early (Esc, focus lost for good): cards on screen are abandoned, back to box 0 */
-  stop(date: number): WordsEvent | null {
-    return this.over ? null : this.finish(date);
+  /** The run stops early (Esc twice, the game left): nothing more happens, the run is not saved */
+  stop(): void {
+    if (!this.over) this.finish();
   }
 
-  private finish(date: number): WordsEvent {
-    const abandoned = this.cards;
-    for (const c of abandoned) this.memory = recordMiss(this.memory, c.entry.id, c.dir, date);
+  private clear(card: Card, grade: Grade, t: number): WordsEvent[] {
+    this.clock = Math.max(this.clock, t);
+    if (grade === 'perfect') this.perfect++;
+    else this.good++;
+    this.chars += charsOf(card.word);
+    this.remove(card, t);
+    return [{ type: 'clear', card, grade, points: POINTS[grade] }];
+  }
+
+  private finish(): WordsEvent {
     this.cards = [];
-    this.focus = null;
     this.over = true;
-    return { type: 'over', abandoned };
+    return { type: 'over' };
   }
 
-  private remove(card: Card, at: number, t: number): void {
+  private remove(card: Card, at: number): void {
     this.cards = this.cards.filter((c) => c !== card);
-    if (this.cards.length === 0) {
-      this.emptySince = at;
-      this.focus = null;
-    } else if (this.focus === card.id) this.focus = this.lowest(t)!.id;
+    if (this.cards.length === 0) this.emptySince = at;
   }
 
   run(date: number): WordsRun {
     return {
       date,
-      mode: this.mode,
-      tier: this.startTier,
+      lang: this.lang,
       perfect: this.perfect,
       good: this.good,
       wrong: this.wrong,
-      newWords: this.newWords,
-      movedUp: this.movedUp,
-      points: this.points,
+      landed: this.landed,
+      chars: this.chars,
+      playMs: this.clock,
     };
   }
 }
 
 // ----------------------------------------------------------------------------
-// History: best and last runs per direction
+// History: per language, the best words, the best WPM, the last runs
 // ----------------------------------------------------------------------------
 
 /** Most words cleared; points break a tie */
-export const bestRun = (runs: readonly WordsRun[], mode: Mode): WordsRun | null =>
+export const bestRun = (runs: readonly WordsRun[], lang: Lang): WordsRun | null =>
   bestOf(
-    runs.filter((r) => r.mode === mode),
-    (r) => clearedOf(r) * 1e6 + r.points,
+    runs.filter((r) => r.lang === lang),
+    (r) => clearedOf(r) * 1e6 + pointsOf(r),
     false
   );
+
+/** The best words per minute in a language, rounded; null before any run */
+export function bestWpm(runs: readonly WordsRun[], lang: Lang): number | null {
+  const best = bestOf(
+    runs.filter((r) => r.lang === lang),
+    wpmOf,
+    false
+  );
+  return best ? Math.round(wpmOf(best)) : null;
+}
 
 // ----------------------------------------------------------------------------
 // Saved data, checked on load: a malformed run is dropped
@@ -320,39 +325,27 @@ export const bestRun = (runs: readonly WordsRun[], mode: Mode): WordsRun | null 
 export function parseWordsRun(raw: unknown): WordsRun | null {
   if (!isObject(raw)) return null;
   const r = raw;
-  if (typeof r.date !== 'number' || !Number.isFinite(r.date)) return null;
-  if (!MODES.includes(r.mode as Mode)) return null;
-  if (r.tier !== 1 && r.tier !== 2 && r.tier !== 3) return null;
-  const counts = ['perfect', 'good', 'wrong', 'newWords', 'movedUp', 'points'] as const;
+  if (!isFiniteNumber(r.date)) return null;
+  if (!LANGS.includes(r.lang as Lang)) return null;
+  const counts = ['perfect', 'good', 'wrong', 'landed', 'chars'] as const;
   if (!counts.every((k) => isCount(r[k]))) return null;
-  return {
+  const run: WordsRun = {
     date: r.date,
-    mode: r.mode as Mode,
-    tier: r.tier,
+    lang: r.lang as Lang,
     perfect: r.perfect as number,
     good: r.good as number,
     wrong: r.wrong as number,
-    newWords: r.newWords as number,
-    movedUp: r.movedUp as number,
-    points: r.points as number,
+    landed: r.landed as number,
+    chars: r.chars as number,
+    playMs: r.playMs as number,
   };
+  if (!isFiniteNumber(run.playMs) || run.playMs < 0) return null;
+  // A run ends when its lives are gone: no more landings than lives. Every word cleared has a letter
+  if (run.landed > LIVES || run.chars < clearedOf(run)) return null;
+  return run;
 }
 
-export const RUNS_KEY = arcadeKey('words');
-export const MEMORY_KEY = arcadeKey('words.memory');
+/** Version 2: the typing game. Version 1 held the translation game's runs, a protocol no longer read */
+export const RUNS_KEY = arcadeKey('words', 2);
 
 export const wordsRuns = runStore(RUNS_KEY, parseWordsRun);
-
-const memoryStore = stateStore(MEMORY_KEY, parseMemory, initialMemory);
-/** The boxes and the tier: a Map inside, a plain object in storage */
-export const wordsMemory: StateStore<WordsMemory> = {
-  get: () => memoryStore.get(),
-  set: (m) => {
-    try {
-      localStorage.setItem(MEMORY_KEY, JSON.stringify(serializeMemory(m)));
-      return true;
-    } catch {
-      return false;
-    }
-  },
-};
