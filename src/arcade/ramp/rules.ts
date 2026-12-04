@@ -299,7 +299,8 @@ export function parseRampRun(raw: unknown): RampRun | null {
   const { date, start, stage, accuracy } = raw;
   if (!isFiniteNumber(date) || date <= 0) return null;
   if (!isCount(start) || start % CHECKPOINT_EVERY !== 0) return null;
-  if (!isCount(stage) || stage < start) return null;
+  // A stage past the generated stream can't be reached: a stored one would only open absurd checkpoints
+  if (!isCount(stage) || stage < start || stage > start + STAGES_GENERATED - 1) return null;
   if (!isFiniteNumber(accuracy) || accuracy < 0 || accuracy > 100) return null;
   return { date, start, stage, accuracy };
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { arcadeKey, runStore, stateStore, isLane, isCount } from '../../../src/arcade/storage';
 import { keyLabel, resetKeyLabels } from '../../../src/arcade/keys';
 import { createScoreState } from '../../../src/core/score';
@@ -80,5 +80,21 @@ describe('arcade life', () => {
     expect(createScoreState(10, 0).life).toBe(50);
     expect(createScoreState(10, 0, 23).life).toBe(23);
     expect(createScoreState(10, 0, 140).life).toBe(100);
+  });
+});
+
+describe('a storage that refuses writes', () => {
+  it('saving reports false instead of throwing (a game saves from its frame loop)', () => {
+    const store = runStore<Run>('full', parse);
+    const state = stateStore<{ n: number }>('full-state', () => null, () => ({ n: 0 }));
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(store.add({ date: 1, score: 1 })).toBe(false);
+    expect(state.set({ n: 1 })).toBe(false);
+    spy.mockRestore();
+    warn.mockRestore();
+    expect(store.add({ date: 1, score: 1 })).toBe(true);
   });
 });

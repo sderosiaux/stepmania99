@@ -13,7 +13,8 @@ export const arcadeKey = (game: string, version = 1): string => `sm99.arcade.${g
 export interface RunStore<T extends { date: number }> {
   /** Oldest first, malformed attempts left out */
   all(): T[];
-  add(run: T): void;
+  /** False when the browser refused to store it (storage full): never throws, a frame loop calls it */
+  add(run: T): boolean;
 }
 
 /** Attempts, oldest first, capped at `max` (the oldest go first) */
@@ -37,16 +38,17 @@ export function runStore<T extends { date: number }>(key: string, parse: (raw: u
   };
   return {
     all,
-    add(run: T): void {
+    add(run: T): boolean {
       const runs = [...all(), run].sort((a, b) => a.date - b.date).slice(-max);
-      localStorage.setItem(key, JSON.stringify(runs));
+      return write(key, runs);
     },
   };
 }
 
 export interface StateStore<T> {
   get(): T;
-  set(value: T): void;
+  /** False when the browser refused to store it; never throws */
+  set(value: T): boolean;
 }
 
 /** One object (unlocks, ranks, word boxes): `initial()` when missing or malformed */
@@ -61,10 +63,21 @@ export function stateStore<T>(key: string, parse: (raw: unknown) => T | null, in
         return initial();
       }
     },
-    set(value: T): void {
-      localStorage.setItem(key, JSON.stringify(value));
+    set(value: T): boolean {
+      return write(key, value);
     },
   };
+}
+
+/** localStorage can refuse a write (quota, private mode): say so and go on, never throw into a game's frame */
+function write(key: string, value: unknown): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    console.warn(`Arcade: could not save ${key}`, e);
+    return false;
+  }
 }
 
 // ----------------------------------------------------------------------------

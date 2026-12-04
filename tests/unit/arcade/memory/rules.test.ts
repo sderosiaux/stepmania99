@@ -31,6 +31,7 @@ import {
   type MemoryEvent,
   type MemoryRun,
   type Step,
+  MAX_SAVED_LENGTH,
 } from '../../../../src/arcade/memory/rules';
 
 /** Seeded random (mulberry32): the same seed, the same attempt */
@@ -270,17 +271,21 @@ describe('an attempt', () => {
     expect(late[0]).toMatchObject({ type: 'mistake', kind: 'late', at: end + 2 * ANSWER_TIMEOUT_MS });
   });
 
-  it('two keys at once on a single arrow: the first is the answer, the second a mistake', () => {
+  it('two keys at once: a stray second finger is a double; the next right step, however fast, is just right', () => {
     const a = new MemoryAttempt(3, 0, seeded(6));
     const [first, second] = a.round.expected as [Step, Step];
     const t = a.round.call.end + 100;
     a.press(first[0]!, t);
-    const events = a.press(second[0]!, t + JUMP_WINDOW_MS);
-    expect(events[0]).toMatchObject({ type: 'mistake', kind: 'double', due: second, pressed: second[0] });
-    // Just after the window, the same key is the next answer
+    const stray = [0, 1, 2, 3].find((l) => !second.includes(l))!;
+    expect(a.press(stray, t + JUMP_WINDOW_MS)[0]).toMatchObject({ type: 'mistake', kind: 'double', due: second, pressed: stray });
+    // The due step 60 ms after the last one: order is right, timing never counts
     const b = new MemoryAttempt(3, 0, seeded(6));
     b.press(first[0]!, t);
-    expect(b.press(second[0]!, t + JUMP_WINDOW_MS + 1)[0]).toMatchObject({ type: 'press', done: true });
+    expect(b.press(second[0]!, t + 60)[0]).toMatchObject({ type: 'press', done: true });
+    // A wrong key long after the last step is a plain wrong
+    const c = new MemoryAttempt(3, 0, seeded(6));
+    c.press(first[0]!, t);
+    expect(c.press(stray, t + JUMP_WINDOW_MS + 1)[0]).toMatchObject({ type: 'mistake', kind: 'wrong' });
   });
 
   it('a reverse round is announced before its call, and is answered backwards', () => {
@@ -376,6 +381,11 @@ describe('an attempt', () => {
 
 describe('saved attempts', () => {
   const run = (over: Partial<MemoryRun> = {}): MemoryRun => ({ date: 1000, start: 3, best: 9, mistakes: [[7, 'wrong'], [10, 'late'], [10, 'jump']], ...over });
+
+  it('refuses a length past any human span (damage), which would make the next start build a huge sequence', () => {
+    expect(parseMemoryRun(run({ best: MAX_SAVED_LENGTH + 1, mistakes: [[7, 'wrong'], [10, 'late'], [MAX_SAVED_LENGTH + 2, 'jump']] }))).toBeNull();
+    expect(parseMemoryRun(run({ start: 3, best: 1e9, mistakes: [[7, 'wrong'], [10, 'late'], [1e9 + 1, 'jump']] }))).toBeNull();
+  });
 
   it('reads a well-formed attempt', () => {
     expect(parseMemoryRun(run())).toEqual(run());

@@ -19,6 +19,11 @@ const fake = vi.hoisted(() => {
     songTimeAt: (p: number) => p - state.base,
     scheduledSongTimeMs: () => state.perf - state.base,
     tone: vi.fn(),
+    /** The title screen unlocked it; a test flips it to see the start wait for unlock() */
+    ready: true,
+    unlock: vi.fn(async () => {
+      audio.ready = true;
+    }),
   };
   return { state, audio };
 });
@@ -129,6 +134,16 @@ describe('Memory screen', () => {
     expect(stage.setPerspective).toHaveBeenCalledWith(DEFAULT_SETTINGS.perspective, true);
     frame(now() + 16);
     expect(arrows).toEqual([]);
+  });
+
+  it('with the audio asleep, Enter wakes it first and the round starts once it runs (never on a frozen clock)', async () => {
+    open();
+    fake.audio.ready = false;
+    key('Enter');
+    expect(fake.audio.unlock).toHaveBeenCalled();
+    expect(fake.audio.play).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(fake.audio.play).toHaveBeenCalledWith(0);
   });
 
   it('Enter starts a silent clock; four dim sockets in lane order, left to right, that never move', () => {

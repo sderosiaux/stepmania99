@@ -130,8 +130,12 @@ export class VisionScreen {
     cancelAnimationFrame(this.raf);
     const loop = (t: number) => {
       if (!this.visible) return;
-      this.frame(t);
-      this.raf = requestAnimationFrame(loop);
+      // A bug in one frame must not freeze the game: the next frame still comes
+      try {
+        this.frame(t);
+      } finally {
+        if (this.visible) this.raf = requestAnimationFrame(loop);
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }

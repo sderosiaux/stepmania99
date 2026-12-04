@@ -336,8 +336,9 @@ export class MemoryAttempt {
       a.pending = null;
       return this.advance(a, lane, t);
     }
-    if (a.doneAt !== null && t - a.doneAt <= JUMP_WINDOW_MS) return this.mistake('double', due, lane, t);
-    if (!due.includes(lane)) return this.mistake('wrong', due, lane, t);
+    // Answers are judged on order, never on timing: a key right after the last step is only a "double" (a stray second
+    // finger) when it isn't the step now due; a fast player who strings two right steps 60 ms apart is right twice
+    if (!due.includes(lane)) return this.mistake(a.doneAt !== null && t - a.doneAt <= JUMP_WINDOW_MS ? 'double' : 'wrong', due, lane, t);
     if (due.length > 1) {
       a.pending = { lane, at: t };
       a.lastAt = t;
@@ -430,6 +431,9 @@ export const MISTAKE_LABEL: Record<MistakeKind, string> = { wrong: 'wrong arrow'
 const isMistake = (m: unknown): m is [number, MistakeKind] =>
   Array.isArray(m) && m.length === 2 && isCount(m[0]) && MISTAKE_KINDS.includes(m[1] as MistakeKind);
 
+/** Longest sequence a saved attempt may claim */
+export const MAX_SAVED_LENGTH = 999;
+
 /**
  * A saved attempt, or null. Beyond the types, it has to be one this protocol can produce: three
  * lives lost, at round lengths that never go down, from the start up to the round after the best.
@@ -440,7 +444,8 @@ export function parseMemoryRun(raw: unknown): MemoryRun | null {
   if (!isFiniteNumber(r.date) || !isCount(r.start) || !isCount(r.best)) return null;
   const start = r.start as number;
   const best = r.best as number;
-  if (start < START_LENGTH || (best !== 0 && best < start)) return null;
+  // MAX_SAVED_LENGTH: far past any human span; anything longer is damage, and would make the next start build a huge sequence
+  if (start < START_LENGTH || best > MAX_SAVED_LENGTH || (best !== 0 && best < start)) return null;
   if (!Array.isArray(r.mistakes) || r.mistakes.length !== LIVES || !r.mistakes.every(isMistake)) return null;
   const mistakes = (r.mistakes as [number, MistakeKind][]).map(([l, k]): [number, MistakeKind] => [l, k]);
   const last = best === 0 ? start : best + 1;

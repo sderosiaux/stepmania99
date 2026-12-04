@@ -339,6 +339,10 @@ describe('saved attempts', () => {
       run(1000, 0, 3, -1),
       { ...run(1000, 0, 3), accuracy: '90' },
       { ...run(1000, 0, 3), stage: Infinity },
+      // Past the generated stream: unreachable, and would open absurd checkpoints
+      run(1000, 0, STAGES_GENERATED),
+      run(1000, 5, 5 + STAGES_GENERATED),
+      run(1000, 0, 1e9),
     ]) {
       expect(parseRampRun(bad)).toBeNull();
     }

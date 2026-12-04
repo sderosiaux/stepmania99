@@ -197,6 +197,16 @@ describe('an attempt', () => {
     expect(early.tap(silent(1, 1) - 90.5, 0)[0]).toMatchObject({ type: 'break', end: { kind: 'early', beat: 1, offset: -90.5 } });
   });
 
+  it('a break a hair past 90 ms is stored past 90 ms, so the saved attempt still loads', () => {
+    for (const off of [90.04, -90.03]) {
+      const s = new TempoSession(tierOf(1));
+      s.tap(silent(1, 0), 0);
+      const [e] = s.tap(silent(1, 1) + off, 0);
+      expect(e).toMatchObject({ type: 'break', end: { offset: off > 0 ? 90.1 : -90.1 } });
+      expect(parseTempoRun(JSON.parse(JSON.stringify(s.run(1000))))).not.toBeNull();
+    }
+  });
+
   it('a late tap is reported as late up to the Boo window, even once the beat is past its 90 ms; later, the beat had no tap', () => {
     const s = new TempoSession(tierOf(1));
     expect(s.tap(silent(1, 0) + LATE_LIMIT_MS, 0)[0]).toMatchObject({ type: 'break', end: { kind: 'late', beat: 0, offset: 180 } });

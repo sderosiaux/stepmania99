@@ -72,7 +72,7 @@ export class ReflexScreen {
   private cardAt = 0;
   /** Usual median on the last run's input: a hit under it bursts brighter */
   private reference: number | null = null;
-  private result: { run: ReflexRun; first: boolean; previousBest: number | null; usual: number | null } | null = null;
+  private result: { run: ReflexRun; first: boolean; previousBest: number | null; usual: number | null; saved: boolean } | null = null;
   private notice = '';
 
   constructor(
@@ -124,8 +124,12 @@ export class ReflexScreen {
     cancelAnimationFrame(this.raf);
     const loop = (t: number) => {
       if (!this.visible) return;
-      this.frame(t);
-      this.raf = requestAnimationFrame(loop);
+      // A bug in one frame must not freeze the game: the next frame still comes
+      try {
+        this.frame(t);
+      } finally {
+        if (this.visible) this.raf = requestAnimationFrame(loop);
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -240,8 +244,9 @@ export class ReflexScreen {
       first: !before.some((r) => r.source === run.source),
       previousBest: best ? summarize(best).median : null,
       usual: usual(before, run.source),
+      saved: true,
     };
-    reflexRuns.add(run);
+    this.result.saved = reflexRuns.add(run);
     this.session = null;
     this.target = null;
     const m = summarize(run).median;
@@ -418,6 +423,7 @@ export class ReflexScreen {
       ${tag}
       <p class="arc-sub">Fastest ${ms(sum.fastest)} ms · ${sum.right}/${REFLEX_TRIALS} right${sum.falseStarts ? ` · ${sum.falseStarts} false start${sum.falseStarts > 1 ? 's' : ''}` : ''} · ${SOURCE_LABEL[res.run.source]}</p>
       <ul class="reflex-lanes" title="Median per direction">${sum.perLane.map((v, i) => `<li><small>${LANE_ARROWS[i]}</small>${ms(v)}</li>`).join('')}</ul>
+      ${res.saved ? '' : `<p class="arc-notice">Not saved: the browser's storage is full.</p>`}
       <p class="arc-hint">A wrong arrow or a miss counts as the slowest time.</p>
       ${actionsHtml([
         [['Enter', '↑'], 'Again'],
