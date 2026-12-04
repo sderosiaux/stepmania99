@@ -352,9 +352,10 @@ export class WordsScreen {
     const before = this.runs.all();
     const run = s.run(this.date());
     const best = bestRun(before, run.mode);
-    let saved = true;
+    // A store refusing the write (storage full) answers false; a store that throws is guarded too, the frame must go on
+    let saved: boolean;
     try {
-      this.runs.add(run);
+      saved = this.runs.add(run);
     } catch (e) {
       saved = false;
       console.warn('Words: run not saved', e);
