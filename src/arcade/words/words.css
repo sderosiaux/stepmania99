@@ -1,0 +1,152 @@
+/* Words: glass cards with neon edges falling in three slots, the answer line under the floor,
+   the intro and results cards between runs (src/arcade/words/screen.ts) */
+
+.words { position: absolute; inset: 0; pointer-events: none; animation: fadein 0.3s; }
+.words.hidden { display: none; }
+.words:not(.running) .words-hud, .words:not(.running) .words-floor, .words:not(.running) .words-entry, .words:not(.running) .words-keys { display: none; }
+.words.running .arc-card { display: none; }
+.words:not(.paused) .words-pause { display: none; }
+
+/* ---------------------------------------------------------------- HUD */
+
+.words-hud { position: absolute; top: 3vh; left: 4vw; right: 4vw; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+/* Lives: three shards; the glow sits on the row, a clip-path would cut it on each shard */
+.words-lives { display: flex; gap: 0.55rem; filter: drop-shadow(0 0 7px var(--accent-cyan)); }
+.words-lives i { width: 1.15rem; height: 1.8rem; background: var(--accent-cyan); clip-path: polygon(50% 0, 100% 36%, 64% 100%, 0 72%); transition: opacity 0.3s, transform 0.4s var(--ease-out), background 0.3s; }
+.words-lives i.lost { background: var(--text-muted); opacity: 0.3; transform: translateY(6px) rotate(-18deg) scale(0.8); }
+.words-count { display: grid; justify-items: center; gap: 0.15rem; }
+.words-count b { font: 900 clamp(2.2rem, 4.4vw, 3.4rem)/1 var(--font-display); text-shadow: 0 0 22px var(--accent-cyan); }
+.words-count span, .words-meta { font: 700 0.7rem var(--font-ui); letter-spacing: 0.24em; text-transform: uppercase; color: var(--text-secondary); }
+.words-meta { justify-self: end; display: grid; justify-items: end; gap: 0.3rem; letter-spacing: 0.12em; }
+.words-mode { font: 800 0.9rem var(--font-display); color: var(--text-primary); }
+
+.words-banner {
+  position: absolute; top: 47%; left: 50%; transform: translate(-50%, 0); white-space: nowrap; opacity: 0;
+  font: 900 clamp(1.1rem, 2vw, 1.5rem) var(--font-display); letter-spacing: 0.3em; text-transform: uppercase;
+  color: var(--accent-gold); text-shadow: 0 0 18px var(--accent-gold);
+}
+
+/* ---------------------------------------------------------------- cards */
+
+.words-field { position: absolute; inset: 0; transition: filter 0.2s, opacity 0.2s; }
+/* Paused: the words can't be read, or a pause would be free thinking time */
+.words.paused .words-field { filter: blur(16px); opacity: 0.35; }
+
+.words-card, .words-shatter { position: absolute; width: min(23vw, 330px); transform: translate(-50%, -100%); }
+.words-card { --edge: var(--accent-gold); --danger: 0; animation: words-in 0.4s var(--ease-out); }
+.words-card[data-dir='fr'] { --edge: var(--accent-magenta); }
+.words-glass {
+  /* The edge reddens as the card nears the floor */
+  --c: color-mix(in srgb, var(--edge), var(--accent-danger) calc(var(--danger) * 100%));
+  position: relative; display: grid; justify-items: center; gap: 0.35rem; padding: 0.85rem 1rem 0.8rem; border-radius: 16px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.02) 45%, rgba(10, 7, 26, 0.5));
+  backdrop-filter: blur(10px) saturate(1.4); -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  border: 1px solid var(--c);
+  box-shadow: 0 0 2px var(--c) inset, 0 0 18px -5px var(--c);
+  opacity: 0.74; transition: opacity 0.15s, transform 0.15s var(--ease-out), box-shadow 0.15s;
+}
+.words-card.focus .words-glass { opacity: 1; transform: scale(1.06); box-shadow: 0 0 0 1px var(--c) inset, 0 0 34px -4px var(--c); }
+/* The focused card: a small notch under it, pointing at the answer line */
+.words-card.focus::after {
+  content: ''; position: absolute; left: 50%; bottom: -16px; width: 12px; height: 8px; transform: translateX(-50%);
+  background: var(--edge); clip-path: polygon(0 0, 100% 0, 50% 100%); filter: drop-shadow(0 0 4px var(--edge));
+}
+.words-flag { display: flex; align-items: center; gap: 0.4rem; font: 700 0.62rem var(--font-display); letter-spacing: 0.22em; color: var(--text-secondary); }
+.words-flag svg { height: 0.8rem; width: auto; border-radius: 2px; opacity: 0.9; }
+.words-word { font: 700 clamp(1.35rem, 2.2vw, 1.95rem)/1.15 var(--font-ui); text-align: center; overflow-wrap: anywhere; text-shadow: 0 0 14px var(--c); }
+.words-pos { font: 600 0.68rem var(--font-ui); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-muted); }
+.words-card.new .words-glass::before { content: 'new'; position: absolute; top: 0.6rem; right: 0.75rem; font: 800 0.55rem var(--font-display); letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent-cyan); }
+
+/* Landed: red, on the floor, its answer under the word for 2 s */
+.words-card.landed { animation: words-landed 2s forwards; }
+.words-card.landed .words-glass { --c: var(--accent-danger); opacity: 1; }
+.words-answer { font: 800 clamp(1.1rem, 1.8vw, 1.5rem)/1.2 var(--font-ui); color: var(--text-primary); display: flex; align-items: baseline; gap: 0.4rem; }
+.words-answer::before { content: '→'; color: var(--accent-danger); }
+.words-answer small { font-size: 0.7rem; color: var(--text-muted); }
+/* Abandoned when the run ends */
+.words-card.dropped { animation: words-drop 0.9s forwards; }
+
+/* A right answer: the card's own shards fly apart in the grade's color */
+.words-shatter .words-shard + .words-shard { position: absolute; inset: 0; }
+/* The glow sits on the burst: a clip-path would cut it on each shard */
+.words-shatter { filter: drop-shadow(0 0 6px var(--c-burst)); }
+.words-shatter.perfect { --c-burst: var(--accent-cyan); }
+.words-shatter.good { --c-burst: var(--accent-success); }
+.words-shard { opacity: 1; backdrop-filter: none; -webkit-backdrop-filter: none; background: color-mix(in srgb, var(--c) 42%, var(--glass-strong)); }
+.words-shatter.perfect .words-shard { --c: var(--accent-cyan); }
+.words-shatter.good .words-shard { --c: var(--accent-success); }
+
+.words-pop { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 0.15rem; white-space: nowrap; animation: words-pop 0.7s ease-out forwards; }
+.words-pop.good { animation-duration: 1s; }
+.words-pop b { font: 900 clamp(1.1rem, 1.8vw, 1.45rem) var(--font-display); letter-spacing: 0.16em; text-transform: uppercase; }
+.words-pop.perfect b { color: var(--accent-cyan); text-shadow: 0 0 20px var(--accent-cyan); }
+.words-pop.good b { color: var(--accent-success); text-shadow: 0 0 18px var(--accent-success); }
+/* Good: the right spelling, the one thing to read */
+.words-pop span { font: 700 clamp(1.4rem, 2.4vw, 2rem) var(--font-ui); color: var(--text-primary); text-shadow: 0 0 16px var(--accent-success); }
+
+/* ---------------------------------------------------------------- floor and answer line */
+
+.words-floor {
+  position: absolute; left: 6vw; right: 6vw; top: 79%; height: 2px; opacity: 0.75;
+  background: linear-gradient(90deg, transparent, var(--accent-magenta) 15%, var(--accent-cyan) 50%, var(--accent-magenta) 85%, transparent);
+  box-shadow: 0 0 16px var(--accent-magenta);
+}
+.words-entry {
+  position: absolute; left: 50%; top: 83.5%; transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: center; min-width: min(520px, 60vw); min-height: 3.7rem; padding: 0.6rem 1.4rem;
+  border-radius: 14px; background: var(--glass-strong); border: 1px solid var(--line-strong);
+  font: 700 clamp(1.4rem, 2.4vw, 2rem)/1.2 var(--font-ui); white-space: pre;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+/* The glow: right so far, or wrong so far. Never which letter comes next */
+.words-entry[data-state='right'] { border-color: var(--accent-cyan); box-shadow: 0 0 0 1px var(--accent-cyan) inset, 0 0 28px -4px var(--accent-cyan); }
+.words-entry[data-state='wrong'] { border-color: var(--accent-danger); box-shadow: 0 0 0 1px var(--accent-danger) inset, 0 0 28px -4px var(--accent-danger); }
+.words-entry[data-state='wrong'] .words-typed { color: var(--accent-danger); }
+.words-caret { width: 2px; height: 1.15em; margin-left: 2px; background: var(--text-primary); animation: words-caret 1s steps(2) infinite; }
+.words.paused .words-caret, .words.ending .words-caret { visibility: hidden; }
+.words-keys { position: absolute; left: 50%; top: 93%; transform: translateX(-50%); display: flex; gap: 1.4rem; white-space: nowrap; color: var(--text-muted); font-size: 0.8rem; }
+
+/* The real text field: focused, invisible. The browser composes the text (dead keys, IME) */
+.words-input { position: absolute; left: 50%; top: 84%; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; user-select: text; }
+
+.words-pause {
+  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 0.8rem;
+  padding: 1.6rem 2.2rem; border-radius: var(--radius); background: var(--glass-strong); border: 1px solid var(--line-strong);
+}
+.words-pause h2 { font: 900 1.6rem var(--font-display); letter-spacing: 0.3em; text-transform: uppercase; }
+.words-pause-why { color: var(--text-secondary); }
+
+/* ---------------------------------------------------------------- cards between runs */
+
+.words-tiers { list-style: none; display: grid; gap: 0.35rem; }
+.words-tiers li { display: grid; grid-template-columns: 3.8rem 6.6rem 1fr 2.8rem; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.words-tiers li.current { box-shadow: 0 0 0 1px var(--line-strong) inset; }
+.words-tiers li.locked { opacity: 0.45; }
+.words-tiers span { font: 800 0.78rem var(--font-display); letter-spacing: 0.08em; }
+.words-tiers small { color: var(--text-muted); font-size: 0.78rem; }
+.words-tiers i { position: relative; height: 6px; border-radius: 3px; background: var(--line); }
+.words-tiers i::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--m) * 100%); border-radius: 3px; background: var(--accent-cyan); box-shadow: 0 0 10px var(--accent-cyan); }
+/* The unlock mark */
+.words-tiers em { position: absolute; top: -4px; bottom: -4px; left: calc(var(--unlock) * 100%); width: 2px; background: var(--accent-gold); }
+.words-tiers b { font: 700 0.85rem var(--font-display); text-align: right; }
+.words-missed { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 0.6rem; }
+.words-missed li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.6rem; padding: 0.3rem 0.6rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.words-missed span { color: var(--text-secondary); font-size: 0.88rem; }
+.words-missed b { font: 700 0.95rem var(--font-ui); }
+
+/* Tile glyph: two language cards dropping in turn */
+.words-glyph { display: flex; gap: 0.4rem; height: 100%; align-items: flex-start; }
+.words-glyph i { font: 900 0.95rem var(--font-display); font-style: normal; padding: 0.3rem 0.45rem; border: 1px solid currentColor; border-radius: 7px; box-shadow: 0 0 12px -3px currentColor; animation: words-glyph 2.6s ease-in infinite; }
+.words-glyph i + i { animation-delay: -1.3s; }
+
+@keyframes words-in { from { opacity: 0; filter: blur(6px); } }
+@keyframes words-landed { 0% { filter: brightness(2.2); } 12% { filter: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes words-drop { to { opacity: 0; filter: blur(8px); } }
+@keyframes words-pop {
+  0% { transform: translate(-50%, -50%) scale(1.3); opacity: 0; }
+  15% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  75% { opacity: 1; }
+  100% { transform: translate(-50%, -85%); opacity: 0; }
+}
+@keyframes words-caret { 50% { opacity: 0; } }
+@keyframes words-glyph { 0% { transform: translateY(-6px); opacity: 0; } 15% { opacity: 1; } 80% { transform: translateY(14px); opacity: 1; } 100% { transform: translateY(16px); opacity: 0; } }
