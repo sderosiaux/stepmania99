@@ -19,7 +19,6 @@ export const ramp: ArcadeGameDef = {
   create(ctx) {
     const screen = new RampScreen(ctx.root, {
       stage: ctx.stage,
-      hud: ctx.hud,
       settings: ctx.settings,
       playChart: ctx.playChart,
       onClose: ctx.exit,

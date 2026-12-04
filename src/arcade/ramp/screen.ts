@@ -1,7 +1,6 @@
 import { audio } from '../../audio';
 import type { Settings } from '../../types';
 import type { Stage } from '../../render/stage';
-import type { Hud } from '../../render/hud';
 import { input, type InputManager } from '../../input';
 import type { PlayChart, PlayOutcome } from '../play';
 import {
@@ -15,7 +14,7 @@ import {
   runFrom,
   shortDate,
   stageAt,
-  stageBanner,
+  tempoMeter,
   stageBpm,
   stageEnergy,
   type RampPlan,
@@ -31,7 +30,8 @@ import { actionsHtml, bigNumberHtml, cardHtml, optionHtml, tagHtml } from '../ui
 // game's own playfield and HUD; the game's pause and quit keys apply. While
 // it runs, this screen only keeps a frame loop for what the chart can't
 // carry: the click track (the generated song is silent), scheduled ahead on
-// the song clock, and the stage banner when the receptors reach a new stage.
+// the song clock, and the tempo meter beside the lanes (stage, BPM, bars to
+// the next +5 %), which flashes when the receptors reach a new stage.
 // Neither schedules anything once the life bar empties; a click already
 // scheduled ahead (at most one) may still sound.
 //
@@ -49,7 +49,6 @@ const BEAT_GAIN = 0.55;
 /** Layered on the beat that starts a stage */
 const ACCENT_SOUND = 'grade-slam';
 const ACCENT_GAIN = 0.7;
-const BANNER_MS = 1600;
 /** After a card shows up, ↑ starts only after this long: the last stomp on a pad must not */
 const START_LOCK_MS = 1000;
 const RECENT_ROWS = 4;
@@ -59,7 +58,6 @@ export type RampInput = Pick<InputManager, 'start' | 'stop' | 'drain' | 'pollGam
 
 export interface RampDeps {
   stage: RampStage;
-  hud: Pick<Hud, 'message'>;
   settings(): Settings;
   playChart: PlayChart;
   /** Esc on a card: back to the mosaic (the shell calls close()) */
@@ -73,8 +71,8 @@ export interface RampDeps {
 interface Attempt {
   plan: RampPlan;
   clicks: ClickScheduler;
-  /** The last stage announced */
-  bannerStage: number;
+  /** The stage the tempo meter shows: a new one makes it flash */
+  meterStage: number;
   /** The life bar emptied: nothing more to schedule or announce */
   over: boolean;
 }
@@ -110,7 +108,13 @@ export class RampScreen {
     this.seed = deps.seed ?? (() => Math.floor(Math.random() * 2 ** 32));
     this.root = document.createElement('div');
     this.root.className = 'ramp hidden';
-    this.root.innerHTML = `<div class="arc-card glass"></div>`;
+    this.root.innerHTML = `<div class="arc-card glass"></div>
+      <div class="ramp-meter" aria-live="off">
+        <span class="ramp-meter-stage"></span>
+        <div class="ramp-meter-bpm"><b></b><small>BPM</small></div>
+        <div class="ramp-meter-bar"><i></i></div>
+        <span class="ramp-meter-next"></span>
+      </div>`;
     parent.appendChild(this.root);
   }
 
@@ -173,11 +177,32 @@ export class RampScreen {
     }
     // What the receptors show: song time as heard, minus the player's offset (as gameplay)
     const songNow = audio.songTimeAt(now) - this.deps.settings().offsetMs;
-    if (songNow < 0) return;
-    const stage = stageAt(a.plan, songNow);
-    if (stage > a.bannerStage) {
-      a.bannerStage = stage;
-      this.deps.hud.message(stageBanner(stage), 'ramp', BANNER_MS);
+    this.showMeter(a, songNow);
+  }
+
+  /** The tempo meter beside the lanes: stage, BPM, bars to the next +5 %; it flashes when the tempo goes up */
+  private showMeter(a: Attempt, songNow: number): void {
+    const m = tempoMeter(a.plan, songNow);
+    const el = this.root.querySelector('.ramp-meter') as HTMLElement;
+    (el.querySelector('.ramp-meter-stage') as HTMLElement).textContent = `Stage ${m.stage}`;
+    (el.querySelector('.ramp-meter-bpm b') as HTMLElement).textContent = `${m.bpm}`;
+    (el.querySelector('.ramp-meter-bar i') as HTMLElement).style.setProperty('--p', `${m.progress}`);
+    (el.querySelector('.ramp-meter-next') as HTMLElement).textContent =
+      songNow < 0 ? 'Count-in' : m.barsLeft > 0 ? `+5 % in ${m.barsLeft} bar${m.barsLeft === 1 ? '' : 's'}` : 'Top speed';
+    if (m.stage > a.meterStage) {
+      // The first stage of the attempt is not an increase
+      if (a.meterStage >= a.plan.start) {
+        el.getAnimations?.().forEach((x) => x.cancel());
+        el.animate?.(
+          [
+            { transform: 'scale(1.25)', filter: 'brightness(2)' },
+            { transform: 'scale(1)', filter: 'brightness(1)' },
+          ],
+          { duration: 700, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' }
+        );
+        el.dataset.up = `${m.stage}`;
+      }
+      a.meterStage = m.stage;
     }
   }
 
@@ -193,7 +218,7 @@ export class RampScreen {
   private async begin(): Promise<void> {
     if (!this.visible || this.attempt) return;
     const plan = rampPlan(this.start, this.seed());
-    const attempt: Attempt = { plan, clicks: new ClickScheduler(plan.clicks, LOOKAHEAD_MS), bannerStage: plan.start - 1, over: false };
+    const attempt: Attempt = { plan, clicks: new ClickScheduler(plan.clicks, LOOKAHEAD_MS), meterStage: plan.start - 1, over: false };
     this.attempt = attempt;
     this.result = null;
     this.notice = '';

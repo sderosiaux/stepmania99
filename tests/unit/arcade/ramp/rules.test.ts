@@ -19,7 +19,8 @@ import {
   runFrom,
   seededRandom,
   stageAt,
-  stageBanner,
+  tempoMeter,
+  BEATS_PER_BAR,
   stageBpm,
   stageEnergy,
   type Click,
@@ -43,8 +44,6 @@ function rowsOf(notes: readonly Note[]): { beat: number; time: number; lanes: nu
   return out;
 }
 
-const shared = (a: readonly number[], b: readonly number[]) => a.some((l) => b.includes(l));
-
 describe('tempo', () => {
   it('stage n runs at 100 × 1.05^n BPM, four notes per beat', () => {
     expect(stageBpm(0)).toBe(100);
@@ -56,9 +55,17 @@ describe('tempo', () => {
     expect(notesPerSecond(10)).toBeCloseTo(10.86, 2);
   });
 
-  it('the banner names the stage and its rounded tempo', () => {
-    expect(stageBanner(11)).toBe('STAGE 11\n171 BPM');
-    expect(stageBanner(0)).toBe('STAGE 0\n100 BPM');
+  it('the tempo meter: the stage and its rounded BPM, the bars left before the next +5 %, the way through the stage', () => {
+    const plan = rampPlan(10, 1);
+    const [s0, s1] = [plan.stageStarts[0]!, plan.stageStarts[1]!];
+    expect(tempoMeter(plan, -500)).toEqual({ stage: 10, bpm: 163, barsLeft: STAGE_BEATS / BEATS_PER_BAR, progress: 0 });
+    const bar = (4 * 60000) / stageBpm(10);
+    expect(tempoMeter(plan, s0 + bar * 2.5)).toMatchObject({ stage: 10, barsLeft: 6 });
+    expect(tempoMeter(plan, s1 - 1)).toMatchObject({ stage: 10, barsLeft: 1 });
+    expect(tempoMeter(plan, s1)).toEqual({ stage: 11, bpm: 171, barsLeft: 8, progress: 0 });
+    expect(tempoMeter(plan, (s0 + s1) / 2).progress).toBeCloseTo(0.5, 9);
+    // The last generated stage: no next increase
+    expect(tempoMeter(plan, plan.stageStarts.at(-1)! + 10)).toMatchObject({ stage: 10 + STAGES_GENERATED - 1, barsLeft: 0 });
   });
 
   it('background energy rises with the stage and tops out', () => {
@@ -155,67 +162,40 @@ describe('generated chart', () => {
   });
 });
 
-describe('pattern kinds by stage', () => {
-  /** Rows of stages `from`..`from + count - 1`, for several seeds */
+describe('a pure stream: only the tempo moves', () => {
   const sample = (from: number, count: number): Row[][] => SEEDS.map((seed) => generateRows(from, count, seededRandom(seed)));
-  const onBeat = (r: Row) => r.beat % 1 === 0;
-  const ofStage = (rows: Row[], stage: number) => rows.filter((r) => r.stage === stage);
 
-  /** Rows breaking `bad(row, previous rows)`, as "seed:beat" */
-  const breaking = (samples: Row[][], keep: (r: Row) => boolean, bad: (r: Row, prev: Row | undefined, prev2: Row | undefined) => boolean): string[] =>
-    samples.flatMap((rows, s) => rows.filter((r, i) => keep(r) && bad(r, rows[i - 1], rows[i - 2])).map((r) => `${SEEDS[s]}:${r.beat}`));
-
-  it('stages 0-4: single notes, no lane twice in a row', () => {
-    const rows = sample(0, 6);
-    expect(breaking(rows, (r) => r.stage <= 4, (r, p) => r.lanes.length !== 1 || (p !== undefined && shared(r.lanes, p.lanes)))).toEqual([]);
-  });
-
-  it('stages 5-9: a jump on every beat, singles between, still no lane twice in a row', () => {
-    const rows = sample(4, 7);
-    expect(breaking(rows, (r) => r.stage === 4, (r) => r.lanes.length !== 1)).toEqual([]);
-    expect(breaking(rows, (r) => r.stage >= 5 && r.stage <= 9, (r, p) => r.lanes.length !== (onBeat(r) ? 2 : 1) || shared(r.lanes, p!.lanes))).toEqual([]);
-  });
-
-  it('stages 10-14: plus two-note jacks, one per bar, never three in a row', () => {
-    const rows = sample(9, 7);
-    const jack = (r: Row, p: Row | undefined) => p !== undefined && shared(r.lanes, p.lanes);
-    expect(breaking(rows, (r) => r.stage === 9, jack)).toEqual([]);
-    expect(breaking(rows, (r) => r.stage >= 10 && r.stage <= 14, (r) => r.lanes.length !== (onBeat(r) ? 2 : 1))).toEqual([]);
-    // Every jack is a single repeating the single before it, off the beat
-    expect(breaking(rows, (r) => r.stage >= 10, (r, p) => jack(r, p) && (r.kind !== 'jack' || r.lanes.length !== 1 || p!.lanes.length !== 1 || onBeat(r)))).toEqual([]);
-    for (const seedRows of rows) {
-      for (let stage = 10; stage <= 14; stage++) {
-        const st = ofStage(seedRows, stage);
-        expect(st.filter((r, i) => jack(r, st[i - 1]))).toHaveLength(STAGE_BEATS / 4);
-      }
+  it('every row is one arrow, every stage, every seed: no jumps, jacks or hands at any tempo', () => {
+    for (const start of STARTS) {
+      const notes = rampPlan(start, 3).chart.notes;
+      const rows = rowsOf(notes);
+      expect(rows.every((r) => r.lanes.length === 1)).toBe(true);
+      expect(rows).toHaveLength(STAGES_GENERATED * STAGE_BEATS * ROWS_PER_BEAT);
     }
   });
 
-  it('stages 15+: plus occasional hands, four per stage, on beats', () => {
-    const rows = sample(14, 4);
-    expect(breaking(rows, (r) => r.stage === 14, (r) => r.lanes.length === 3)).toEqual([]);
-    expect(breaking(rows, (r) => r.lanes.length === 3, (r) => !onBeat(r) || r.kind !== 'hand')).toEqual([]);
-    for (const seedRows of rows) {
-      for (let stage = 15; stage <= 17; stage++) expect(ofStage(seedRows, stage).filter((r) => r.lanes.length === 3)).toHaveLength(4);
-    }
+  it('no lane twice in a row', () => {
+    const twice: string[] = [];
+    sample(0, STAGES_GENERATED).forEach((rows, s) => rows.forEach((r, i) => i > 0 && r.lane === rows[i - 1]!.lane && twice.push(`${SEEDS[s]}:${r.beat}`)));
+    expect(twice).toEqual([]);
   });
 
-  it('no lane three rows in a row, at any stage', () => {
-    const rows = sample(0, STAGES_GENERATED);
-    expect(breaking(rows, () => true, (r, p, p2) => p !== undefined && p2 !== undefined && r.lanes.some((l) => p.lanes.includes(l) && p2.lanes.includes(l)))).toEqual([]);
-  });
-
-  it('no four-note trill between two single lanes', () => {
+  it('no four-note trill between two lanes', () => {
     const trill: string[] = [];
     sample(0, 20).forEach((rows, s) => {
       for (let i = 3; i < rows.length; i++) {
-        const w = rows.slice(i - 3, i + 1);
-        if (!w.every((r) => r.lanes.length === 1)) continue;
-        const [a, b, c, d] = w.map((r) => r.lanes[0]);
+        const [a, b, c, d] = rows.slice(i - 3, i + 1).map((r) => r.lane);
         if (a === c && b === d && a !== b) trill.push(`${SEEDS[s]}:${rows[i]!.beat}`);
       }
     });
     expect(trill).toEqual([]);
+  });
+
+  it('all four lanes come up, in roughly even shares', () => {
+    const counts = [0, 0, 0, 0];
+    for (const r of generateRows(0, 10, seededRandom(5))) counts[r.lane]!++;
+    const total = counts.reduce((a, b) => a + b, 0);
+    for (const c of counts) expect(c / total).toBeGreaterThan(0.18);
   });
 });
 
@@ -319,8 +299,8 @@ describe('saved attempts', () => {
   const run = (date: number, start: number, stage: number, accuracy = 90): RampRun => ({ date, start, stage, accuracy });
   beforeEach(() => localStorage.clear());
 
-  it('the key is the game protocol: sm99.arcade.ramp.v1', () => {
-    expect(RAMP_KEY).toBe('sm99.arcade.ramp.v1');
+  it('the key is the game protocol: v2 since the stream became pure (v1 had jumps, jacks and hands)', () => {
+    expect(RAMP_KEY).toBe('sm99.arcade.ramp.v2');
   });
 
   it('parse keeps a well-formed attempt and rejects anything else', () => {

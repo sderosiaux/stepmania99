@@ -17,15 +17,20 @@
 .ramp-starts li.on { border-color: var(--accent-gold); background: rgba(255, 255, 255, 0.06); }
 .ramp .arc-recent b small { font: 600 0.75rem var(--font-ui); color: var(--text-secondary); }
 
-/* Stage banner (hud.message variant 'ramp'): in the margin right of the lanes (hud.layout sets --lane-right),
-   level with the receptors. Over the lanes it would hide arrows right when the tempo jumps */
-.hud-msg-ramp {
-  justify-self: end; align-self: start; width: var(--lane-right, 30%); margin-top: 12vh;
-  white-space: pre-line; font-size: clamp(1rem, 1.7vw, 1.6rem); line-height: 1.25; letter-spacing: 0.14em;
-  color: var(--accent-gold); text-shadow: 0 0 24px var(--accent-gold);
+/* Tempo meter: right of the lanes, level with the receptors, during an attempt only. Big enough to read
+   out of the corner of the eye: the tempo goes up every 8 bars and the player should see it coming */
+.ramp-meter {
+  position: absolute; right: 5vw; top: 16vh; width: min(15rem, 22vw);
+  display: none; justify-items: end; gap: 0.35rem; text-align: right; transform-origin: right center;
 }
-.hud-msg-ramp::first-line { font-size: 1.8em; color: var(--text-primary); }
-body.night .hud-msg-ramp { color: var(--text-primary); }
+.ramp.playing .ramp-meter { display: grid; }
+.ramp-meter-stage { font: 700 0.8rem var(--font-ui); letter-spacing: 0.24em; text-transform: uppercase; color: var(--text-secondary); }
+.ramp-meter-bpm b { font: 900 clamp(2.6rem, 4.6vw, 4.2rem)/1 var(--font-display); color: var(--accent-gold); text-shadow: 0 0 26px var(--accent-gold); }
+.ramp-meter-bpm small { margin-left: 0.35rem; font: 700 0.8rem var(--font-ui); letter-spacing: 0.2em; color: var(--text-secondary); }
+.ramp-meter-bar { width: 100%; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.ramp-meter-bar i { display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: linear-gradient(90deg, var(--accent-cyan), var(--accent-gold)); }
+.ramp-meter-next { font: 600 0.85rem var(--font-ui); color: var(--text-secondary); letter-spacing: 0.04em; }
+body.night .ramp-meter-bpm b { color: var(--text-primary); text-shadow: none; }
 
 /* An endless chart has no length and no final score: its time, meter and score would only mislead */
 body.ramp-run .hud-time, body.ramp-run .hud-meter, body.ramp-run .hud-score-label, body.ramp-run .hud-score, body.ramp-run .hud-pct, body.ramp-run .hud-diff { display: none; }
