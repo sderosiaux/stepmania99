@@ -10,14 +10,15 @@ import type { ScoreRules } from '../../core/score';
 // follows; "rest of the run" pacts change every floor after them. What a floor
 // is played with is derived from the cards taken (floorEffects), never stored,
 // so the interaction matrix is one function:
-//   - Shield charges absorb what Glass does to a Great (score.ts),
+//   - Shield charges absorb what Glass does to a Great or a Good (score.ts),
 //   - Steady Hands wins over Glass for its floor (comboFrom 'boo': its Great costs nothing),
 //   - under No Regen, Vampire's Marvelous is the only judgment that heals.
 //
 // Glass and Steady Hands move the line that keeps the combo, but in this game
 // the combo counts for neither the score nor the life: a combo rule alone
 // would change nothing. So each carries a life cost (ScoreRules comboFrom):
-// under Glass a Great breaks the combo and costs 5 life, like a Boo; under
+// under Glass a Great or a Good breaks the combo and costs 5 life, like a Boo
+// (a worse hit never costs less than a better one); under
 // Steady Hands a Great, a Good or a Boo keeps the combo and costs nothing.
 //
 // No Regen: not only Marvelous and Perfect, in this game a Great (+0.5) and a
@@ -64,13 +65,13 @@ export interface Card {
 
 export const CARDS: Readonly<Record<CardId, Card>> = {
   'second-wind': { id: 'second-wind', name: 'Second Wind', kind: 'boon', text: '+25 life', lasts: 'now', multiplier: 1 },
-  shield: { id: 'shield', name: 'Shield', kind: 'boon', text: 'Your next miss, boo or Great under Glass costs no life and keeps the combo', lasts: 'until-used', multiplier: 1 },
+  shield: { id: 'shield', name: 'Shield', kind: 'boon', text: 'Your next miss, boo, or Great or Good under Glass costs no life and keeps the combo', lasts: 'until-used', multiplier: 1 },
   'steady-hands': { id: 'steady-hands', name: 'Steady Hands', kind: 'boon', text: 'Great, Good and Boo cost no life and keep the combo', lasts: 'next-floor', multiplier: 1 },
   'clean-sweep': { id: 'clean-sweep', name: 'Clean Sweep', kind: 'boon', text: 'No mines; every 50 combo gives +5 life', lasts: 'next-floor', multiplier: 1 },
   overdrive: { id: 'overdrive', name: 'Overdrive', kind: 'pact', text: 'Music at 1.1×', lasts: 'next-floor', multiplier: 1.25 },
   sudden: { id: 'sudden', name: 'Sudden', kind: 'pact', text: 'Notes appear only in the 55 % of the field nearest the arrows', lasts: 'next-floor', multiplier: 1.2 },
   'no-regen': { id: 'no-regen', name: 'No Regen', kind: 'pact', text: 'Marvelous, Perfect, Great and freezes no longer give life', lasts: 'run', multiplier: 1.3 },
-  glass: { id: 'glass', name: 'Glass', kind: 'pact', text: 'Only Perfect and better keep the combo; a Great costs 5 life', lasts: 'run', multiplier: 1.4 },
+  glass: { id: 'glass', name: 'Glass', kind: 'pact', text: 'Only Perfect and better keep the combo; a Great or a Good costs 5 life', lasts: 'run', multiplier: 1.4 },
   vampire: { id: 'vampire', name: 'Vampire', kind: 'pact', text: 'Marvelous gives double life; a miss costs double', lasts: 'run', multiplier: 1.2 },
   hidden: { id: 'hidden', name: 'Hidden', kind: 'pact', text: 'Notes vanish in the 40 % of the field nearest the arrows', lasts: 'next-floor', multiplier: 1.2 },
   'all-in': { id: 'all-in', name: 'All In', kind: 'pact', text: 'The multiplier doubles; life drops to 30 if it is higher', lasts: 'now', multiplier: 2, once: true },

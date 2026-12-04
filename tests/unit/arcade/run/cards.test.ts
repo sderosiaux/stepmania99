@@ -45,9 +45,9 @@ describe('Run cards: the table', () => {
   });
 
   it('the texts say what the cards do in this game', () => {
-    expect(CARDS.glass.text).toBe('Only Perfect and better keep the combo; a Great costs 5 life');
+    expect(CARDS.glass.text).toBe('Only Perfect and better keep the combo; a Great or a Good costs 5 life');
     expect(CARDS['steady-hands'].text).toBe('Great, Good and Boo cost no life and keep the combo');
-    expect(CARDS.shield.text).toContain('Great under Glass');
+    expect(CARDS.shield.text).toContain('Great or Good under Glass');
     expect(CARDS['all-in'].text).toBe('The multiplier doubles; life drops to 30 if it is higher');
   });
 });
