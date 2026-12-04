@@ -414,6 +414,15 @@ describe('Words screen', () => {
     expect(cards()[0]!.classList.contains('new')).toBe(true);
   });
 
+  it('a store that answers false (the arcade stores never throw) also marks the run not saved', () => {
+    const refusing: RunStore<WordsRun> = { all: () => [], add: () => false };
+    open(undefined, refusing);
+    key('Enter');
+    for (let i = 0; i < 3; i++) run(BREATH_MS + FALL_START_MS + 100);
+    run(2500);
+    expect(text('.words-unsaved')).toContain('could not be saved');
+  });
+
   it('a run that storage refuses still gets its results, marked not saved, and the frames go on', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const refusing: RunStore<WordsRun> = {
