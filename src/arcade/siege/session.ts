@@ -35,16 +35,21 @@ import {
 // full combo) is score.ts's reducer.
 //
 // Upgrades destroy enemies the player never pressed (Pierce, Shockwave,
-// Turret). The judge is not told: the note is marked destroyed here, scored
-// as a Great (KILL_GRADE), and whatever the judge says about it later is
-// ignored. A press near a wreck lands on it and does nothing, which is what
-// it should do: the enemy it was meant for is already gone.
+// Turret). The note is scored here as a Great (KILL_GRADE) and dismissed
+// from the judge at once: it gives no event later, and no press can land on
+// the wreck, so a press near it goes to the next live enemy on that side
+// (left in the judge, a wreck 70 ms away would swallow a press meant for an
+// enemy 80 ms away, which would then be missed).
+//
+// A level reached once no enemy is left to come offers nothing: the song is
+// over, an upgrade would change nothing.
 // ============================================================================
 
 export type KillCause = 'pierce' | 'shockwave' | 'turret';
 
 export type SiegeEvent =
-  | { type: 'hit'; note: Note; grade: Exclude<JudgmentGrade, 'miss'>; offset: number; time: number }
+  /** `core`: what the hit did to the core (below 0: a Good or a Boo chipped it) */
+  | { type: 'hit'; note: Note; grade: Exclude<JudgmentGrade, 'miss'>; offset: number; time: number; core: number }
   | { type: 'miss'; note: Note; time: number }
   | { type: 'kill'; note: Note; cause: KillCause; time: number }
   | { type: 'hold'; note: Note; ok: boolean; time: number }
@@ -52,7 +57,7 @@ export type SiegeEvent =
   | { type: 'heal'; note: Note; amount: number; time: number }
   | { type: 'charge'; charges: number }
   | { type: 'shockwave'; time: number; killed: number }
-  /** A level reached; `session.offer` holds its choice, unless every upgrade is maxed */
+  /** A level reached; `session.offer` holds its choice, unless every upgrade is maxed or no enemy is left */
   | { type: 'level'; level: number }
   | { type: 'defeat'; time: number };
 
@@ -105,6 +110,8 @@ export class SiegeSession {
   readonly turrets: Turret[] = [];
   private readonly lastMissAt = [-Infinity, -Infinity, -Infinity, -Infinity];
   private pendingLevels = 0;
+  /** Enemies whose head is neither judged nor destroyed yet */
+  private left: number;
   private readonly destroyed = new Map<number, KillCause>();
   /** Beats of each hold already counted for Leech */
   private readonly leeched = new Map<number, number>();
@@ -129,6 +136,7 @@ export class SiegeSession {
       this.byLane[n.lane]!.push(n);
     }
     this.longNotes = this.enemies.filter(isLong);
+    this.left = this.enemies.length;
   }
 
   // --------------------------------------------------------------------------
@@ -159,6 +167,11 @@ export class SiegeSession {
   /** Destroyed by an upgrade */
   isDestroyed(note: Note): boolean {
     return this.destroyed.has(note.id);
+  }
+
+  /** Enemies still to come: head neither judged nor destroyed */
+  get enemiesLeft(): number {
+    return this.left;
   }
 
   /** Still coming: not judged, not destroyed */
@@ -266,19 +279,18 @@ export class SiegeSession {
   private handle(events: readonly JudgeEvent[], out: SiegeEvent[]): void {
     for (const e of events) {
       if (this.defeated) return;
-      // A wreck: the judge still sees the note, the game already scored it
-      if (this.destroyed.has(e.note.id)) continue;
       const prevCombo = this.score.combo;
       this.score = applyEvent(this.score, e, false);
-      this.hurtOrHeal(coreDelta(e, this.overcharge));
+      const core = this.hurtOrHeal(coreDelta(e, this.overcharge));
       if (e.kind === 'tap') {
         this.points += tapPoints(e.grade, this.overcharge);
+        this.enemyGone();
         if (e.grade === 'miss') {
           this.misses[e.note.lane]!++;
           this.lastMissAt[e.note.lane] = e.time;
           out.push({ type: 'miss', note: e.note, time: e.time });
         } else {
-          out.push({ type: 'hit', note: e.note, grade: e.grade, offset: e.offset, time: e.time });
+          out.push({ type: 'hit', note: e.note, grade: e.grade, offset: e.offset, time: e.time, core });
         }
       } else if (e.kind === 'hold') {
         if (e.grade === 'ok') this.points += HOLD_POINTS;
@@ -299,13 +311,27 @@ export class SiegeSession {
     }
   }
 
-  private hurtOrHeal(delta: number): void {
+  /** Returns what the core actually gained or lost (it stays within 0..coreMax) */
+  private hurtOrHeal(delta: number): number {
+    const before = this.core;
     this.core = Math.max(0, Math.min(this.coreMax, this.core + delta));
+    return this.core - before;
+  }
+
+  /** An enemy's head is judged or destroyed; with the last one, a level-up has nothing left to change */
+  private enemyGone(): void {
+    this.left--;
+    if (this.left > 0) return;
+    this.offer = null;
+    this.pendingLevels = 0;
   }
 
   /** An enemy destroyed by an upgrade: a Great, and an OK tail for a hold */
   private kill(note: Note, cause: KillCause, t: number, out: SiegeEvent[]): void {
     this.destroyed.set(note.id, cause);
+    // Out of the judge now: a press near the wreck goes to the next enemy
+    this.judge.dismiss(note);
+    this.enemyGone();
     const prevCombo = this.score.combo;
     const tap: JudgeEvent = { kind: 'tap', note, grade: KILL_GRADE, offset: 0, time: t };
     this.score = applyEvent(this.score, tap, false);
@@ -359,11 +385,12 @@ export class SiegeSession {
     if (!this.offer) this.nextOffer();
   }
 
-  /** The next level-up's three upgrades; a level with nothing left to offer passes without a choice */
+  /** The next level-up's three upgrades; a level with nothing left to offer, or no enemy left, passes without a choice */
   private nextOffer(): void {
+    if (this.left === 0) this.pendingLevels = 0;
     while (this.pendingLevels > 0) {
       this.pendingLevels--;
-      const offer = drawUpgrades(eligibleUpgrades(this.stacks, this.opts.rank, this.missCount), this.random);
+      const offer = drawUpgrades(eligibleUpgrades(this.stacks, this.opts.rank, this.turretSide() !== null), this.random);
       if (offer.length) {
         this.offer = offer;
         return;
@@ -377,13 +404,16 @@ export class SiegeSession {
     return this.level - this.pendingLevels;
   }
 
-  get missCount(): number {
-    return this.misses.reduce((a, b) => a + b, 0);
+  /** What a turret on `lane` would guard if taken now: enemies still to come, not guarded already (one at the ring is the player's) */
+  private turretTargets(lane: number): Note[] {
+    const guarded = new Set(this.turrets.flatMap((t) => t.notes.map((n) => n.id)));
+    return this.byLane[lane]!.filter((n) => n.time > this.now && this.isPending(n) && !guarded.has(n.id)).slice(0, TURRET_ENEMIES);
   }
 
-  /** Turret's side if it were taken now */
+  /** Turret's side if it were taken now: the weakest side that still has enemies for it to shoot */
   turretSide(): { lane: number; misses: number } | null {
-    const lane = weakestSide(this.misses, this.lastMissAt);
+    const coming = [0, 1, 2, 3].map((lane) => this.turretTargets(lane).length > 0);
+    const lane = weakestSide(this.misses, this.lastMissAt, coming);
     return lane === null ? null : { lane, misses: this.misses[lane]! };
   }
 
@@ -395,12 +425,8 @@ export class SiegeSession {
       this.coreMax += PLATING_CORE;
       this.hurtOrHeal(PLATING_CORE);
     } else if (id === 'turret') {
-      const side = weakestSide(this.misses, this.lastMissAt);
-      if (side === null) return;
-      const guarded = new Set(this.turrets.flatMap((t) => t.notes.map((n) => n.id)));
-      // Enemies still to come: one already at the ring is the player's
-      const notes = this.byLane[side]!.filter((n) => n.time > this.now && this.isPending(n) && !guarded.has(n.id)).slice(0, TURRET_ENEMIES);
-      if (notes.length) this.turrets.push({ lane: side, notes });
+      const side = this.turretSide();
+      if (side) this.turrets.push({ lane: side.lane, notes: this.turretTargets(side.lane) });
     }
   }
 

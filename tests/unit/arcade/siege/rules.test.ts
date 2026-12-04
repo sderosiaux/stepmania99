@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   INNER_QUARTER,
+  KEEP_ATTEMPTS,
   PIERCE_MS,
   TRAVEL_MS,
   UPGRADE_IDS,
@@ -17,6 +18,7 @@ import {
   noStacks,
   parseSiegeAttempt,
   pathFraction,
+  pruneAttempts,
   rankFor,
   siegeAttempts,
   siegeProgress,
@@ -126,16 +128,16 @@ describe('upgrades', () => {
     expect(unlockedUpgrades(3)).toEqual([...UPGRADE_IDS]);
   });
 
-  it('a maxed upgrade is no longer offered; Turret needs a miss to name a side', () => {
+  it('a maxed upgrade is no longer offered; Turret needs a side to cover', () => {
     const stacks = { ...noStacks(), pierce: 3, overcharge: 1, shockwave: 1 };
-    expect(eligibleUpgrades(stacks, 3, 0)).toEqual(['shockwave', 'plating', 'slow', 'leech']);
-    expect(eligibleUpgrades(stacks, 3, 1)).toContain('turret');
+    expect(eligibleUpgrades(stacks, 3, false)).toEqual(['shockwave', 'plating', 'slow', 'leech']);
+    expect(eligibleUpgrades(stacks, 3, true)).toContain('turret');
     // Turret stacks without limit
-    expect(eligibleUpgrades({ ...noStacks(), turret: 9 }, 2, 4)).toContain('turret');
+    expect(eligibleUpgrades({ ...noStacks(), turret: 9 }, 2, true)).toContain('turret');
   });
 
   it('three different upgrades, drawn at random', () => {
-    const pool = eligibleUpgrades(noStacks(), 1, 0);
+    const pool = eligibleUpgrades(noStacks(), 1, false);
     const a = drawUpgrades(pool, seq(0.1, 0.5, 0.9, 0.3));
     expect(a).toHaveLength(3);
     expect(new Set(a).size).toBe(3);
@@ -161,6 +163,14 @@ describe('upgrades', () => {
     expect(weakestSide([2, 0, 0, 2], [10, 0, 0, 20])).toBe(3);
     expect(weakestSide([2, 0, 0, 2], [30, 0, 0, 20])).toBe(0);
   });
+
+  it('a side with no enemy left to come is never the weakest: Turret would have nothing to shoot', () => {
+    const at = [10, 0, 0, 20];
+    expect(weakestSide([3, 0, 0, 1], at, [false, true, true, true])).toBe(3);
+    expect(weakestSide([3, 0, 0, 1], at, [false, true, true, false])).toBeNull();
+    // A side that never missed is not weak, enemies or not
+    expect(weakestSide([3, 0, 0, 0], at, [false, true, true, true])).toBeNull();
+  });
 });
 
 describe('score and core', () => {
@@ -174,13 +184,16 @@ describe('score and core', () => {
     expect(tapPoints('perfect', true)).toBe(980);
   });
 
-  it("the core follows the game's life table; Overcharge doubles what Good and Boo cost", () => {
+  it("the core follows the game's life table, but Good and Boo chip it (-2, -5); Overcharge doubles both", () => {
     expect(coreDelta({ kind: 'tap', grade: 'marvelous' }, false)).toBe(1);
     expect(coreDelta({ kind: 'tap', grade: 'great' }, false)).toBe(0.5);
+    expect(coreDelta({ kind: 'tap', grade: 'good' }, false)).toBe(-2);
     expect(coreDelta({ kind: 'tap', grade: 'boo' }, false)).toBe(-5);
+    expect(coreDelta({ kind: 'tap', grade: 'good' }, true)).toBe(-4);
     expect(coreDelta({ kind: 'tap', grade: 'boo' }, true)).toBe(-10);
-    expect(coreDelta({ kind: 'tap', grade: 'good' }, true)).toBe(0);
+    // Overcharge leaves the rest alone
     expect(coreDelta({ kind: 'tap', grade: 'miss' }, true)).toBe(-10);
+    expect(coreDelta({ kind: 'tap', grade: 'marvelous' }, true)).toBe(1);
     expect(coreDelta({ kind: 'hold', grade: 'ng' }, false)).toBe(-8);
     expect(coreDelta({ kind: 'mine' }, false)).toBe(-10);
   });
@@ -320,6 +333,36 @@ describe('saved attempts', () => {
       { ...attempt(), title: undefined },
     ];
     for (const b of bad) expect(parseSiegeAttempt(b)).toBeNull();
+  });
+
+  it('pruning keeps the last attempts and every older one holding a record: stars, rank and bests never move', () => {
+    const fc = attempt({ date: 1, songId: 'a', fullCombo: true, score: 500 });
+    const best = attempt({ date: 2, songId: 'b', accuracy: 50, score: 900 });
+    const stars = attempt({ date: 3, songId: 'b', accuracy: 95, score: 400 });
+    const fillers = Array.from({ length: 6 }, (_, i) => attempt({ date: 10 + i, songId: i % 2 ? 'a' : 'b', accuracy: 50, score: 100 }));
+    const defeat = attempt({ date: 4, songId: 'c', cleared: false, score: 99_999 });
+    const all = [fc, best, stars, defeat, ...fillers];
+    const kept = pruneAttempts(all, 3);
+    expect(kept).toEqual([fc, best, stars, ...fillers.slice(-3)]);
+    const before = siegeProgress(all);
+    const after = siegeProgress(kept);
+    expect([after.stars, after.rank]).toEqual([before.stars, before.rank]);
+    expect([...after.charts.entries()].filter(([, c]) => c.stars > 0 || c.best !== null)).toEqual(
+      [...before.charts.entries()].filter(([, c]) => c.stars > 0 || c.best !== null)
+    );
+    // Under the cap nothing goes
+    expect(pruneAttempts(all, 100)).toEqual(all);
+  });
+
+  it(`the store prunes on write past ${KEEP_ATTEMPTS} attempts, a record set long ago included`, () => {
+    const record = attempt({ date: 0, songId: 'old', fullCombo: true, score: 777 });
+    const rest = Array.from({ length: KEEP_ATTEMPTS }, (_, i) => attempt({ date: 1 + i, cleared: false, score: 1 }));
+    localStorage.setItem('sm99.arcade.siege.v1', JSON.stringify([record, attempt({ date: 0.5, cleared: false }), ...rest]));
+    siegeAttempts.add(attempt({ date: KEEP_ATTEMPTS + 1, cleared: false }));
+    const saved = siegeAttempts.all();
+    expect(saved).toHaveLength(KEEP_ATTEMPTS + 1);
+    expect(saved[0]).toEqual(record);
+    expect(siegeProgress(saved).charts.get('old::Easy')).toEqual({ stars: 3, best: 777 });
   });
 
   it('the store keeps every attempt under sm99.arcade.siege.v1 and drops malformed ones', () => {

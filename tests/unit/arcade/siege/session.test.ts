@@ -34,18 +34,18 @@ function hitAll(s: SiegeSession, notes: readonly Note[], offset = 0): SiegeEvent
 const types = (events: SiegeEvent[]) => events.map((e) => e.type);
 
 describe('judging and the core', () => {
-  it("the game's windows, and its life rules on the core: 50 to start", () => {
+  it("the game's windows and life rules on the core, 50 to start; Good and Boo destroy the enemy but chip the core", () => {
     const notes = [note(0, 1000), note(1, 2000), note(2, 3000), note(3, 4000)];
     const s = session(notes);
     expect(s.core).toBe(50);
-    expect(s.press(0, 1010)).toMatchObject([{ type: 'hit', grade: 'marvelous' }]);
+    expect(s.press(0, 1010)).toMatchObject([{ type: 'hit', grade: 'marvelous', core: 1 }]);
     expect(s.core).toBe(51);
-    expect(s.press(1, 2120)).toMatchObject([{ type: 'hit', grade: 'good' }]);
-    expect(s.core).toBe(51);
-    expect(s.press(2, 3170)).toMatchObject([{ type: 'hit', grade: 'boo' }]);
-    expect(s.core).toBe(46);
+    expect(s.press(1, 2120)).toMatchObject([{ type: 'hit', grade: 'good', core: -2 }]);
+    expect(s.core).toBe(49);
+    expect(s.press(2, 3170)).toMatchObject([{ type: 'hit', grade: 'boo', core: -5 }]);
+    expect(s.core).toBe(44);
     expect(types(s.advance(4300))).toEqual(['miss']);
-    expect(s.core).toBe(36);
+    expect(s.core).toBe(34);
     expect(s.misses).toEqual([0, 0, 0, 1]);
     expect(s.complete).toBe(true);
   });
@@ -91,7 +91,7 @@ describe('judging and the core', () => {
 
 describe('XP and level-ups', () => {
   it('Marvelous 3, Perfect 2, Great 1; the first level at 30 XP offers three upgrades of the starting pool', () => {
-    const notes = stream(0, 1000, 12);
+    const notes = stream(0, 1000, 13);
     const s = session(notes);
     hitAll(s, notes.slice(0, 2), 30); // 2 Perfect
     hitAll(s, notes.slice(2, 4), 60); // 2 Great
@@ -106,9 +106,9 @@ describe('XP and level-ups', () => {
   });
 
   it('choosing takes the upgrade; the offer closes', () => {
-    const notes = stream(0, 1000, 10);
+    const notes = stream(0, 1000, 11);
     const s = session(notes);
-    hitAll(s, notes);
+    hitAll(s, notes.slice(0, 10));
     const pick = s.offer![1]!;
     expect(s.choose(1)).toBe(pick);
     expect(s.offer).toBeNull();
@@ -118,9 +118,9 @@ describe('XP and level-ups', () => {
   });
 
   it('two levels at once: the second choice follows the first', () => {
-    const notes = stream(0, 1000, 24, 200);
+    const notes = stream(0, 1000, 25, 200);
     const s = session(notes);
-    hitAll(s, notes); // 72 XP: levels 2 and 3
+    hitAll(s, notes.slice(0, 24)); // 72 XP: levels 2 and 3
     expect(s.level).toBe(3);
     expect(s.offerLevel).toBe(2);
     s.choose(0);
@@ -131,11 +131,11 @@ describe('XP and level-ups', () => {
   });
 
   it('with every upgrade maxed a level passes without a choice', () => {
-    const notes = stream(0, 1000, 10);
+    const notes = stream(0, 1000, 11);
     const s = session(notes);
     for (const id of UPGRADE_IDS)
       if (id !== 'turret' && id !== 'leech') while (s.stacks[id] < { pierce: 3, shockwave: 2, plating: 3, slow: 2, overcharge: 1 }[id]!) s.take(id);
-    const events = hitAll(s, notes);
+    const events = hitAll(s, notes.slice(0, 10));
     expect(events).toContainEqual({ type: 'level', level: 2 });
     expect(s.offer).toBeNull();
   });
@@ -144,10 +144,10 @@ describe('XP and level-ups', () => {
     const offered = (rank: number) => {
       const seen = new Set<string>();
       for (let i = 0; i < 40; i++) {
-        const notes = [note(3, 500), ...stream(0, 1000, 10)];
+        const notes = [note(3, 500), ...stream(0, 1000, 11), note(3, 9000)];
         const s = session(notes, rank, Math.random);
-        s.advance(800); // one miss: Turret has a side to cover
-        hitAll(s, notes.slice(1));
+        s.advance(800); // one miss on a side with an enemy to come: Turret has a side to cover
+        hitAll(s, notes.slice(1, 11));
         s.offer!.forEach((id) => seen.add(id));
       }
       return seen;
@@ -156,6 +156,42 @@ describe('XP and level-ups', () => {
     expect(offered(2).has('turret')).toBe(true);
     expect(offered(2).has('leech')).toBe(false);
     expect(offered(3).has('leech')).toBe(true);
+  });
+
+  it('Turret is not offered when the only sides that missed have no enemy left to come', () => {
+    for (let i = 0; i < 40; i++) {
+      const notes = [note(3, 500), ...stream(0, 1000, 11)];
+      const s = session(notes, 2, Math.random);
+      s.advance(800);
+      expect(s.turretSide()).toBeNull();
+      hitAll(s, notes.slice(1, 11));
+      expect(s.offer).not.toContain('turret');
+    }
+  });
+
+  it('no level-up once no enemy is left: the level counts, nothing is offered or taken', () => {
+    const notes = stream(0, 1000, 10);
+    const s = session(notes);
+    const events = hitAll(s, notes);
+    expect(events).toContainEqual({ type: 'level', level: 2 });
+    expect(s.level).toBe(2);
+    expect(s.enemiesLeft).toBe(0);
+    expect(s.offer).toBeNull();
+    expect(s.summary().upgrades).toEqual([]);
+  });
+
+  it('an offer still waiting when the last enemy goes is dropped', () => {
+    const notes = [note(0, 1000), note(1, 1050)];
+    const s = session(notes);
+    s.xp = 27;
+    s.press(0, 1000);
+    expect(s.offer).toHaveLength(3);
+    // In the same frame, the last enemy is missed
+    s.advance(1300);
+    expect(s.enemiesLeft).toBe(0);
+    expect(s.offer).toBeNull();
+    expect(s.choose(0)).toBeNull();
+    expect(s.taken).toEqual([]);
   });
 });
 
@@ -171,7 +207,7 @@ describe('upgrades', () => {
     ]);
     expect(s.combo).toBe(2);
     expect(s.points).toBe(1000 + 650);
-    // A press meant for the wreck lands on it and does nothing
+    // A press on the wreck's time: the wreck is out of the judge, the next enemy out of reach
     expect(s.press(0, 1110)).toEqual([]);
     // No double count: the wreck is never missed either
     expect(types(s.advance(1600)).filter((t) => t === 'miss')).toEqual(['miss', 'miss']);
@@ -243,12 +279,14 @@ describe('upgrades', () => {
   });
 
   it('Overcharge: Marvelous scores double, Good and Boo hurt twice as much', () => {
-    const s = session([note(0, 1000), note(1, 2000), note(2, 3000)]);
+    const s = session([note(0, 1000), note(1, 2000), note(2, 3000), note(3, 4000)]);
     s.take('overcharge');
     s.press(0, 1000);
-    s.press(1, 2170);
+    expect(s.press(1, 2170)).toMatchObject([{ grade: 'boo', core: -10 }]);
     expect(s.points).toBe(2000);
     expect(s.core).toBe(41);
+    expect(s.press(2, 3120)).toMatchObject([{ grade: 'good', core: -4 }]);
+    expect(s.core).toBe(37);
   });
 
   it('Turret: the side with the most misses defends itself for its next 24 enemies, shot before they reach the ring', () => {
@@ -257,9 +295,10 @@ describe('upgrades', () => {
     const s = session(notes);
     s.advance(1200);
     expect(s.misses).toEqual([1, 0, 0, 2]);
-    // Taken on a side with no enemies left to come: nothing to guard
+    // → missed most but has no enemy left to come: the weakest side that has is ←, the card names it
+    expect(s.turretSide()).toEqual({ lane: 0, misses: 1 });
     s.take('turret');
-    expect(s.turrets).toEqual([]);
+    expect(s.turrets).toMatchObject([{ lane: 0 }]);
 
     const s2 = session([note(0, 500), note(0, 700), note(3, 900), ...left]);
     s2.core = 100;
@@ -299,6 +338,48 @@ describe('upgrades', () => {
     s.press(0, 1000);
     s.press(1, 2000);
     expect(s.complete).toBe(true);
+    expect(s.enemiesLeft).toBe(0);
     expect(s.summary()).toMatchObject({ fullCombo: true, upgrades: ['pierce'], maxCombo: 3 });
+  });
+});
+
+describe('wrecks take no press: one closer to a wreck than to the next enemy still reaches that enemy', () => {
+  it('Pierce II: Marvelous at 1000 destroys 1150; a press at 1220 is 80 ms early for 1300, a Great', () => {
+    const notes = [note(2, 1000), note(2, 1150), note(2, 1300)];
+    const s = session(notes);
+    s.take('pierce');
+    s.take('pierce');
+    expect(s.press(2, 1000)).toMatchObject([
+      { type: 'hit', grade: 'marvelous' },
+      { type: 'kill', cause: 'pierce', note: notes[1] },
+    ]);
+    s.release(2, 1030);
+    expect(s.press(2, 1220)).toMatchObject([{ type: 'hit', grade: 'great', note: notes[2] }]);
+    expect(s.advance(2000)).toEqual([]);
+    expect(s.summary().counts).toMatchObject({ marvelous: 1, great: 2, miss: 0 });
+  });
+
+  it('Shockwave: a wreck at 1000, a press at 1070 goes to the enemy at 1150', () => {
+    const notes = [note(0, 1000), note(0, 1150)];
+    const s = session(notes);
+    s.take('shockwave');
+    s.charges = 1;
+    expect(s.shockwave(700)).toMatchObject([{ type: 'shockwave', killed: 1 }, { type: 'kill', note: notes[0] }]);
+    expect(s.press(0, 1070)).toMatchObject([{ type: 'hit', grade: 'great', note: notes[1] }]);
+    expect(s.advance(2000)).toEqual([]);
+    expect(s.summary().counts.miss).toBe(0);
+  });
+
+  it("Turret: its last kill at 7750, a press at 7820 goes to the first enemy it does not guard, at 7900", () => {
+    const guarded = stream(0, 2000, TURRET_ENEMIES, 250);
+    const live = note(0, 2000 + 250 * TURRET_ENEMIES - 100);
+    const s = session([note(0, 500), ...guarded, live]);
+    s.advance(1200);
+    s.take('turret');
+    expect(s.turrets[0]!.notes).toEqual(guarded);
+    const kills = s.advance(live.time - 80);
+    expect(kills.filter((e) => e.type === 'kill')).toHaveLength(TURRET_ENEMIES);
+    expect(s.press(0, live.time - 80)).toMatchObject([{ type: 'hit', grade: 'great', note: live }]);
+    expect(s.summary().counts.miss).toBe(1);
   });
 });

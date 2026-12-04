@@ -422,3 +422,46 @@ describe('review regressions', () => {
     expect(kinds(evs)).toEqual(['marvelous', 'marvelous', 'hold:ok', 'marvelous']);
   });
 });
+
+describe('dismiss: a note taken out of play without a judgment', () => {
+  it('no press lands on it: the next note gets the press, even when the dismissed one is closer', () => {
+    const notes = [note(2, 1000), note(2, 1150), note(2, 1300)];
+    const e = new JudgeEngine(notes);
+    expect(kinds(e.press(2, 1000))).toEqual(['marvelous']);
+    e.dismiss(notes[1]!);
+    // 70 ms from the dismissed note, 80 ms early for the next one
+    const ev = e.press(2, 1220);
+    expect(kinds(ev)).toEqual(['great']);
+    expect((ev[0] as { note: Note }).note.time).toBe(1300);
+  });
+
+  it('it is never missed, and the chart completes without it', () => {
+    const notes = [note(0, 1000), note(0, 2000), note(1, 1500)];
+    const e = new JudgeEngine(notes);
+    e.dismiss(notes[0]!);
+    expect(kinds(e.advance(1900))).toEqual(['miss']);
+    expect(e.get(notes[0]!)).toEqual({ resolved: true });
+    expect(kinds(e.press(0, 2000))).toEqual(['marvelous']);
+    expect(e.isComplete()).toBe(true);
+  });
+
+  it('a dismissed hold gives no head and no tail', () => {
+    const notes = [note(3, 1000, 'hold', 2000)];
+    const e = new JudgeEngine(notes);
+    e.dismiss(notes[0]!);
+    expect(e.press(3, 1000)).toEqual([]);
+    expect(e.advance(3000)).toEqual([]);
+    expect(e.isComplete()).toBe(true);
+  });
+
+  it('a note dismissed behind a pending one on its lane is skipped when the clock gets there', () => {
+    const notes = [note(1, 1000), note(1, 1100), note(1, 1200)];
+    const e = new JudgeEngine(notes);
+    e.dismiss(notes[1]!);
+    expect(kinds(e.advance(1500))).toEqual(['miss', 'miss']);
+    expect(e.isComplete()).toBe(true);
+    // Dismissing a note already judged changes nothing
+    e.dismiss(notes[0]!);
+    expect(e.get(notes[0]!).grade).toBe('miss');
+  });
+});

@@ -1,7 +1,7 @@
 import type { Difficulty, HoldGrade, JudgmentGrade } from '../../types';
 import { JUDGMENT_SCORES, LIFE_DELTA } from '../../types';
 import { DIFFICULTY_ORDER, type ChartMeta, type SongEntry } from '../../core/manifest';
-import { arcadeKey, isCount, isFiniteNumber, isObject, runStore } from '../storage';
+import { arcadeKey, isCount, isFiniteNumber, isObject, runStore, type RunStore } from '../storage';
 
 // ============================================================================
 // Siege: the rules, without a screen, a clock or a sound.
@@ -16,6 +16,12 @@ import { arcadeKey, isCount, isFiniteNumber, isObject, runStore } from '../stora
 // Kills give XP (the EX weights: Marvelous 3, Perfect 2, Great 1); each level
 // offers three upgrades. Songs come from the rank's band of chart levels;
 // stars (best per chart) raise the rank, and the rank unlocks two upgrades.
+//
+// Stars, rank and bests are read from the saved attempts, never stored on
+// their own: one source, nothing to keep in sync. The store still has a
+// bound: the last KEEP_ATTEMPTS attempts, plus any older one that holds a
+// chart's best stars or best score. Dropping the others cannot lower a
+// record, and the store stays under KEEP_ATTEMPTS + 2 per chart ever played.
 //
 // Everything here is a pure function of its inputs (times in song ms, random
 // passed in), so the tests drive it with explicit numbers.
@@ -162,9 +168,9 @@ export const noStacks = (): Stacks => ({ pierce: 0, shockwave: 0, plating: 0, sl
 
 export const unlockedUpgrades = (rank: number): UpgradeId[] => UPGRADE_IDS.filter((id) => UPGRADES[id].rank <= rank);
 
-/** What a level-up may offer: unlocked, not maxed; Turret only once a side has missed (it covers the weakest one) */
-export function eligibleUpgrades(stacks: Stacks, rank: number, misses: number): UpgradeId[] {
-  return unlockedUpgrades(rank).filter((id) => stacks[id] < UPGRADES[id].max && (id !== 'turret' || misses > 0));
+/** What a level-up may offer: unlocked, not maxed; Turret only when it has a side to cover (see weakestSide) */
+export function eligibleUpgrades(stacks: Stacks, rank: number, turretHasSide: boolean): UpgradeId[] {
+  return unlockedUpgrades(rank).filter((id) => stacks[id] < UPGRADES[id].max && (id !== 'turret' || turretHasSide));
 }
 
 /** Up to `count` distinct upgrades, in random order */
@@ -204,12 +210,16 @@ export function upgradeLine(id: UpgradeId, stacks: Stacks, turretSide: { lane: n
   }
 }
 
-/** The side with the most misses so far; a tie goes to the side that missed last. Null before any miss */
-export function weakestSide(misses: readonly number[], lastMissAt: readonly number[]): number | null {
+/**
+ * The side with the most misses so far, among the sides that still have enemies coming (`coming`,
+ * per lane; all of them when left out): a turret on a side with nothing left to shoot would be a
+ * wasted pick. A tie goes to the side that missed last. Null when no such side has missed
+ */
+export function weakestSide(misses: readonly number[], lastMissAt: readonly number[], coming: readonly boolean[] = [true, true, true, true]): number | null {
   let best: number | null = null;
   for (let lane = 0; lane < 4; lane++) {
     const m = misses[lane] ?? 0;
-    if (m === 0) continue;
+    if (m === 0 || !coming[lane]) continue;
     if (best === null || m > misses[best]! || (m === misses[best]! && (lastMissAt[lane] ?? -Infinity) > (lastMissAt[best] ?? -Infinity))) best = lane;
   }
   return best;
@@ -227,13 +237,20 @@ export const HOLD_POINTS = 1000;
 export type CoreEvent = { kind: 'tap'; grade: JudgmentGrade } | { kind: 'hold'; grade: HoldGrade } | { kind: 'mine' };
 
 /**
- * What one judgment does to the core: the game's life table (LIFE_DELTA, what score.ts applies),
- * Good and Boo doubled under Overcharge. The core keeps its own max because Plating raises it
+ * What a Good or a Boo costs the core. Siege's own numbers, not the game's life table (where a Good
+ * costs nothing): the spec has both destroy the enemy but chip the core, and Overcharge doubles them
+ */
+export const CHIP: Readonly<Record<'good' | 'boo', number>> = { good: -2, boo: -5 };
+
+/**
+ * What one judgment does to the core: the game's life table (LIFE_DELTA, what score.ts applies)
+ * for everything but Good and Boo, which chip it (CHIP), twice as hard under Overcharge. The core
+ * keeps its own max because Plating raises it
  */
 export function coreDelta(e: CoreEvent, overcharge: boolean): number {
   if (e.kind === 'mine') return LIFE_DELTA.mine;
-  const d = LIFE_DELTA[e.grade];
-  return overcharge && e.kind === 'tap' && (e.grade === 'good' || e.grade === 'boo') ? 2 * d : d;
+  if (e.kind === 'tap' && (e.grade === 'good' || e.grade === 'boo')) return CHIP[e.grade] * (overcharge ? 2 : 1);
+  return LIFE_DELTA[e.grade];
 }
 
 // ----------------------------------------------------------------------------
@@ -374,8 +391,39 @@ export function parseSiegeAttempt(raw: unknown): SiegeAttempt | null {
   };
 }
 
-/** Every attempt is kept: stars and bests are read from them, so none may fall off the end */
-export const siegeAttempts = runStore(arcadeKey('siege'), parseSiegeAttempt, Infinity);
+/** Attempts always kept in full: the most recent ones (the history shows 4) */
+export const KEEP_ATTEMPTS = 500;
+
+/**
+ * What the store keeps of `attempts` (oldest first): the last `keep`, plus every older attempt
+ * that holds one of its chart's records (best stars, best cleared score). Stars, rank and bests
+ * are maxima over the attempts, so they come out the same from what is kept
+ */
+export function pruneAttempts(attempts: readonly SiegeAttempt[], keep = KEEP_ATTEMPTS): SiegeAttempt[] {
+  if (attempts.length <= keep) return [...attempts];
+  const holders = new Map<string, { stars: SiegeAttempt | null; best: SiegeAttempt | null }>();
+  for (const a of attempts) {
+    const key = chartKey(a.songId, a.difficulty);
+    const h = holders.get(key) ?? { stars: null, best: null };
+    if (starsFor(a) > (h.stars ? starsFor(h.stars) : 0)) h.stars = a;
+    if (a.cleared && (!h.best || a.score > h.best.score)) h.best = a;
+    holders.set(key, h);
+  }
+  const records = new Set([...holders.values()].flatMap((h) => [h.stars, h.best]));
+  const from = attempts.length - keep;
+  return attempts.filter((a, i) => i >= from || records.has(a));
+}
+
+const stored = runStore(arcadeKey('siege'), parseSiegeAttempt, Infinity);
+
+/** Siege's attempts: the arcade's run store, pruned on write by pruneAttempts instead of a plain cap */
+export const siegeAttempts: RunStore<SiegeAttempt> = {
+  all: stored.all,
+  add(run) {
+    const runs = [...stored.all(), run].sort((a, b) => a.date - b.date);
+    localStorage.setItem(arcadeKey('siege'), JSON.stringify(pruneAttempts(runs)));
+  },
+};
 
 export interface ChartProgress {
   /** Best stars on this chart */

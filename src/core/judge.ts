@@ -109,6 +109,20 @@ export class JudgeEngine {
     this.held[lane] = held;
   }
 
+  /**
+   * Take a note out of play without judging it: no event now or later, and no press can land on
+   * it (the next note gets the press). For a game that destroys notes itself and scores them its
+   * own way (Siege's upgrades)
+   */
+  dismiss(note: Note): void {
+    const rt = this.runtime.get(note.id);
+    if (!rt || rt.resolved) return;
+    rt.resolved = true;
+    if (rt.hold) rt.hold.active = false;
+    this.active = this.active.filter((a) => a !== note);
+    this.advanceCursor(note.lane);
+  }
+
   /** Every note is resolved (tails included) */
   isComplete(): boolean {
     return this.cursor.every((c, lane) => c >= this.lanes[lane]!.length) && this.active.length === 0;
@@ -223,7 +237,8 @@ export class JudgeEngine {
           else if (t - n.time > this.w.mine) rt.resolved = true; // avoided
           continue;
         }
-        if (rt.grade !== undefined) continue;
+        // Judged, or dismissed (resolved without a grade)
+        if (rt.grade !== undefined || rt.resolved) continue;
         // Still inside its window: keep scanning, a mine behind it may be crossed while held
         if (t - n.time <= this.w.boo) continue;
         const missAt = n.time + this.w.boo;

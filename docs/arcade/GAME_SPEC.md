@@ -373,28 +373,30 @@ Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "to
 
 **Loop.** `enemies approach on four sides → hit on arrival → XP → level-up → pick an upgrade → the next wave plays differently`
 
-**Controls.** Lane keys aim at their side. **Space** fires a shockwave (from the Shockwave upgrade). On the level-up screen: ← ↑ → pick one of three upgrades.
+**Controls.** Lane keys aim at their side. **Space** fires a shockwave (from the Shockwave upgrade). On the level-up screen: ← ↑ → pick one of three upgrades (presses in its first 0.7 s don't pick: they were meant for enemies). **Esc** opens a pause card; Enter, or ↑ once the card has been up 1 s (a pad has no Enter), resumes after the 3-2-1; Esc again stops the song, which is not saved.
 
 **Rules.**
 - **Arena.** The core is a neon ring at the center. Each side is a lane: ← left, → right, ↑ top, ↓ bottom. Enemies are the lane's arrow, in its color, traveling straight to the ring along their side's axis.
 - **Arrival.** Every enemy takes 1.6 s from the screen edge to the ring and arrives exactly at its note's time.
-- **Hit.** Press its side's key as it touches the ring; judged with the game's windows. Great or better destroys it cleanly. Good and Boo destroy it but chip the core. Miss: the enemy crashes into the core.
+- **Hit.** Press its side's key as it touches the ring; judged with the game's windows. Great or better destroys it cleanly. Good and Boo destroy it but chip the core: Good −2, Boo −5. Miss: the enemy crashes into the core (−10, as in the game).
 - **Holds.** An enemy with a tail: hold the key until the tail reaches the ring.
 - **Mines.** Friendly satellites: pressing that side while one touches the ring hurts the core.
-- **Core.** The game's life rules, shown as the ring's fill. Empty: defeat.
+- **Core.** The game's life rules (50 of 100 to start, Marvelous and Perfect +1, Great +0.5, miss −10, dropped hold −8, mine −10) except Good and Boo, which chip it as above. Shown as the ring's fill; the ring flashes when the core loses some. Empty: defeat.
+- **Score.** Per enemy, the judgment's accuracy weight × 10: Marvelous 1000, Perfect 980, Great 650, Good 250, Boo and miss 0. A hold's tail held to the end adds 1000.
+- **Kills by upgrades.** An enemy destroyed by Pierce, Shockwave or Turret counts as a Great: it keeps the combo, gives 1 XP and 650 points (a hold's tail counts as held). It scores less than a Marvelous you hit yourself, so firing Shockwave at notes you could read costs points. The wreck leaves play at once: a press near it goes to the next enemy on that side.
 - **XP.** Marvelous 3, Perfect 2, Great 1. Level-up at 30, 70, 120, 180, 250… XP.
-- **Level-up.** The song pauses, three upgrades show on ← ↑ →, the player picks one, the game's 3-2-1 resume follows.
+- **Level-up.** The song pauses, three upgrades show on ← ↑ →, the player picks one, the game's 3-2-1 resume follows. A level reached once no enemy is left to come offers nothing: the level counts, no upgrade is taken.
 
 **Upgrades.** Starting pool of 5, plus 2 unlocked by rank.
 
 | Upgrade | Effect | Stacks |
 |---|---|---|
 | Pierce | a Marvelous also destroys the next enemy on that side if it is within 120 ms | 3 (150, 180 ms) |
-| Shockwave | 1 charge per 40 combo, up to 2: Space destroys every enemy in the inner quarter of every side | 2 (charge every 30 combo) |
+| Shockwave | 1 charge per 40 combo, up to 2: Space destroys every enemy in the inner quarter of every side (the last 400 ms of the path) | 2 (charge every 30 combo) |
 | Plating | +20 core max and heal 20 | 3 |
-| Slow Field | enemies visually slow over the last 30 % of their path (timing unchanged: more reading time near the ring) | 2 |
-| Overcharge | Marvelous scores double; Good and Boo hurt the core twice as much | 1 |
-| Turret *(rank 2)* | the side with the most misses so far defends itself for its next 24 enemies | 1 per level-up |
+| Slow Field | enemies visually slow over the last 30 % of their path (timing unchanged: more reading time near the ring). The last 30 % of the path takes 45 % of the travel time (60 % at II). Shockwave's inner quarter is measured on the visible path, so Slow Field also widens its reach in time: 400 → 600 → 800 ms | 2 |
+| Overcharge | Marvelous scores double; Good and Boo hurt the core twice as much (−4, −10) | 1 |
+| Turret *(rank 2)* | the side with the most misses so far, among the sides that still have enemies coming, defends itself for its next 24 enemies, each shot 200 ms before its time (outside every window, so no press can have judged it first). The card names the side. Offered only when such a side exists | 1 per level-up |
 | Leech *(rank 3)* | holds heal 1 per beat held | 2 |
 
 **Interaction matrix.**
@@ -415,9 +417,9 @@ Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "to
 
 **Failure.** Empty core ends the song in defeat; nothing is gained but the attempt is kept in history.
 
-**Numbers and storage.** Number: score per song. Secondary: accuracy, level reached, upgrades taken. Stars, rank, unlocks, best per song, last 4 attempts.
+**Numbers and storage.** Number: score per song. Secondary: accuracy, level reached, upgrades taken. Stars, rank, unlocks, best per song, last 4 attempts. Stars, rank and bests are read from the saved attempts. The store keeps the last 500 attempts, plus any older one that holds a chart's best stars or best score, so a record never drops off. A save the browser refuses (storage full or blocked): the results still show, marked not saved.
 
-**Edge cases.** A chart with no notes on a side: that side stays empty. Rate setting: ignored. Pause during a level-up: the choice waits.
+**Edge cases.** A chart with no notes on a side: that side stays empty. Rate setting: ignored. Pause during a level-up: the choice waits. A level reached while pausing (a turret's kill): Enter goes straight to its choice, and the 3-2-1 comes once, after the pick. Lane presses and Space just before a pause are judged at their own time, before the clock stops. A defeat found while pausing ends the song as any defeat, with the tape-stop. Focus lost while the song loads: it starts paused.
 
 **Validation.** PASS: a player who knows the game reads the cross layout without misses on a level 4 chart within two songs. PASS: choices at level-up are not always the same upgrade. FAIL: Shockwave is pressed whenever charged, regardless of the song (it should be saved for bursts).
 

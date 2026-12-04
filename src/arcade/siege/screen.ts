@@ -45,10 +45,14 @@ import {
 // in gameplay. Presses are judged at their own event timestamps mapped
 // through that clock; Space (Shockwave) too. A level-up pauses the audio
 // clock exactly as the pause menu does, and the song comes back after the
-// same 3-2-1 from the exact point it stopped. Focus lost: the song pauses.
+// same 3-2-1 from the exact point it stopped. Inputs and Space presses not
+// processed yet are judged before the clock stops, never after it moves on.
+// Focus lost: the song pauses (checked again once a song has loaded, since
+// no blur comes for focus lost during the load).
 //
 // Esc during a song opens the pause card (as in gameplay and Run); Esc again
-// stops the song, which is not saved. A defeat is saved: it earns nothing.
+// stops the song, which is not saved. Enter, or ↑ after the cards' 1 s lock
+// (a pad has no Enter), resumes. A defeat is saved: it earns nothing.
 // ============================================================================
 
 /** Real ms before the first enemy leaves its edge (as gameplay's lead-in) */
@@ -113,6 +117,8 @@ interface Attempt {
   levelUpAt: number;
   /** Where Enter on the pause card goes back to */
   pausedFrom: 'play' | 'levelup';
+  /** When the pause card showed (performance.now() timeline) */
+  pauseAt: number;
   outroAt: number;
   cleared: boolean;
   /** First note that may still be drawn */
@@ -131,6 +137,8 @@ interface Result {
   rankBefore: number;
   rankAfter: number;
   maxCombo: number;
+  /** False when the browser refused to store it */
+  saved: boolean;
 }
 
 const isLong = (n: Note): boolean => n.type === 'hold' || n.type === 'roll';
@@ -187,7 +195,7 @@ export class SiegeScreen {
       <div class="siege-levelup"><div class="siege-levelup-head"><b></b><span><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd> pick an upgrade</span></div></div>
       <div class="siege-pause"><div class="siege-pause-card glass">
         <h2>Paused</h2>
-        <p><kbd>Enter</kbd> resume after a 3-2-1, right where you stopped</p>
+        <p><kbd>Enter</kbd> or <kbd>↑</kbd> resume after a 3-2-1, right where you stopped</p>
         <p><kbd>Esc</kbd> stop the song: it is not saved</p>
       </div></div>
       <div class="arc-card glass"></div>`;
@@ -256,8 +264,12 @@ export class SiegeScreen {
     cancelAnimationFrame(this.raf);
     const loop = (t: number) => {
       if (!this.visible) return;
-      this.frame(t);
-      this.raf = requestAnimationFrame(loop);
+      try {
+        this.frame(t);
+      } finally {
+        // One frame that throws must not end the loop: the screen would freeze, Esc with it
+        if (this.visible) this.raf = requestAnimationFrame(loop);
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -309,6 +321,9 @@ export class SiegeScreen {
       case 'resuming':
         this.tickResume(now);
         break;
+      case 'paused':
+        this.pauseInput(inputs, now);
+        break;
       case 'outro':
         if (now >= this.attempt!.outroAt) this.finish();
         break;
@@ -322,23 +337,33 @@ export class SiegeScreen {
     return audio.songTimeAt(perf) - (this.settings?.offsetMs ?? 0);
   }
 
-  private playFrame(inputs: LaneInput[], now: number): void {
+  /**
+   * Lane inputs and the Space presses not processed yet, in the order they happened, each judged
+   * at its own time and never later than `rawNow` (song time as heard, before the offset)
+   */
+  private feed(inputs: readonly LaneInput[], rawNow: number): void {
     const a = this.attempt!;
     const s = a.session;
-    const songNow = this.songNow(now);
-    // Space joins the lane inputs: everything in the order it happened
+    const offset = this.settings?.offsetMs ?? 0;
     const events: (LaneInput | { shock: number })[] = [...inputs, ...a.shocks.splice(0).map((shock) => ({ shock }))];
     const at = (e: LaneInput | { shock: number }) => ('shock' in e ? e.shock : e.timestamp);
     events.sort((x, y) => at(x) - at(y));
     for (const e of events) {
       if (s.defeated) break;
-      const t = Math.min(songNow, this.songNow(at(e)));
+      const t = Math.min(rawNow, audio.songTimeAt(at(e))) - offset;
       if ('shock' in e) this.apply(s.shockwave(t));
       else if (e.pressed) {
         this.arena?.press(e.lane);
         this.apply(s.press(e.lane, t));
       } else this.apply(s.release(e.lane, t));
     }
+  }
+
+  private playFrame(inputs: LaneInput[], now: number): void {
+    const a = this.attempt!;
+    const s = a.session;
+    const songNow = this.songNow(now);
+    this.feed(inputs, audio.songTimeAt(now));
     if (!s.defeated) this.apply(s.advance(songNow - INPUT_GRACE_MS));
     while (a.cues.length && a.cues[0]!.at <= songNow) a.cues.shift()!.run();
     this.scheduleAssist(a);
@@ -368,8 +393,8 @@ export class SiegeScreen {
           const g = enemyAt(e.note.lane, e.note.time, e.note.time, arena);
           pf.hitAt(g.x, g.y, e.grade);
           if (e.grade === 'marvelous' || e.grade === 'perfect') this.stage.background.hit(palette.lane[e.note.lane]!, 0.12);
-          // Good and Boo get through the guard: the core is chipped
-          if (e.grade === 'good' || e.grade === 'boo') this.arena?.hurt();
+          // Good and Boo get through the guard: the ring flashes when the core actually lost some
+          if (e.core < 0) this.arena?.hurt();
           this.judgment(e.grade);
           break;
         }
@@ -432,27 +457,38 @@ export class SiegeScreen {
   // Pause, level-up, resume
   // --------------------------------------------------------------------------
 
-  /** Stop the audio clock where it is heard now, lanes released there (as GameController.pause) */
-  private stopClock(now: number): void {
+  /**
+   * Stop the audio clock where it is heard now (as GameController.pause): lanes released there,
+   * and the inputs and Space presses not processed yet judged first, so none carries over the
+   * pause to be judged against a clock that moved. False when those judgments emptied the core:
+   * the clock keeps running for defeat()'s tape-stop
+   */
+  private stopClock(now: number): boolean {
     const a = this.attempt!;
     const raw = audio.songTimeAt(now);
     this.lanes.releaseAll(now);
-    for (const e of this.lanes.drain()) {
-      const t = Math.min(raw, audio.songTimeAt(e.timestamp)) - (this.settings?.offsetMs ?? 0);
-      this.apply(e.pressed ? a.session.press(e.lane, t) : a.session.release(e.lane, t));
-    }
+    this.feed(this.lanes.drain(), raw);
+    if (a.session.defeated) return false;
     audio.pause(raw);
     a.pausedAt = raw;
+    return true;
   }
 
   private openLevelUp(now: number): void {
     const a = this.attempt!;
-    this.stopClock(now);
-    if (a.session.defeated) return this.defeat(now);
+    if (!this.stopClock(now)) return this.defeat(now);
+    // The inputs judged while stopping took the last enemy: nothing left to choose for
+    if (!a.session.offer) return this.restart();
+    this.showLevelUp(now, true);
+  }
+
+  /** The choice, with the clock already stopped; `chime` for a level just reached */
+  private showLevelUp(now: number, chime: boolean): void {
+    const a = this.attempt!;
     this.phase = 'levelup';
     a.levelUpAt = now;
     document.body.classList.remove('in-game');
-    audio.play1('milestone', { gain: 0.8 });
+    if (chime) audio.play1('milestone', { gain: 0.8 });
     this.renderLevelUp();
   }
 
@@ -535,10 +571,17 @@ export class SiegeScreen {
       }
       return;
     }
+    this.restart();
+  }
+
+  /** The song again from the exact point it stopped */
+  private restart(): void {
+    const a = this.attempt!;
     this.lanes.drain();
     // Lanes held through the countdown keep their holds alive
     for (let lane = 0; lane < 4; lane++) a.session.setHeld(lane, this.lanes.isLaneHeld(lane));
     this.phase = 'play';
+    document.body.classList.add('in-game');
     a.assistIdx = a.assistRows.findIndex((t) => t >= a.pausedAt);
     if (a.assistIdx < 0) a.assistIdx = a.assistRows.length;
     audio.play(a.pausedAt, 120);
@@ -549,26 +592,31 @@ export class SiegeScreen {
     const a = this.attempt;
     if (!a) return;
     if (this.phase === 'play') {
-      this.stopClock(now);
-      if (a.session.defeated) return this.defeat(now);
+      if (!this.stopClock(now)) return this.defeat(now);
       a.pausedFrom = 'play';
     } else if (this.phase === 'resuming') a.pausedFrom = 'play';
     else if (this.phase === 'levelup') a.pausedFrom = 'levelup';
     else return;
     this.phase = 'paused';
+    a.pauseAt = now;
     document.body.classList.remove('in-game');
     this.el.levelup!.classList.remove('on');
     this.el.pause!.classList.add('on');
   }
 
+  /** Enter, or ↑ once the pause card has been up START_LOCK_MS (a pad has no Enter) */
+  private pauseInput(inputs: LaneInput[], now: number): void {
+    const a = this.attempt!;
+    if (inputs.some((e) => e.pressed && e.lane === 2 && e.timestamp >= a.pauseAt + START_LOCK_MS)) this.unpause(now);
+  }
+
   private unpause(now: number): void {
     const a = this.attempt!;
     this.el.pause!.classList.remove('on');
-    if (a.pausedFrom === 'levelup') {
-      this.phase = 'levelup';
-      this.renderLevelUp();
-      a.levelUpAt = now;
-    } else this.beginResume(now);
+    // A choice waiting, or one reached while pausing (a turret's kill): straight to it, the
+    // clock is stopped already and the 3-2-1 comes once, after the pick
+    if (a.pausedFrom === 'levelup' || a.session.offer) this.showLevelUp(now, a.pausedFrom !== 'levelup');
+    else this.beginResume(now);
   }
 
   // --------------------------------------------------------------------------
@@ -605,6 +653,8 @@ export class SiegeScreen {
         if (token !== this.token) return;
       }
       this.begin(offer, song, chart, buffer);
+      // Focus lost while the song loaded: no blur comes now, so the song starts paused
+      if (document.hidden || !document.hasFocus()) this.pause(this.now());
     } catch (e) {
       if (token !== this.token) return;
       console.warn('Siege: could not load the song', e);
@@ -649,6 +699,7 @@ export class SiegeScreen {
       countdownShown: 0,
       levelUpAt: 0,
       pausedFrom: 'play',
+      pauseAt: 0,
       outroAt: 0,
       cleared: false,
       cursor: 0,
@@ -725,8 +776,15 @@ export class SiegeScreen {
     };
     const before = siegeProgress(siegeAttempts.all());
     const chartBefore = before.charts.get(chartKey(attempt.songId, attempt.difficulty));
-    siegeAttempts.add(attempt);
-    const after = siegeProgress(siegeAttempts.all());
+    let saved = true;
+    try {
+      siegeAttempts.add(attempt);
+    } catch (e) {
+      // Storage full or blocked: the results still show, and say so
+      saved = false;
+      console.warn('Siege: attempt not saved', e);
+    }
+    const after = saved ? siegeProgress(siegeAttempts.all()) : before;
     this.result = {
       attempt,
       offer: a.offer,
@@ -736,6 +794,7 @@ export class SiegeScreen {
       rankBefore: before.rank,
       rankAfter: after.rank,
       maxCombo: sum.maxCombo,
+      saved,
     };
     audio.stopSong();
     this.attempt = null;
@@ -1081,7 +1140,8 @@ export class SiegeScreen {
     else if (r.previousBest === null) tag = tagHtml('First clear of this song', 'good');
     else if (at.score > r.previousBest) tag = tagHtml(`New best · +${fmt(at.score - r.previousBest)}`, 'best');
     else tag = tagHtml(`${at.score === r.previousBest ? 'Your best' : `−${fmt(r.previousBest - at.score)} vs your best`}`);
-    const newStars = Math.max(0, r.stars - r.previousStars);
+    // Stars count only once stored
+    const newStars = r.saved ? Math.max(0, r.stars - r.previousStars) : 0;
     const rankLine =
       r.rankAfter > r.rankBefore
         ? `<p class="siege-rankup">Rank ${r.rankAfter}: chart levels ${bandLabel(r.rankAfter)}${UPGRADE_IDS.filter((id) => UPGRADES[id].rank === r.rankAfter)
@@ -1095,6 +1155,7 @@ export class SiegeScreen {
       <h2>${escapeHtml(at.title)} <small class="siege-chart" data-diff="${at.difficulty}">${at.difficulty.toUpperCase()} ${at.chartLevel}</small></h2>
       ${bigNumberHtml('Score', fmt(at.score))}
       ${tag}
+      ${r.saved ? '' : '<p class="arc-notice">Not saved: the browser refused to store this attempt (storage full or blocked).</p>'}
       <p class="siege-result-stars">${starsHtml(r.stars)}${newStars ? `<span>+${newStars} ★</span>` : ''}</p>
       <p class="arc-sub">Accuracy ${at.accuracy.toFixed(2)}% · level ${at.level} · max combo ${r.maxCombo}</p>
       ${upgrades}
