@@ -776,14 +776,8 @@ export class SiegeScreen {
     };
     const before = siegeProgress(siegeAttempts.all());
     const chartBefore = before.charts.get(chartKey(attempt.songId, attempt.difficulty));
-    let saved = true;
-    try {
-      siegeAttempts.add(attempt);
-    } catch (e) {
-      // Storage full or blocked: the results still show, and say so
-      saved = false;
-      console.warn('Siege: attempt not saved', e);
-    }
+    // Storage full or blocked: the results still show, and say so
+    const saved = siegeAttempts.add(attempt);
     const after = saved ? siegeProgress(siegeAttempts.all()) : before;
     this.result = {
       attempt,
