@@ -314,13 +314,13 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 | Card | Kind | Effect | Lasts |
 |---|---|---|---|
 | Second Wind | boon | +25 life | now |
-| Shield | boon | the next miss, boo, or Great broken by Glass costs no life and keeps the combo; up to 3 charges. A Good, a freeze NG and a mine are not absorbed | until used |
+| Shield | boon | the next miss, boo, or Great or Good that Glass makes cost life costs no life and keeps the combo; up to 3 charges. A plain Good, a freeze NG and a mine are not absorbed | until used |
 | Steady Hands | boon | Great, Good and Boo cost no life and keep the combo. Misses, freeze NGs and mines still cost | next floor |
 | Clean Sweep *(unlock)* | boon | mines removed; every 50 combo gives +5 life | next floor |
 | Overdrive | pact | music at 1.1× | next floor; ×1.25 for the run |
 | Sudden | pact | notes appear only in the 55 % of the field nearest the receptors | next floor; ×1.2 for the run |
 | No Regen | pact | no judgment gives life: Marvelous, Perfect, Great and held freezes. Under Vampire, Marvelous still does; cards still heal | rest of the run; ×1.3 |
-| Glass | pact | only Perfect and better keep the combo, and a Great costs 5 life (a Boo's cost) | rest of the run; ×1.4 |
+| Glass | pact | only Perfect and better keep the combo, and a Great or a Good costs 5 life (a Boo's cost: a worse hit never costs less than a better one) | rest of the run; ×1.4 |
 | Vampire *(unlock)* | pact | Marvelous gives double life; a miss costs double | rest of the run; ×1.2 |
 | Hidden *(unlock)* | pact | notes vanish in the 40 % of the field nearest the receptors | next floor; ×1.2 for the run |
 | All In *(unlock)* | pact | the multiplier doubles; life drops to 30 if it is higher (never a heal); offered once per run | now |
@@ -338,7 +338,7 @@ Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "to
 
 | A | B | Result |
 |---|---|---|
-| Shield | Glass | a charge takes what Glass does to a Great: no 5 life lost, the combo goes on, the Great counts as a plain Great. The safe way to take a big multiplier |
+| Shield | Glass | a charge takes what Glass does to a Great or a Good: no 5 life lost, the combo goes on, the hit counts as a plain hit. The safe way to take a big multiplier |
 | No Regen | Vampire | Vampire's Marvelous becomes the only judgment that heals: high risk, high payoff |
 | Sudden | Overdrive | less reading time twice over; a floor that ends many runs |
 | Steady Hands | Glass | Steady Hands wins for its floor: a Great keeps the combo and costs nothing. Glass is back on the next floor |
@@ -349,7 +349,7 @@ Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "to
 
 **Meta progression.** Stars: one per floor cleared, three for the boss. Every 10 stars unlocks the next card (fixed order: Clean Sweep, Vampire, Hidden, All In). Beating the boss unlocks the next Ascension, up to 5.
 
-**Representative situations.** Floor 1, life 50, offered Shield / Overdrive / Second Wind: a cautious player takes Shield, a greedy one Overdrive. Floor 4 with No Regen taken on floor 2: life is 38 and only goes down until a card heals it; every boo and miss is permanent. Boss at ×2.18 (Glass, No Regen, Sudden) with two Shield charges: a full chart at R+1 where the first two Greats, boos or misses cost nothing and every Great after them costs 5 life; clearing it adds the boss's score, multiplied like every floor's.
+**Representative situations.** Floor 1, life 50, offered Shield / Overdrive / Second Wind: a cautious player takes Shield, a greedy one Overdrive. Floor 4 with No Regen taken on floor 2: life is 38 and only goes down until a card heals it; every boo and miss is permanent. Boss at ×2.18 (Glass, No Regen, Sudden) with two Shield charges: a full chart at R+1 where the first two Greats, Goods, boos or misses cost nothing and every Great or Good after them costs 5 life; clearing it adds the boss's score, multiplied like every floor's.
 
 **Feedback.** A floor map between floors: seven dots, current position, life bar, multiplier, active cards as small neon tiles with their charges. In play, the game's HUD plus shield pips and a multiplier badge. A death shows the floor, the card that hurt most (the last pact taken) and the stars earned.
 

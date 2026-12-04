@@ -247,11 +247,14 @@ describe('score rules (the arcade Run cards)', () => {
     expect(applyEvent(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), tap('great')).life).toBe(45);
   });
 
-  it('Glass leaves what the normal game breaks already as it is: Good, Boo, miss', () => {
+  it('under Glass a Good costs 5 like a Great (a worse hit never costs less than a better one); Boo and miss are as usual', () => {
     const glass = play(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), [tap('good'), tap('boo'), tap('miss')]);
     const plain = play(createScoreState(10, 0, 50), [tap('good'), tap('boo'), tap('miss')]);
-    expect(glass.life).toBe(plain.life);
+    expect(glass.life).toBe(plain.life - 5);
     expect(glass.combo).toBe(0);
+    const great = applyEvent(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), tap('great'));
+    const good = applyEvent(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), tap('good'));
+    expect(good.life).toBeLessThanOrEqual(great.life);
   });
 
   it('Glass with No Regen: the Great still costs 5, nothing heals', () => {
@@ -302,9 +305,11 @@ describe('score rules (the arcade Run cards)', () => {
     expect(s).toMatchObject({ combo: 0, shields: 0, life: 46.5 });
   });
 
-  it('Shield with Glass: a Good under Glass spends no charge', () => {
+  it('Shield with Glass: a charge takes a Good as it takes a Great (no life lost, the combo goes on); a plain Good spends none', () => {
     const s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect', shields: 1 }), [tap('marvelous'), tap('good')]);
-    expect(s).toMatchObject({ combo: 0, shields: 1, life: 51 });
+    expect(s).toMatchObject({ combo: 1, shields: 0, life: 51 });
+    const plain = play(createScoreState(10, 0, 50, { shields: 1 }), [tap('marvelous'), tap('good')]);
+    expect(plain).toMatchObject({ combo: 0, shields: 1, life: 51 });
   });
 
   it('Steady Hands beats Glass: its Great costs nothing, no charge is spent on a Great, a Good or a Boo', () => {

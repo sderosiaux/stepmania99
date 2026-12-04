@@ -27,8 +27,8 @@ export interface ScoreRules {
    */
   comboFrom?: Exclude<JudgmentGrade, 'miss'>;
   /**
-   * Shield charges at the start. A charge absorbs the next miss or boo, or a tap only the stricter
-   * `comboFrom` breaks (Glass's Great): no life lost, combo kept. A Good, a freeze NG and a mine are not absorbed.
+   * Shield charges at the start. A charge absorbs the next miss or boo, or a Great or Good the stricter
+   * `comboFrom` (Glass) makes cost life: no life lost, combo kept. A plain Good, a freeze NG and a mine are not absorbed.
    */
   shields?: number;
   /** No Regen: taps and freezes no longer give life (losses stay) */
@@ -111,15 +111,17 @@ export function applyEvent(s: ScoreState, e: JudgeEvent, canFail = true): ScoreS
     case 'tap': {
       const normal = JUDGMENT_MAINTAINS_COMBO[e.grade];
       const keeps = rules?.comboFrom ? GRADE_RANK[e.grade] <= GRADE_RANK[rules.comboFrom] : normal;
-      // Broken only by the stricter combo rule (Glass's Great)
-      const strict = normal && !keeps;
-      // A shield takes a miss, a boo, or what the stricter rule does to a hit
-      const shielded = !keeps && (s.shields ?? 0) > 0 && (e.grade === 'miss' || e.grade === 'boo' || strict);
+      // Under a stricter combo rule (Glass), every hit that breaks the combo hurts at least like a Boo:
+      // a Great and a Good both cost 5, or a worse hit would cost less than a better one
+      const stricter = rules?.comboFrom !== undefined && GRADE_RANK[rules.comboFrom] < GRADE_RANK.great;
+      const glassHit = stricter && !keeps && (e.grade === 'great' || e.grade === 'good');
+      // A shield takes a miss, a boo, or what Glass does to a Great or a Good
+      const shielded = !keeps && (s.shields ?? 0) > 0 && (e.grade === 'miss' || e.grade === 'boo' || glassHit);
       const combo = keeps ? s.combo + 1 : shielded ? s.combo + (normal ? 1 : 0) : 0;
       // A tap the rules keep never costs life (Steady Hands), a shielded one neither (a shielded Great
-      // under Glass is a plain Great again); one only the stricter rule breaks costs a Boo's life
+      // under Glass is a plain Great again)
       const own = lifeDelta(e.grade, rules);
-      const delta = keeps || shielded ? Math.max(0, own) : strict ? LIFE_DELTA.boo : own;
+      const delta = keeps || shielded ? Math.max(0, own) : glassHit ? Math.min(own, LIFE_DELTA.boo) : own;
       next = {
         ...s,
         counts: { ...s.counts, [e.grade]: s.counts[e.grade] + 1 },
