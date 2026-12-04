@@ -16,16 +16,33 @@ import type { TimingData } from '../../core/timing-data';
 //
 // A track is generated from a seeded random, so every attempt at a track meets
 // the same rows: a track is something to learn, not a lottery.
+//
+// Gaps are kept in beats and in ms together: the field scrolls in song time,
+// and old gimmick charts fake warps with huge BPMs that fit many beats in a
+// few ms, so a rule in beats alone lets two objects land on the same frame.
 // ============================================================================
 
 export const LIVES = 3;
 /** A move into a gem's column this close before it lands is a sharp catch */
 export const SHARP_MS = 50;
-/** A wall never arrives less than an eighth note after the previous object of its half */
-export const MIN_WALL_GAP_BEATS = 0.5;
+/**
+ * The minimum gap around a wall, in its half: it never arrives less than this after the previous
+ * object, and no gem lands in its column less than this after its end. An eighth note...
+ */
+export const MIN_GAP_BEATS = 0.5;
+/** ...and never less than this in song time */
+export const MIN_GAP_MS = 120;
 export const BEATS_PER_BAR = 4;
-/** A Swap lasts this many bars; the track plays as many bars unswapped before the first and between two */
+/** A Swap is planned for this many bars; the track plays as many bars unswapped before the first and between two */
 export const SWAP_BARS = 8;
+/** No orb has to move this close to a Swap edge, on either side: a beat... */
+export const SWAP_QUIET_BEATS = 1;
+/** ...and never less than this in song time */
+export const SWAP_QUIET_MS = 250;
+/** A Swap's end moves at most this far from SWAP_BARS bars after its start to find a quiet beat */
+export const SWAP_SHIFT_BARS = 4;
+/** A Swap's start leaves at least this much plain play after the previous one (or the first bar) */
+export const MIN_PLAIN_BARS = 2;
 /** Where the orbs start: the outer columns */
 export const START_COLUMNS: readonly [number, number] = [0, 3];
 /** A half holding less than this share of a chart's notes is its empty half */
@@ -108,6 +125,10 @@ function rows(notes: readonly Note[]): Note[][] {
 
 const pickOne = <T>(items: readonly T[], random: () => number): T => items[Math.min(items.length - 1, Math.floor(random() * items.length))]!;
 
+/** `later` comes at least the minimum gap after `earlier`, in beats and in ms */
+const gapOk = (earlier: { beat: number; time: number }, later: { beat: number; time: number }): boolean =>
+  later.beat - earlier.beat >= MIN_GAP_BEATS - 1e-6 && later.time - earlier.time >= MIN_GAP_MS - 1e-6;
+
 /**
  * A chart becomes a track. A note in lane c is a gem in column c (one per half and row: an orb
  * is in one column at a time). From track 4, a row gets a wall with the stage's chance: in the
@@ -117,6 +138,10 @@ const pickOne = <T>(items: readonly T[], random: () => number): T => items[Math.
  * charts every row is a place for one, and two draws a row made walls the rule, not a rule. From track 7, holds
  * become long walls in their own column. A wall that would break the solvability rules is not
  * drawn; a hold that can't be a long wall stays a gem at its head.
+ *
+ * The gap after a wall looks ahead at the chart, not at the gems: which note of a later row
+ * becomes its half's gem is drawn later, and every gem in column c is a note of lane c. So a wall
+ * is not drawn when any note of its lane lands less than the minimum gap after its end.
  */
 export function generateTrack(chart: Pick<Chart, 'notes'>, number: number, timing: Pick<TimingData, 'beatToTime'>, random: () => number): SplitTrack {
   const rules = STAGE_RULES[stageOf(number)];
@@ -124,16 +149,31 @@ export function generateTrack(chart: Pick<Chart, 'notes'>, number: number, timin
   const perHalf = [0, 0];
   for (const n of playable) perHalf[halfOf(n.lane)]!++;
   const emptyHalf = [0, 1].map((h) => playable.length > 0 && perHalf[h]! / playable.length < EMPTY_HALF_SHARE);
+  /** Each lane's notes by beat: what may become a gem in that column */
+  const lanes: Note[][] = [[], [], [], []];
+  for (const n of playable) lanes[n.lane]?.push(n);
+  for (const l of lanes) l.sort((a, b) => a.beat - b.beat);
+  /** A note of `lane` lands after `end` (a later row) but less than the minimum gap after it */
+  const noteSoonAfter = (lane: number, end: { beat: number; time: number }): boolean => {
+    const notes = lanes[lane]!;
+    // Beat and time both grow along a lane: the first note after `end` is the closest
+    const next = notes[firstBeatAtOrAfter(notes, end.beat + 1e-6)];
+    return next !== undefined && !gapOk(end, next);
+  };
 
   const objects: Omit<SplitObject, 'id'>[] = [];
-  /** End (beat) of the latest object of each half */
-  const lastEnd = [-Infinity, -Infinity];
+  /** End of the latest object of each half */
+  const lastEnd = [
+    { beat: -Infinity, time: -Infinity },
+    { beat: -Infinity, time: -Infinity },
+  ];
   /** A long wall in progress in each half: its column and end */
   const longWall: ({ column: number; endBeat: number } | null)[] = [null, null];
 
   for (const row of rows(playable)) {
     const beat = row[0]!.beat;
     const time = row[0]!.time;
+    const at = { beat, time };
     for (const h of [0, 1]) {
       const lw = longWall[h];
       if (lw && lw.endBeat < beat) longWall[h] = null;
@@ -153,12 +193,11 @@ export function generateTrack(chart: Pick<Chart, 'notes'>, number: number, timin
     for (const h of [0, 1]) {
       const { gem, hold } = plan[h]!;
       const busy = longWall[h];
-      const gap = beat - lastEnd[h]! >= MIN_WALL_GAP_BEATS - 1e-9;
-      const wallFree = gap && !busy;
+      const wallFree = gapOk(lastEnd[h]!, at) && !busy;
       // A gem under a long wall of its own column can't be caught: not drawn
       let gemColumn = gem && !(busy && busy.column === gem.lane) ? gem.lane : null;
       if (hold) {
-        if (wallFree) {
+        if (wallFree && !noteSoonAfter(hold.lane, { beat: hold.endBeat!, time: hold.endTime! })) {
           placed[h]!.push({ kind: 'wall', column: hold.lane, time, beat, endTime: hold.endTime!, endBeat: hold.endBeat! });
           longWall[h] = { column: hold.lane, endBeat: hold.endBeat! };
         } else if (gemColumn === null && !(busy && busy.column === hold.lane)) gemColumn = hold.lane;
@@ -170,11 +209,11 @@ export function generateTrack(chart: Pick<Chart, 'notes'>, number: number, timin
       const slots: { h: number; column: number; weight: number }[] = [];
       for (const h of [0, 1]) {
         if (placed[h]!.some((o) => o?.kind === 'wall')) continue;
-        if (beat - lastEnd[h]! < MIN_WALL_GAP_BEATS - 1e-9 || longWall[h]) continue;
+        if (!gapOk(lastEnd[h]!, at) || longWall[h]) continue;
         const mine = placed[h]!.find((o) => o?.kind === 'gem');
         const theirs = placed[1 - h]!.find((o) => o?.kind === 'gem');
         const column = mine ? mine.column ^ 1 : theirs ? 3 - theirs.column : null;
-        if (column !== null) slots.push({ h, column, weight: emptyHalf[h] ? EMPTY_HALF_BOOST : 1 });
+        if (column !== null && !noteSoonAfter(column, at)) slots.push({ h, column, weight: emptyHalf[h] ? EMPTY_HALF_BOOST : 1 });
       }
       if (slots.length && random() < rules.walls) {
         let pick = random() * slots.reduce((sum, x) => sum + x.weight, 0);
@@ -186,7 +225,8 @@ export function generateTrack(chart: Pick<Chart, 'notes'>, number: number, timin
       for (const o of placed[h]!) {
         if (!o) continue;
         objects.push(o);
-        lastEnd[h] = Math.max(lastEnd[h]!, o.endBeat ?? o.beat);
+        const end = lastEnd[h]!;
+        lastEnd[h] = { beat: Math.max(end.beat, o.endBeat ?? o.beat), time: Math.max(end.time, o.endTime ?? o.time) };
       }
     }
   }
@@ -197,18 +237,118 @@ export function generateTrack(chart: Pick<Chart, 'notes'>, number: number, timin
 }
 
 /**
- * Swap windows: the track plays SWAP_BARS bars as usual from the bar of its first object, then
- * SWAP_BARS bars swapped, and so on. Only windows that start before the last object are kept.
+ * Where an orb has to move: in its half, after the end of one object and before the arrival of
+ * the next one that needs the other column (a gem in it, or a wall in the orb's column). An orb
+ * starts in its START_COLUMNS column, so a first object elsewhere needs a move from the start.
+ * Sorted by start.
+ */
+export interface MoveSpan {
+  half: number;
+  fromBeat: number;
+  toBeat: number;
+  /** Song ms */
+  from: number;
+  to: number;
+}
+
+export function moveSpans(objects: readonly SplitObject[]): MoveSpan[] {
+  const out: MoveSpan[] = [];
+  const byTime = [...objects].sort((a, b) => a.time - b.time || a.beat - b.beat);
+  for (const h of [0, 1]) {
+    let column: number = START_COLUMNS[h as 0 | 1];
+    let endBeat = -Infinity;
+    let end = -Infinity;
+    for (const o of byTime) {
+      if (halfOf(o.column) !== h) continue;
+      // Two columns a half: a wall leaves the orb one place, as a gem does
+      const want = o.kind === 'gem' ? o.column : o.column ^ 1;
+      if (want !== column) out.push({ half: h, fromBeat: endBeat, toBeat: o.beat, from: end, to: o.time });
+      column = want;
+      endBeat = Math.max(endBeat, endBeatOf(o));
+      end = Math.max(end, endTimeOf(o));
+    }
+  }
+  return out.sort((a, b) => a.fromBeat - b.fromBeat || a.from - b.from);
+}
+
+/** A move span reaches into the quiet zone around a Swap edge (at `beat`, `time` ms) */
+const nearEdge = (s: MoveSpan, beat: number, time: number): boolean =>
+  (s.fromBeat < beat + SWAP_QUIET_BEATS - 1e-6 && s.toBeat > beat - SWAP_QUIET_BEATS + 1e-6) || (s.from < time + SWAP_QUIET_MS - 1e-6 && s.to > time - SWAP_QUIET_MS + 1e-6);
+
+/** Whether a beat is quiet: spans sorted by start, with the running maximum of their ends (tracks run to thousands of spans) */
+function quietTest(spans: readonly MoveSpan[], timing: Pick<TimingData, 'beatToTime'>): (beat: number) => boolean {
+  const index = (key: (s: MoveSpan) => number, end: (s: MoveSpan) => number) => {
+    const sorted = [...spans].sort((a, b) => key(a) - key(b));
+    const starts = sorted.map(key);
+    let max = -Infinity;
+    const ends = sorted.map((s) => (max = Math.max(max, end(s))));
+    /** Some span starts before `before` and ends after `after` */
+    return (before: number, after: number): boolean => {
+      let lo = 0;
+      let hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid]! < before) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo > 0 && ends[lo - 1]! > after;
+    };
+  };
+  const inBeats = index((s) => s.fromBeat, (s) => s.toBeat);
+  const inMs = index((s) => s.from, (s) => s.to);
+  return (beat) => {
+    const time = timing.beatToTime(beat);
+    return !inBeats(beat + SWAP_QUIET_BEATS - 1e-6, beat - SWAP_QUIET_BEATS + 1e-6) && !inMs(time + SWAP_QUIET_MS - 1e-6, time - SWAP_QUIET_MS + 1e-6);
+  };
+}
+
+/**
+ * Swap windows. The plan: SWAP_BARS bars as usual from the bar of the first object, then SWAP_BARS
+ * bars swapped, SWAP_BARS as usual, and so on. A gem that lands just after an edge is already
+ * drawn in the new key's color while a press before the edge still moves the old orb, so each
+ * edge goes on a quiet whole beat, where neither orb has to move within SWAP_QUIET_BEATS (and
+ * SWAP_QUIET_MS) on either side:
+ *   - the start: the quiet beat nearest the planned one (the later one on a tie), before the last
+ *     object, at least MIN_PLAIN_BARS after the previous window (or the first bar), and with a
+ *     quiet end;
+ *   - the end: the quiet beat nearest SWAP_BARS bars after the start, at most SWAP_SHIFT_BARS away.
+ * The next window is planned SWAP_BARS bars after this one's end. Where no quiet start is left,
+ * the track has no more windows: a dense chart gets fewer Swaps, never an unfair one.
  */
 export function swapWindows(objects: readonly SplitObject[], timing: Pick<TimingData, 'beatToTime'>): SwapWindow[] {
   const first = objects[0];
   if (!first) return [];
   const last = Math.max(...objects.map(endBeatOf));
   const bar = BEATS_PER_BAR;
+  const quiet = quietTest(moveSpans(objects), timing);
+  /** Whole beats from `target` outward, the later one first on a tie */
+  function* around(target: number, reach: number): Generator<number> {
+    yield target;
+    for (let d = 1; d <= reach; d++) yield* [target + d, target - d];
+  }
+  const endFor = (fromBeat: number): number | null => {
+    for (const beat of around(fromBeat + SWAP_BARS * bar, SWAP_SHIFT_BARS * bar)) if (quiet(beat)) return beat;
+    return null;
+  };
   const out: SwapWindow[] = [];
-  for (let fromBeat = (Math.floor(first.beat / bar) + SWAP_BARS) * bar; fromBeat < last; fromBeat += 2 * SWAP_BARS * bar) {
-    const toBeat = fromBeat + SWAP_BARS * bar;
-    out.push({ fromBeat, toBeat, from: timing.beatToTime(fromBeat), to: timing.beatToTime(toBeat) });
+  const firstBar = Math.floor(first.beat / bar) * bar;
+  let planned = firstBar + SWAP_BARS * bar;
+  let lo = firstBar + MIN_PLAIN_BARS * bar;
+  /** A window starts before the last object */
+  const hi = Math.ceil(last) - 1;
+  while (planned <= hi) {
+    let found: SwapWindow | null = null;
+    for (const fromBeat of around(planned, Math.max(hi - planned, planned - lo))) {
+      if (fromBeat < lo || fromBeat > hi || !quiet(fromBeat)) continue;
+      const toBeat = endFor(fromBeat);
+      if (toBeat === null) continue;
+      found = { fromBeat, toBeat, from: timing.beatToTime(fromBeat), to: timing.beatToTime(toBeat) };
+      break;
+    }
+    if (!found) break;
+    out.push(found);
+    lo = found.toBeat + MIN_PLAIN_BARS * bar;
+    planned = found.toBeat + SWAP_BARS * bar;
   }
   return out;
 }
@@ -218,45 +358,63 @@ export function swapWindows(objects: readonly SplitObject[], timing: Pick<Timing
 // ----------------------------------------------------------------------------
 
 /**
- * Every way a track could break the rules, empty when it is sound: in one half, a wall and a gem
+ * Every way a track could break the rules, empty when it is sound. In one half: a wall and a gem
  * never share a column at the same time (a long wall covers its whole length), two walls never
- * overlap (both columns closed), a row holds one gem at most, and a wall never arrives less than
- * an eighth note after the end of the previous object of its half.
+ * overlap (both columns closed), a row holds one gem at most, a wall never arrives less than the
+ * minimum gap (MIN_GAP_BEATS and MIN_GAP_MS) after the end of the previous object, and no gem
+ * lands in a wall's column less than that after the wall's end. And no orb has to move in the
+ * quiet zone around a Swap edge. Gaps are checked in ms as well as in beats: the field scrolls
+ * in time, and a BPM gimmick can put many beats in a few ms.
  */
-export function violations(track: Pick<SplitTrack, 'objects'>): string[] {
+export function violations(track: Pick<SplitTrack, 'objects' | 'swaps'>): string[] {
   const out: string[] = [];
+  const at = (o: SplitObject) => `beat ${+o.beat.toFixed(3)}, ${+o.time.toFixed(1)} ms, column ${o.column + 1}`;
   for (const h of [0, 1]) {
     const objs = track.objects.filter((o) => halfOf(o.column) === h).sort((a, b) => a.beat - b.beat);
     const walls = objs.filter((o) => o.kind === 'wall');
     const gems = objs.filter((o) => o.kind === 'gem');
-    const at = (o: SplitObject) => `beat ${o.beat}, column ${o.column + 1}`;
     for (let i = 1; i < gems.length; i++) if (Math.abs(gems[i]!.beat - gems[i - 1]!.beat) < 1e-6) out.push(`two gems on one row (${at(gems[i]!)})`);
-    // Sweeps in beat order: tracks run to thousands of objects
+    // Sweeps in beat order (time grows with the beat): tracks run to thousands of objects
     let wallsEnd = -Infinity;
     for (const w of walls) {
       if (w.beat <= wallsEnd + 1e-6) out.push(`walls overlap (${at(w)})`);
       wallsEnd = Math.max(wallsEnd, endBeatOf(w));
-      for (let i = firstBeatAtOrAfter(gems, w.beat - 1e-6); i < gems.length && gems[i]!.beat <= endBeatOf(w) + 1e-6; i++) {
-        if (gems[i]!.column === w.column) out.push(`gem under a wall (${at(gems[i]!)})`);
+      const end = { beat: endBeatOf(w), time: endTimeOf(w) };
+      for (let i = firstBeatAtOrAfter(gems, w.beat - 1e-6); i < gems.length && !gapOk(end, gems[i]!); i++) {
+        const g = gems[i]!;
+        if (g.column !== w.column) continue;
+        if (g.beat <= end.beat + 1e-6) out.push(`gem under a wall (${at(g)})`);
+        else out.push(`gem less than the minimum gap after a wall in its column (${at(g)}, ${+(g.time - end.time).toFixed(1)} ms after it)`);
       }
     }
     /** End of every object on an earlier row */
-    let prev = -Infinity;
+    let prev = { beat: -Infinity, time: -Infinity };
     for (let i = 0; i < objs.length; ) {
       let j = i;
       while (j < objs.length && objs[j]!.beat - objs[i]!.beat < 1e-6) j++;
       for (let k = i; k < j; k++) {
         const o = objs[k]!;
-        if (o.kind === 'wall' && o.beat - prev < MIN_WALL_GAP_BEATS - 1e-6) out.push(`wall less than an eighth after the previous object (${at(o)})`);
+        if (o.kind === 'wall' && !gapOk(prev, o)) out.push(`wall less than the minimum gap after the previous object (${at(o)}, ${+(o.time - prev.time).toFixed(1)} ms after it)`);
       }
-      for (let k = i; k < j; k++) prev = Math.max(prev, endBeatOf(objs[k]!));
+      for (let k = i; k < j; k++) prev = { beat: Math.max(prev.beat, endBeatOf(objs[k]!)), time: Math.max(prev.time, endTimeOf(objs[k]!)) };
       i = j;
+    }
+  }
+  const spans = moveSpans(track.objects);
+  for (const w of track.swaps) {
+    for (const [beat, time] of [
+      [w.fromBeat, w.from],
+      [w.toBeat, w.to],
+    ] as const) {
+      for (const s of spans) {
+        if (nearEdge(s, beat, time)) out.push(`a move needed near the Swap edge at beat ${beat} (half ${s.half + 1}, between beats ${+s.fromBeat.toFixed(3)} and ${+s.toBeat.toFixed(3)})`);
+      }
     }
   }
   return out;
 }
 
-function firstBeatAtOrAfter(objs: readonly SplitObject[], beat: number): number {
+function firstBeatAtOrAfter(objs: readonly { beat: number }[], beat: number): number {
   let lo = 0;
   let hi = objs.length;
   while (lo < hi) {
@@ -336,13 +494,17 @@ export interface SplitTally {
 interface Move {
   t: number;
   column: number;
+  /** Handled after its instant was settled, so placed later than pressed: never a sharp catch */
+  late: boolean;
 }
 
 /**
  * One attempt at a track. `press` with each key press's song time, oldest first; `advance` with
  * the song time up to which arrivals are settled (the caller keeps a grace behind the clock, so a
  * press dispatched just before a frame still counts). An object is settled on where its orb is
- * at the instant it reaches the line: a move at that very instant counts as in place.
+ * at the instant it reaches the line: a move at that very instant counts as in place. A press
+ * handled after its instant was settled moves the orb from the settled instant on, and is never
+ * a sharp catch: it is not where the player put it.
  */
 export class SplitRun {
   lives = LIVES;
@@ -353,7 +515,7 @@ export class SplitRun {
   private next = 0;
   /** Long walls whose head has passed the line, checked up to `checked` */
   private active: { wall: SplitObject; checked: number }[] = [];
-  private readonly moves: [Move[], Move[]] = [[{ t: -Infinity, column: START_COLUMNS[0] }], [{ t: -Infinity, column: START_COLUMNS[1] }]];
+  private readonly moves: [Move[], Move[]] = [[{ t: -Infinity, column: START_COLUMNS[0], late: false }], [{ t: -Infinity, column: START_COLUMNS[1], late: false }]];
   private settled = -Infinity;
 
   constructor(readonly track: SplitTrack) {
@@ -383,7 +545,8 @@ export class SplitRun {
     const last = list.at(-1)!;
     if (last.column === column) return { orb, column, moved: false };
     // A press processed after its arrivals were settled moves the orb from then on, never in the past
-    list.push({ t: Math.max(t, this.settled, last.t), column });
+    const at = Math.max(t, this.settled, last.t);
+    list.push({ t: at, column, late: at > t });
     return { orb, column, moved: true };
   }
 
@@ -405,7 +568,7 @@ export class SplitRun {
       const m = this.moveAt(orb, o.time);
       if (o.kind === 'gem') {
         if (m.column === o.column) {
-          const sharp = m.t >= o.time - SHARP_MS;
+          const sharp = !m.late && m.t >= o.time - SHARP_MS;
           this.gems++;
           if (sharp) this.sharp++;
           out.push({ type: 'catch', object: o, sharp });
@@ -419,12 +582,17 @@ export class SplitRun {
     return out;
   }
 
-  /** Long walls in progress: an orb moved into one before its end is hit */
+  /**
+   * Long walls in progress: an orb moved into one before its end is hit. A press handled late is
+   * placed at the instant already checked, not after it: the orb's column there counts too.
+   */
   private checkLong(upTo: number, out: SplitEvent[]): void {
     for (const a of [...this.active]) {
       if (this.over) return;
       const end = Math.min(upTo, a.wall.endTime!);
-      const into = this.moves[halfOf(a.wall.column) as 0 | 1].find((m) => m.t > a.checked && m.t <= end && m.column === a.wall.column);
+      const orb = halfOf(a.wall.column);
+      const into =
+        this.moveAt(orb, a.checked).column === a.wall.column ? { t: a.checked } : this.moves[orb as 0 | 1].find((m) => m.t > a.checked && m.t <= end && m.column === a.wall.column);
       if (into) {
         this.active.splice(this.active.indexOf(a), 1);
         this.hit(a.wall, into.t, out);
@@ -455,9 +623,12 @@ export const STAR_GEMS = 0.9;
  */
 export function starsFor(finished: boolean, t: Pick<SplitTally, 'gems' | 'total' | 'hits'>): number {
   if (!finished) return 0;
-  const enough = t.total === 0 || t.gems / t.total >= STAR_GEMS - 1e-9;
+  const enough = enoughGems(t);
   return 1 + (enough ? 1 : 0) + (enough && t.hits === 0 ? 1 : 0);
 }
+
+/** The share of gems the second star asks for */
+export const enoughGems = (t: Pick<SplitTally, 'gems' | 'total'>): boolean => t.total === 0 || t.gems / t.total >= STAR_GEMS - 1e-9;
 
 // ----------------------------------------------------------------------------
 // Seeded random: a track's walls are the same on every attempt

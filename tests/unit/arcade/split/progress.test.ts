@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  chartOfSlot,
   chartPool,
   isBetter,
   nextLevel,
@@ -7,6 +8,7 @@ import {
   parseLadder,
   parseSplitAttempt,
   pickChart,
+  sameSlot,
   splitLadder,
   splitRuns,
   syncLadder,
@@ -37,7 +39,8 @@ const entry = (id: string, charts: [Difficulty, number, number][]): SongEntry =>
 });
 
 const first = () => 0;
-const cleared = (t: LadderTrack, stars = 1): LadderTrack => ({ ...t, best: { stars, gems: 10, total: 10, sharp: 0 } });
+/** A best the game can make: 1 star under 90 % of the gems, 2 or 3 at 90 % or more */
+const cleared = (t: LadderTrack, stars = 1): LadderTrack => ({ ...t, best: { stars, gems: stars >= 2 ? 10 : 5, total: 10, sharp: 0 } });
 
 describe('the pool of charts', () => {
   it('every chart with steps and a level, from every song', () => {
@@ -116,6 +119,25 @@ describe('the ladder', () => {
     const l: SplitLadder = { tracks: [cleared({ level: 1, songId: 'x', difficulty: 'Easy', best: null })] };
     expect(syncLadder(l, [], first)).toBe(l);
   });
+
+  it('a song with two charts of one difficulty (an Edit reads as Medium): a track is its song, difficulty and level', () => {
+    const dual = chartPool([entry('dual', [['Medium', 5, 80], ['Medium', 12, 400]]), entry('other', [['Hard', 9, 200]])]);
+    expect(dual.filter((c) => c.songId === 'dual').map((c) => c.level)).toEqual([5, 12]);
+    // The level-12 track stays on the level-12 chart
+    const kept: SplitLadder = { tracks: [cleared({ level: 12, songId: 'dual', difficulty: 'Medium', best: null }, 2)] };
+    expect(syncLadder(kept, dual, first).tracks[0]).toBe(kept.tracks[0]);
+    // A level the song no longer has is another chart, the best kept
+    const gone: SplitLadder = { tracks: [cleared({ level: 9, songId: 'dual', difficulty: 'Medium', best: null }, 2)] };
+    expect(syncLadder(gone, dual, first).tracks[0]).toMatchObject({ level: 9, songId: 'other', difficulty: 'Hard', best: { stars: 2 } });
+    // The chart played is the one of the track's level, not the first of its difficulty
+    const charts = [
+      { difficulty: 'Medium' as Difficulty, level: 5, id: 'a' },
+      { difficulty: 'Medium' as Difficulty, level: 12, id: 'b' },
+    ];
+    expect(chartOfSlot(charts, { songId: 'dual', difficulty: 'Medium', level: 12 })?.id).toBe('b');
+    expect(chartOfSlot(charts, { songId: 'dual', difficulty: 'Medium', level: 7 })).toBeUndefined();
+    expect(sameSlot({ songId: 's', difficulty: 'Medium', level: 5 }, { songId: 's', difficulty: 'Medium', level: 12 })).toBe(false);
+  });
 });
 
 describe('saved data', () => {
@@ -129,7 +151,7 @@ describe('saved data', () => {
     gems: 40,
     total: 42,
     sharp: 5,
-    hits: 0,
+    hits: 1,
     finished: true,
     source: 'keyboard',
     ...over,
@@ -168,6 +190,31 @@ describe('saved data', () => {
     expect(splitRuns.all().map((a) => a.date)).toEqual([5, 6]);
   });
 
+  it('attempts the game can’t produce are dropped: the stars must add up, the lives too', () => {
+    const impossible: unknown[] = [
+      // 2 stars under 90 % of the gems
+      attempt(1, { stars: 2, gems: 30, total: 42 }),
+      // 3 stars with a wall hit
+      attempt(1, { stars: 3, gems: 42, total: 42, hits: 1 }),
+      // Finished with no life left
+      attempt(1, { hits: 3 }),
+      // Out of lives with a life left: leaving a track is not saved
+      attempt(1, { stars: 0, finished: false, hits: 2 }),
+      // 1 star at 90 % of the gems, 2 without a wall hit: both are worth more
+      attempt(1, { stars: 1 }),
+      attempt(1, { stars: 2, hits: 0 }),
+    ];
+    for (const b of impossible) expect(parseSplitAttempt(b)).toBeNull();
+    const possible = [
+      attempt(1, { stars: 3, gems: 42, total: 42, sharp: 9, hits: 0 }),
+      attempt(1, { stars: 1, gems: 10, total: 42, hits: 2 }),
+      attempt(1, { stars: 0, gems: 41, total: 42, hits: 3, finished: false }),
+      // No gem at all: the gems ask for nothing
+      attempt(1, { stars: 3, gems: 0, total: 0, sharp: 0, hits: 0 }),
+    ];
+    for (const a of possible) expect(parseSplitAttempt(a)).toEqual(a);
+  });
+
   it('the ladder round-trips; anything malformed reads as a fresh ladder', () => {
     expect(splitLadder.get()).toEqual({ tracks: [] });
     const l: SplitLadder = {
@@ -184,6 +231,9 @@ describe('saved data', () => {
       { tracks: [{ ...l.tracks[0], difficulty: 'Hardest' }] },
       { tracks: [{ ...l.tracks[0], best: { stars: 1, gems: 5, total: 4, sharp: 0 } }] },
       { tracks: [{ ...l.tracks[0], best: 'three' }] },
+      // Bests the game can't make: 2 stars at half the gems, 1 star with all of them
+      { tracks: [{ ...l.tracks[0], best: { stars: 2, gems: 5, total: 10, sharp: 0 } }] },
+      { tracks: [{ ...l.tracks[0], best: { stars: 1, gems: 10, total: 10, sharp: 0 } }] },
       // A track not cleared before the last one: not a ladder this game builds
       { tracks: [l.tracks[1], l.tracks[0]] },
     ];

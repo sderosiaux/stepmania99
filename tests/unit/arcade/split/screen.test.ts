@@ -147,8 +147,13 @@ describe('Split screen', () => {
     screen.show();
   }
 
+  /** jsdom's document has no focus until an element takes it: a player's window has it */
+  let focused = true;
+
   beforeEach(() => {
     localStorage.clear();
+    focused = true;
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
     vi.stubGlobal('requestAnimationFrame', () => 1);
     vi.stubGlobal('cancelAnimationFrame', () => {});
     vi.clearAllMocks();
@@ -166,6 +171,7 @@ describe('Split screen', () => {
     screen.close();
     parent.remove();
     vi.unstubAllGlobals();
+    vi.mocked(document.hasFocus).mockRestore();
   });
 
   it('opens on track 1, the lowest level of the library, with its rule; the history says what it will show', () => {
@@ -291,10 +297,46 @@ describe('Split screen', () => {
 
   it('losing focus pauses', async () => {
     await startTrack();
-    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    focused = false;
     window.dispatchEvent(new Event('blur'));
-    focus.mockRestore();
     expect(screen.state).toBe('paused');
+  });
+
+  it('a track that starts in a window shown but not focused starts paused, then resumes on Enter', async () => {
+    focused = false;
+    key('Enter');
+    await vi.waitFor(() => expect(screen.state).toBe('paused'));
+    expect(audio.pause).toHaveBeenCalled();
+    expect(parent.querySelector('.split')!.classList.contains('paused')).toBe(true);
+    // The clock waits at the lead-in: the gem on beat 0, under the left orb, has not landed 5 s later
+    const at = songAt(clock.perf);
+    tick(5000);
+    expect(songAt(clock.perf)).toBe(at);
+    expect(screen.run!.gems).toBe(0);
+    focused = true;
+    key('Enter');
+    expect(screen.state).toBe('resuming');
+  });
+
+  it('a song with two charts of one difficulty plays the chart of the track’s level, and saves that level', async () => {
+    // An Edit reads as Medium: level 5 (← only) and level 12 (← → jumps) share the difficulty
+    const easyBars = Array.from({ length: 8 }, () => measure(4, () => '1000'));
+    const hardBars = Array.from({ length: 8 }, () => measure(4, () => '1001'));
+    lib.entries = [entry('dual', [['Medium', 5], ['Medium', 12]])];
+    lib.songs.set('dual', songOf(sm(easyBars, { difficulty: 'Medium', level: 5, more: [{ measures: hardBars, difficulty: 'Edit', level: 12 }] }), 'dual'));
+    expect(lib.songs.get('dual')!.charts.map((c) => [c.difficulty, c.level])).toEqual([
+      ['Medium', 5],
+      ['Medium', 12],
+    ]);
+    splitLadder.set({ tracks: [{ level: 5, songId: 'dual', difficulty: 'Medium', best: { stars: 3, gems: 32, total: 32, sharp: 0 } }, { level: 12, songId: 'dual', difficulty: 'Medium', best: null }] });
+    screen.close();
+    open();
+    expect(text('.arc-option b')).toBe('2');
+    expect(text('.split-pick-song small')).toBe('Medium 12');
+    const track = await startTrack();
+    expect(track.objects.filter((o) => o.kind === 'gem')).toHaveLength(64);
+    playOut(perfectPresses(track), (s) => s.state === 'card');
+    expect(splitRuns.all()[0]).toMatchObject({ track: 2, level: 12, difficulty: 'Medium', total: 64 });
   });
 
   it('on the card ← → pick an unlocked track, ↑ plays it after the card’s first second', async () => {
@@ -328,6 +370,9 @@ describe('Split screen', () => {
 
   it('track 10: Swap announced by a rising tone a bar ahead, then ← moves the right orb', async () => {
     lib = library(24);
+    // Both hands busy, but for ← → jumps over bars 7-8 and 15-16: the planned edges (bars 8 and 16) are quiet
+    const lulls = Array.from({ length: 24 }, (_, bar) => measure(4, (i) => ([7, 8, 15, 16].includes(bar) ? '1001' : ['1000', '0001', '0100', '0010'][i]!)));
+    lib.songs.set('s10', songOf(sm(lulls, { difficulty: DIFFS[0]!, level: 10 }), 's10'));
     splitLadder.set({ tracks: [...LEVELS.slice(0, 9).map(cleared), { ...cleared(10), best: null }] });
     screen.close();
     open();
