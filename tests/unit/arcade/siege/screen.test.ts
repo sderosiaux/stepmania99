@@ -39,6 +39,7 @@ vi.mock('../../../../src/audio', () => ({
 
 import { audio } from '../../../../src/audio';
 import { SiegeScreen, type SiegeInput, type SiegeStage } from '../../../../src/arcade/siege/screen';
+import { SiegeArena } from '../../../../src/arcade/siege/arena';
 import { siegeAttempts, type SiegeAttempt } from '../../../../src/arcade/siege/rules';
 import { siege } from '../../../../src/arcade/siege';
 import type { SongEntry } from '../../../../src/core/manifest';
@@ -166,10 +167,15 @@ describe('Siege screen', () => {
     expect(screen.state).toBe('play');
   };
   let stage: SiegeStage;
+  /** What document.hasFocus() says (jsdom says false until an element is focused) */
+  let focused: boolean;
+  let focusSpy: { mockRestore: () => void };
 
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    focused = true;
+    focusSpy = vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
     vi.stubGlobal('requestAnimationFrame', () => 1);
     vi.stubGlobal('cancelAnimationFrame', () => {});
     clock.perf = 1000;
@@ -201,6 +207,7 @@ describe('Siege screen', () => {
     screen.close();
     parent.remove();
     vi.unstubAllGlobals();
+    focusSpy.mockRestore();
   });
 
   it('opens on the intro card: three songs from the rank band, an empty history that says what it will show', () => {
@@ -363,17 +370,17 @@ describe('Siege screen', () => {
     open();
     await play();
     runTo(perfAt(3000));
-    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    focused = false;
     window.dispatchEvent(new Event('blur'));
     expect(screen.state).toBe('paused');
-    focus.mockRestore();
+    focused = true;
     key('Enter');
     runTo(clock.perf + 1600);
     for (const n of notes.slice(0, 10)) hit(n);
     expect(screen.state).toBe('levelup');
-    const blur = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    focused = false;
     window.dispatchEvent(new Event('blur'));
-    blur.mockRestore();
+    focused = true;
     expect(screen.state).toBe('paused');
     key('Enter');
     expect(screen.state).toBe('levelup');
@@ -474,6 +481,194 @@ describe('Siege screen', () => {
     key('Escape');
     expect(onClose).not.toHaveBeenCalled();
     screen.close();
+  });
+
+  it('a frame that throws does not end the frame loop', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    open();
+    expect(frames).toHaveLength(1);
+    (stage.render as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    expect(() => frames[0]!(clock.perf + 16)).toThrow('boom');
+    expect(frames).toHaveLength(2);
+    frames[1]!(clock.perf + 32);
+    expect(frames).toHaveLength(3);
+    // Closed: the loop ends there
+    screen.close();
+    frames[2]!(clock.perf + 48);
+    expect(frames).toHaveLength(3);
+  });
+
+  it('storage refusing the attempt: the results still show, and say it was not saved', async () => {
+    const notes = [note(0, 4000)];
+    charts.set('a', notes);
+    library = [entry('a')];
+    open();
+    await play();
+    hit(notes[0]!);
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      runTo(perfAt(4000 + 700));
+      expect(screen.state).toBe('outro');
+      runTo(clock.perf + 2900);
+    } finally {
+      setItem.mockRestore();
+      warn.mockRestore();
+    }
+    expect(screen.state).toBe('card');
+    expect(text('.arc-big b')).toBe('1,000');
+    expect(text('.arc-notice')).toContain('Not saved');
+    // No star claimed for an attempt that is not kept
+    expect(text('.siege-result-stars')).not.toContain('+');
+    expect(siegeAttempts.all()).toEqual([]);
+  });
+
+  it('the ring flashes hurt when a hit costs the core: a Good does (-2), a Great does not', async () => {
+    const hurt = vi.spyOn(SiegeArena.prototype, 'hurt');
+    const notes = [note(0, 4000), note(1, 5000)];
+    charts.set('a', notes);
+    library = [entry('a')];
+    open();
+    await play();
+    const late = (n: Note, ms: number) => {
+      runTo(perfAt(n.time + ms));
+      press(n.lane, perfAt(n.time + ms));
+      frame(perfAt(n.time + ms) + 5);
+      release(n.lane, perfAt(n.time + ms) + 30);
+    };
+    late(notes[0]!, 60);
+    expect(screen.session!.summary().counts.great).toBe(1);
+    expect(hurt).not.toHaveBeenCalled();
+    late(notes[1]!, 120);
+    expect(screen.session!.summary().counts.good).toBe(1);
+    expect(hurt).toHaveBeenCalledTimes(1);
+    expect(screen.session!.core).toBe(50 + 0.5 - 2);
+    hurt.mockRestore();
+  });
+
+  it('Space pressed just before a pause fires at its own time, not after the pause on a clock that moved', async () => {
+    charts.set('a', [note(0, 4000), note(3, 4100), note(2, 6000)]);
+    library = [entry('a')];
+    open();
+    await play();
+    screen.session!.take('shockwave');
+    screen.session!.charges = 1;
+    runTo(perfAt(3700));
+    // Space then Esc, no frame in between
+    key('Space', perfAt(3700));
+    key('Escape');
+    expect(screen.state).toBe('paused');
+    expect(screen.session!.charges).toBe(0);
+    expect(screen.session!.summary().counts.great).toBe(2);
+    key('Enter');
+    runTo(clock.perf + 1600);
+    expect(screen.state).toBe('play');
+    runTo(clock.perf + 100);
+    // Nothing fired again; the enemy at 6 s still comes
+    expect(screen.session!.summary().counts.great).toBe(2);
+    expect(screen.session!.enemiesLeft).toBe(1);
+  });
+
+  it('a defeat found while pausing still plays the tape-stop: the clock is not stopped under it', async () => {
+    charts.set('a', [note(0, 4000), note(0, 6000)]);
+    library = [entry('a')];
+    open();
+    await play();
+    screen.session!.core = 5;
+    runTo(perfAt(3000));
+    // A lane held into the pause: it is released there
+    press(1, perfAt(3000));
+    // This frame judges up to 4165: the miss due at 4180 is not declared yet
+    runTo(perfAt(4190));
+    expect(screen.state).toBe('play');
+    // The release at the pause instant reaches 4190: the miss empties the core
+    key('Escape');
+    expect(screen.state).toBe('outro');
+    expect(audio.tapeStop).toHaveBeenCalled();
+    expect(audio.pause).not.toHaveBeenCalled();
+    expect(parent.querySelector('.siege-pause')!.classList.contains('on')).toBe(false);
+  });
+
+  it('a level reached while pausing (a turret kill) goes straight to its choice: one 3-2-1, after the pick', async () => {
+    charts.set('a', [note(0, 4000), ...stream(0, 6, 300, 5000)]);
+    library = [entry('a')];
+    open();
+    await play();
+    runTo(perfAt(4300));
+    const s = screen.session!;
+    expect(s.misses[0]).toBe(1);
+    s.take('turret');
+    s.xp = 29;
+    press(1, perfAt(4500));
+    // Judged up to 4785: the turret's shot at 4800 is still to come
+    runTo(perfAt(4810));
+    expect(s.offer).toBeNull();
+    key('Escape');
+    expect(screen.state).toBe('paused');
+    expect(s.offer).toHaveLength(3);
+    key('Enter');
+    expect(screen.state).toBe('levelup');
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    const at = clock.perf;
+    press(0, at + 800);
+    frame(at + 810);
+    expect(screen.state).toBe('resuming');
+    runTo(clock.perf + 1600);
+    expect(screen.state).toBe('play');
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(audio.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('a level reached on the last enemy offers nothing: the song ends, no upgrade recorded', async () => {
+    const notes = stream(0, 10);
+    charts.set('a', notes);
+    library = [entry('a')];
+    open();
+    await play();
+    for (const n of notes) hit(n);
+    expect(screen.state).toBe('play');
+    expect(screen.session!.level).toBe(2);
+    expect(text('.siege-msg')).toContain('LEVEL 2');
+    runTo(perfAt(notes.at(-1)!.time + 700));
+    expect(screen.state).toBe('outro');
+    runTo(clock.perf + 2900);
+    expect(siegeAttempts.all()[0]).toMatchObject({ cleared: true, level: 2, upgrades: [] });
+  });
+
+  it('focus lost while the song loads: it starts paused', async () => {
+    open();
+    focused = false;
+    key('Enter');
+    await flush();
+    expect(screen.state).toBe('paused');
+    expect(audio.pause).toHaveBeenCalled();
+    focused = true;
+    key('Enter');
+    expect(screen.state).toBe('resuming');
+  });
+
+  it('the pause card takes ↑ as the other cards do, after the same 1 s lock', async () => {
+    open();
+    await play();
+    runTo(perfAt(3000));
+    key('Escape');
+    expect(text('.siege-pause-card')).toContain('↑');
+    const at = clock.perf;
+    press(2, at + 500);
+    frame(at + 510);
+    expect(screen.state).toBe('paused');
+    release(2, at + 600);
+    press(1, at + 1000);
+    frame(at + 1010);
+    expect(screen.state).toBe('paused');
+    press(2, at + 1000);
+    frame(at + 1020);
+    expect(screen.state).toBe('resuming');
   });
 
   it('history: the rank, its progress, the unlocks and the last attempts', () => {
