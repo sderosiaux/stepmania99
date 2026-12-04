@@ -326,7 +326,8 @@ export class TempoSession {
     if (beat.silent < 0) return [{ type: 'tap', beat, offset, grade: gradeForOffset(offset), counted: false }];
     if (this.tapped.has(i)) return [this.break({ kind: 'double', beat: beat.silent }, beat, offset)];
     if (offset > LATE_LIMIT_MS) return [this.break({ kind: 'missed', beat: beat.silent }, beat, null)];
-    if (Math.abs(offset) > BREAK_MS) return [this.break({ kind: offset < 0 ? 'early' : 'late', beat: beat.silent, offset: round1(offset) }, beat, offset)];
+    // Rounded away from zero: a break at 90.04 ms must stay over 90 once stored, or loading drops the attempt
+    if (Math.abs(offset) > BREAK_MS) return [this.break({ kind: offset < 0 ? 'early' : 'late', beat: beat.silent, offset: Math.sign(offset) * (Math.ceil(Math.abs(offset) * 10) / 10) }, beat, offset)];
     this.tapped.add(i);
     this.held.push({ beat, offset });
     const out: TempoEvent[] = [{ type: 'tap', beat, offset, grade: gradeForOffset(offset), counted: true }];

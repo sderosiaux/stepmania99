@@ -362,6 +362,26 @@ describe('Tempo screen', () => {
     expect(tempoRuns.all()[0]).toMatchObject({ source: 'gamepad', held: 1 });
   });
 
+  it('↑ and → in the same frame on a pad: the attempt starts on the chosen tier, → does not change it under the attempt', () => {
+    // Tier 2 open, so a stray → would have somewhere to go
+    tempoState.set({ tier: 1, unlocked: 2 });
+    frame(clock.perf + 1000);
+    press(2, clock.perf, 'gamepad');
+    press(3, clock.perf, 'gamepad');
+    frame(clock.perf + 10);
+    expect(screen.running).toBe(true);
+    const t = at(silentBeat(tierOf(1), 0)!.time + 5);
+    runTo(t);
+    press(1, t, 'gamepad');
+    frame(t + 1);
+    runTo(at(silentBeat(tierOf(1), 1)!.time + 200));
+    frame(clock.perf + 900);
+    expect(tempoRuns.all()[0]).toMatchObject({ tier: 1 });
+    // The results card is the tier just played, and Again replays it
+    expect(text('.arc-option b')).toBe('1 Pulse');
+    expect(tempoState.get().tier).toBe(1);
+  });
+
   it('close leaves nothing behind: ring, audio, input, listeners, layout', () => {
     key('Enter');
     tapBeat(1, 0);

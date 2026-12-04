@@ -145,6 +145,20 @@ describe('Reflex screen', () => {
     expect(stage.setPerspective).toHaveBeenCalledWith(DEFAULT_SETTINGS.perspective, true);
   });
 
+  it('a run the browser refuses to store still ends on its results, marked not saved', () => {
+    key('Enter');
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    playRun(() => 300);
+    spy.mockRestore();
+    warn.mockRestore();
+    expect(screen.running).toBe(false);
+    expect(text('.arc-big b')).toBe('300');
+    expect(text('.arc-notice')).toContain('Not saved');
+  });
+
   it('Enter starts; 24 arrows later the run is saved and summed up', () => {
     key('Enter');
     expect(screen.running).toBe(true);

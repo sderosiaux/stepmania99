@@ -167,8 +167,12 @@ export class MemoryScreen {
     cancelAnimationFrame(this.raf);
     const loop = (t: number) => {
       if (!this.visible) return;
-      this.frame(t);
-      this.raf = requestAnimationFrame(loop);
+      // A bug in one frame must not freeze the game: the next frame still comes
+      try {
+        this.frame(t);
+      } finally {
+        if (this.visible) this.raf = requestAnimationFrame(loop);
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -194,6 +198,17 @@ export class MemoryScreen {
   }
 
   private start(): void {
+    if (!audio.ready) {
+      // A suspended context has a frozen clock (the call would never play) and no context throws: wake it from this key press, then go
+      void audio.unlock().then(() => {
+        if (this.visible && !this.attempt && audio.ready) this.begin();
+      });
+      return;
+    }
+    this.begin();
+  }
+
+  private begin(): void {
     audio.setSong(null);
     audio.play(0);
     this.clockOn = true;

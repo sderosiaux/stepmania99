@@ -43,8 +43,8 @@ A mosaic of nine tiles in the desktop app and the web build. Each tile is a shor
 - **Visible entry:** an `Arcade` button in the song-select header, next to Jukebox, showing that key label. The arcade is now a real feature, not an easter egg.
 - **Deep links:** `?arcade` opens the mosaic after the title screen; `?arcade=<tile id>` opens a game's intro card; `?reflex` keeps working and opens Reflex.
 - **Mosaic:** 3 × 3 tiles. Rows: Reflex, Vision, Memory / Tempo, Ramp, Split / Run, Siege, Words. Arrow keys move the selection, Enter opens the game's intro card, Esc returns to song select.
-- **Esc everywhere:** during an attempt, Esc stops it; the attempt is not saved, except in Run, where stopping counts as losing the run. On an intro or results card, Esc returns to the mosaic.
-- **Focus lost:** games timed against frames (Reflex, Vision, Memory) drop the attempt. Games on the audio clock (Tempo, Ramp, Run, Siege, Split) pause, as gameplay does. Words pauses.
+- **Esc everywhere:** in the short games (Reflex, Vision, Memory, Tempo), Esc during an attempt stops it, not saved. The games with music (Ramp, Run, Siege, Split) and Words open a pause card first, as gameplay does; Esc on it stops the attempt (not saved; in Run it counts as losing the run). On an intro or results card, Esc returns to the mosaic.
+- **Focus lost:** games timed against frames (Reflex, Vision, Memory) drop the attempt. Tempo drops it too: resuming in silence would need a cue the game forbids, and resuming with new clicks would hide a second attempt inside the first. The games with music (Ramp, Run, Siege, Split) pause, as gameplay does, including when focus is already gone as the song starts. Words pauses.
 
 ## A5. Tile anatomy
 
@@ -129,7 +129,8 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 - **Success.** Both answers right. A trial with one wrong answer is a failure.
 - **Staircase.** D starts at 16 frames at 60 Hz (the same 267 ms at any refresh rate). Two successes in a row lower D; one failure raises it. The step is 3 frames until the second reversal, then 1 frame. D never goes below 1 frame.
 - **End.** After 8 reversals, or 60 trials. The **threshold** is the mean display time, in ms, over the last 6 reversals.
-- **Honest frames.** Before the first trial, the game measures the refresh interval (median of 60 frames). For each trial, it checks the time between the frame that showed the stimulus and the frame that showed the mask. If that is off by more than half a frame (a dropped frame), the trial is discarded and repeated silently, not counted.
+- **Honest frames.** Before the first trial, the game measures the refresh interval (median of 60 frames). For each trial, it checks the time between the frame that showed the stimulus and the frame that showed the mask, and the gaps right after each of them (a late frame shows there). Anything more than half a frame off: the trial is discarded and repeated silently at the same D, not counted. After 30 replays the attempt stops, unsaved, and says the display keeps dropping frames.
+- **Steps in frames.** D moves in frames, so a step is ~17 ms at 60 Hz and ~4 ms at 240 Hz. On very high refresh rates the staircase converges more slowly (simulated at 240 Hz: about one attempt in five ends at the 60-trial cap with fewer than 8 reversals; the threshold then averages the reversals there are, and the card says so). Each attempt stores its refresh rate; history is not split by rate.
 
 **Progression.** Four levels, chosen on the intro card; the next one unlocks when a threshold at or under 120 ms is reached on the current one.
 
@@ -148,7 +149,7 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 **Numbers and storage.** Number: threshold in ms (lower is better), per level. History per level, per time of day (an instrument). Store each attempt with date, level, refresh rate, threshold, trial count, discarded-trial count.
 
-**Edge cases.** Window resized mid-attempt: drop the attempt (positions changed). Refresh rate under 50 Hz: refuse to start and say why. A key pressed during the flash or the mask: ignored (answers open after the mask).
+**Edge cases.** Window resized mid-attempt: drop the attempt (positions changed). Refresh rate under 50 Hz: refuse to start and say why. A key pressed during the flash or the mask: ignored (answers open after the mask), judged by its own timestamp even when read later. A window too narrow for the level's ring: refuse to start and say why. A dark field covers the backdrop during attempts, so a target never sits on the sun.
 
 **Validation.** PASS: two attempts on the same level within a day give thresholds within 20 % of each other. PASS: level 2 thresholds are clearly higher than level 1 for the same player. FAIL: thresholds move with frame drops (check the discarded count).
 
@@ -194,7 +195,9 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 **Numbers and storage.** Number: silent beats held, per tier. Secondary: mean offset (early or late tendency) and tempo drift over the last 8 taps ("slowing down 2.1 %"). History per tier, per input, with date and hour. Store tier, beats held, offsets of the silent taps.
 
-**Edge cases.** No tap at all after the intro: break at beat 9 + 90 ms. Taps faster than the pattern: the extra tap matches a beat already tapped, break. Calibration offset changed mid-session: applies from the next attempt.
+**Edge cases.** No tap at all after the intro: break at beat 9 + 90 ms. Taps faster than the pattern: the extra tap matches a beat already tapped, break. Calibration offset changed mid-session: applies from the next attempt. A break is stored rounded away from zero (90.04 ms is kept as 90.1), so a stored break is always past the window. Focus lost: the attempt is dropped (see A4).
+
+**Tier details as built.** Swing is 100 BPM with soft clicks on the swung offbeats during the intro. Three over two is a 2-beat bar at 100 BPM: the right hand on the beats, the left at 0, ⅔ and 1⅓ of the bar, each hand's lane tone in the intro. Accelerando's intro runs 100, 104, 108, 112, 116, 120, 120 BPM. Every grid point counts as a beat (an eighth note on Eighths, each tap of either hand on Three over two), so clearing Slow takes about two minutes.
 
 **Validation.** PASS: a player holds 32 silent beats on tier 1 within three attempts. PASS: most players hold fewer beats on tier 3 than on tier 2. FAIL: breaks feel random rather than announced by the early / late track.
 
@@ -238,7 +241,9 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 **Numbers and storage.** Number: longest sequence repeated. Secondary: reverse rounds passed, mistakes. Best and last 4 attempts. Store date, start length, best length, mistakes.
 
-**Edge cases.** A press during the call: ignored. Two keys at once on a non-jump step: the first is the answer, the second is a mistake.
+**Edge cases.** A press during the call: ignored. A second key within 80 ms of the last right step: a mistake only when it is not the step now due (a stray finger); the next right step, however fast, is right, since answers are judged on order and never on timing. The 3 s limit starts when the call's last light goes out. A suspended audio context is woken by the key that starts the round, which waits for it.
+
+**Numbers as built.** 600 ms per step in the call, a 320 ms gap every 4 arrows, a 1.3 s announce before a reverse round, a 1.7 s pause after a mistake. From length 14, one addition in four is a jump (the 14th arrow always is). Each lost life is stored with its length and kind (wrong, late, jump, double); stored lengths above 999 are treated as damage.
 
 **Validation.** PASS: a new player reaches length 8 on a second attempt. PASS: the reverse round is understood from the board turning white and the falling tone, without reading. FAIL: players lose their first life to timeouts (3 s is too short).
 
@@ -273,7 +278,9 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 **Numbers and storage.** Number: stage reached. Secondary: BPM and notes per second at the break, accuracy. Best per checkpoint, last 4 attempts.
 
-**Edge cases.** Pause: allowed (the clock stops), as in gameplay. A generated pattern must never ask for the same lane faster than a sixteenth at the current tempo (no impossible jacks).
+**Edge cases.** Pause: allowed (the clock stops), as in gameplay; Esc on the pause card stops the attempt, not saved. A generated pattern must never ask for the same lane faster than a sixteenth at the current tempo (no impossible jacks), nor complete a four-note trill. The player's No hands / No mines never apply (the stream is played as written).
+
+**Numbers as built.** One bar of clicks before the first note. From stage 10, one two-note jack per bar; from stage 15, one hand every other bar. 40 stages are generated from the start checkpoint; a stored stage past them is damage. The beat is the assist clap, the stage accent the grade slam (no kick sample exists, and A9 allows no new sound but lane tones). Notes per second is BPM × 4 / 60 (a jump counts once).
 
 **Validation.** PASS: the break is caused by speed, not by a pattern that feels unfair. PASS: an attempt from stage 0 lasts 3 to 6 minutes for a strong player.
 

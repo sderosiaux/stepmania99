@@ -180,8 +180,12 @@ export class TempoScreen {
     cancelAnimationFrame(this.raf);
     const loop = (t: number) => {
       if (!this.visible) return;
-      this.frame(t);
-      this.raf = requestAnimationFrame(loop);
+      // A bug in one frame must not freeze the game: the next frame still comes
+      try {
+        this.frame(t);
+      } finally {
+        if (this.visible) this.raf = requestAnimationFrame(loop);
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -341,7 +345,8 @@ export class TempoScreen {
 
   /** A lane on the card: ← → choose the tier, ↑ starts (a pad has no Enter) */
   private cardPress(e: LaneInput, now: number): void {
-    if (now - this.cardAt < START_LOCK_MS) return;
+    // Two lanes in one frame (a pad's ↑ + →): once ↑ started an attempt, the rest of the frame's presses are not card keys
+    if (this.attempt || now - this.cardAt < START_LOCK_MS) return;
     if (e.lane === 2) this.start(e.source);
     else if (e.lane === 0 || e.lane === 3) this.chooseTier(e.lane === 0 ? -1 : 1);
   }

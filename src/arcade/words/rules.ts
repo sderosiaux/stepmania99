@@ -338,5 +338,12 @@ const memoryStore = stateStore(MEMORY_KEY, parseMemory, initialMemory);
 /** The boxes and the tier: a Map inside, a plain object in storage */
 export const wordsMemory: StateStore<WordsMemory> = {
   get: () => memoryStore.get(),
-  set: (m) => localStorage.setItem(MEMORY_KEY, JSON.stringify(serializeMemory(m))),
+  set: (m) => {
+    try {
+      localStorage.setItem(MEMORY_KEY, JSON.stringify(serializeMemory(m)));
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };

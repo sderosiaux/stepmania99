@@ -32,7 +32,8 @@ import { actionsHtml, bigNumberHtml, cardHtml, optionHtml, tagHtml } from '../ui
 // it runs, this screen only keeps a frame loop for what the chart can't
 // carry: the click track (the generated song is silent), scheduled ahead on
 // the song clock, and the stage banner when the receptors reach a new stage.
-// Both stop the moment the life bar empties.
+// Neither schedules anything once the life bar empties; a click already
+// scheduled ahead (at most one) may still sound.
 //
 // The beat is the game's assist clap and the accent its grade slam: the
 // sound set has no kick, and the arcade adds no sound but lane tones (A9).
