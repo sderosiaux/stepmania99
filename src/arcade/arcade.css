@@ -20,7 +20,7 @@
   position: relative; display: grid; grid-template-rows: 4.2rem auto auto 1fr; gap: 0.35rem; text-align: left;
   padding: 1.1rem 1.3rem; min-height: 11rem; border-radius: var(--radius); cursor: pointer;
   background: var(--glass-strong); border: 1px solid var(--line); color: var(--text-primary);
-  opacity: 0.7; transform: translateY(0) scale(0.98);
+  opacity: 0.85; transform: translateY(0) scale(0.98);
   transition: opacity 0.18s, transform 0.18s var(--ease-out), border-color 0.18s, box-shadow 0.25s;
 }
 .arc-tile[data-family='ladder'] { --fam: var(--accent-gold); }
