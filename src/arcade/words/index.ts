@@ -13,9 +13,11 @@ import { vocabulary, type VocabSource } from './vocab';
 
 /** The tile's line: the tier reached and the best run, or why it can't be played */
 export function wordsStatus(vocab: VocabSource = vocabulary): string | null {
-  // The mosaic is the first place that needs the word list: it starts coming in now
-  if (vocab.state.kind === 'idle') void vocab.load();
-  if (vocab.state.kind === 'failed') return 'Word list unavailable';
+  const failed = vocab.state.kind === 'failed';
+  // The mosaic is the first place that needs the word list: it starts coming in now. After a failure
+  // each look at the mosaic tries again, so a network that comes back makes the tile playable
+  if (vocab.state.kind === 'idle' || failed) void vocab.load();
+  if (failed) return 'Word list unavailable';
   const runs = wordsRuns.all();
   const memory = wordsMemory.get();
   if (runs.length === 0 && memory.words.size === 0) return null;

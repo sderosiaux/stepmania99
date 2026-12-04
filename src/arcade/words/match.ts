@@ -1,25 +1,32 @@
-import type { Pos, WordEntry } from './vocab';
+import { genderOf, pluralOf, type Gender, type WordEntry } from './vocab';
 
 // ============================================================================
 // Words: how a typed answer is judged (spec B9, Matching).
 //
-// Case and the spaces at the ends never matter. The exact spelling, accents
-// included, is Perfect; the right letters with a wrong or missing accent are
-// Good (half points, and the right spelling is shown). Every accepted form of
-// the entry counts. French nouns may come with their article (le, la, l',
-// les, un, une), English verbs with or without "to ".
+// Case, the spaces at the ends and the number of spaces inside never matter
+// ("l' eau" is "l'eau"). The exact spelling, accents included, is Perfect;
+// the right letters with a wrong or missing accent are Good (half points,
+// and the right spelling is shown, so that spelling must always be a correct
+// one). Every accepted form of the entry counts. English verbs come with or
+// without "to ".
 //
-// "Their article": le / un for a masculine noun, la / une for a feminine one,
-// l' before a vowel, les for any. The gender is only known for fr[0], so the
-// other forms take le, la, un and une alike. An h may be mute or aspirated
-// (l'homme, le héros): both are accepted before it.
+// French nouns may come with their article, and the article must fit the
+// form it is typed with: a singular form takes le / un when masculine, la /
+// une when feminine, l' before a vowel; a form plural in French ("lunettes")
+// takes les or des and nothing else, so "les maison" is refused. Month names
+// take none ("le mai" is not French). An h may be mute or aspirated (l'homme,
+// le héros) and the vocabulary does not say which: both articles are accepted
+// before it, and a Good on such a form shows it bare, never "le homme".
 //
-// A card's prompt may be shared by entries of the same part of speech
-// ("grand": big and tall): its answers are the union of theirs, or a right
+// A card's prompt may be shared by entries showing the same card ("grand",
+// adjective: big and tall): its answers are the union of theirs, or a right
 // translation would be called wrong.
 //
 // The prefix glow only ever says whether what was typed so far can still
-// become an accepted answer: never which letter comes next.
+// become an accepted answer: never which letter comes next, and never the
+// gender. The other gender's articles are on the glow's list (never on the
+// judge's), so "le m" glows right on the way to "maison" and the gender is
+// only judged at Enter.
 // ============================================================================
 
 /** The card's source language: 'en' shows English and asks for French */
@@ -27,11 +34,16 @@ export type Direction = 'en' | 'fr';
 
 export const prompt = (e: WordEntry, dir: Direction): string => (dir === 'en' ? e.en[0]! : e.fr[0]!);
 
-/** Case and outer spaces dropped; one apostrophe (macOS may type ’), one Unicode form */
+/**
+ * Case, outer spaces and runs of spaces (NBSP included) dropped; one apostrophe (macOS may type ’),
+ * with no space after it; one Unicode form
+ */
 export const clean = (s: string): string =>
   s
     .normalize('NFC')
     .replace(/[‘’ʼ]/g, "'")
+    .replace(/\s+/g, ' ')
+    .replace(/' /g, "'")
     .trim()
     .toLowerCase();
 
@@ -44,63 +56,95 @@ export const fold = (s: string): string =>
     .replace(/æ/g, 'ae');
 
 export interface Answer {
-  /** As written in the vocabulary, article included when typed with one */
+  /** What a Good shows as the right spelling */
   text: string;
+  /** The answer as typed, cleaned (a Perfect matches it) and folded (a Good matches it) */
   exact: string;
   loose: string;
+  /** On the glow's list only (an article of the other gender): never accepted */
+  glowOnly?: true;
 }
 export type AnswerSet = readonly Answer[];
 
-const answer = (text: string): Answer => ({ text, exact: clean(text), loose: fold(text) });
+/** One way to type an answer, and what a Good on it shows */
+interface Variant {
+  typed: string;
+  shown: string;
+  glowOnly: boolean;
+}
 
-/** The article forms a French noun may be typed with */
-function withArticles(form: string, gender: 'm' | 'f' | null): string[] {
-  const first = fold(form)[0] ?? '';
+const accepted = (typed: string, shown = typed): Variant => ({ typed, shown, glowOnly: false });
+
+/** Months take no article; folded, as fold() leaves them */
+const MONTHS = new Set(['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre']);
+
+/** A French noun form, bare and with every article that fits it (see the header) */
+function nounVariants(form: string, gender: Gender | null, plural: boolean): Variant[] {
+  const out = [accepted(form)];
+  const folded = fold(form);
+  if (MONTHS.has(folded)) return out;
+  if (plural) return [...out, accepted(`les ${form}`), accepted(`des ${form}`)];
+  const first = folded[0] ?? '';
   const vowel = 'aeiou'.includes(first);
   const h = first === 'h';
-  const out = [form, `les ${form}`];
-  if (vowel || h) out.push(`l'${form}`);
+  /** `of`: the gender the article says (null: either); before an h the right article is unknown, a Good shows the form bare */
+  const add = (article: string, of: Gender | null, unsure: boolean) => {
+    const typed = article.endsWith("'") ? `${article}${form}` : `${article} ${form}`;
+    // A form whose gender is unknown is only accepted bare: its articles stay on the glow's list
+    const fits = gender !== null && (of === null || of === gender);
+    out.push(fits ? accepted(typed, unsure ? form : typed) : { typed, shown: typed, glowOnly: true });
+  };
+  if (vowel || h) add("l'", null, h);
   if (!vowel) {
-    if (gender !== 'f') out.push(`le ${form}`);
-    if (gender !== 'm') out.push(`la ${form}`);
+    add('le', 'm', h);
+    add('la', 'f', h);
   }
-  if (gender !== 'f') out.push(`un ${form}`);
-  if (gender !== 'm') out.push(`une ${form}`);
+  add('un', 'm', false);
+  add('une', 'f', false);
   return out;
 }
 
 /** "to eat" and "eat" both */
 const withTo = (form: string): string[] => (/^to\s/i.test(form) ? [form, form.slice(3).trim()] : [form, `to ${form}`]);
 
-/** Every string accepted as an answer to this entry's card in this direction */
-export function answerTexts(e: WordEntry, dir: Direction): string[] {
-  const out: string[] = [];
-  if (dir === 'en') {
-    e.fr.forEach((form, i) => out.push(...(e.pos === 'noun' ? withArticles(form, i === 0 ? (e.gender ?? null) : null) : [form])));
-  } else {
-    for (const form of e.en) out.push(...(e.pos === 'verb' ? withTo(form) : [form]));
-  }
-  return [...new Set(out)];
+function variants(e: WordEntry, dir: Direction): Variant[] {
+  if (dir === 'fr') return e.en.flatMap((form) => (e.pos === 'verb' ? withTo(form) : [form])).map((t) => accepted(t));
+  if (e.pos !== 'noun') return e.fr.map((t) => accepted(t));
+  return e.fr.flatMap((form, i) => nounVariants(form, genderOf(e, i), pluralOf(e, i)));
 }
 
-/** Answers of one entry alone */
-export const entryAnswers = (e: WordEntry, dir: Direction): AnswerSet => answerTexts(e, dir).map(answer);
+/** One answer per typed text; an accepted one wins over the glow's */
+function toAnswers(vs: readonly Variant[]): Answer[] {
+  const byText = new Map<string, Variant>();
+  for (const v of vs) {
+    const k = clean(v.typed);
+    const had = byText.get(k);
+    if (!had || (had.glowOnly && !v.glowOnly)) byText.set(k, v);
+  }
+  return [...byText.values()].map((v) => ({ text: v.shown, exact: clean(v.typed), loose: fold(v.typed), ...(v.glowOnly ? { glowOnly: true as const } : {}) }));
+}
+
+/** Every string accepted as an answer to this entry's card in this direction */
+export const answerTexts = (e: WordEntry, dir: Direction): string[] => [...new Set(variants(e, dir).filter((v) => !v.glowOnly).map((v) => v.typed))];
+
+/** Answers of one entry alone (with the glow's) */
+export const entryAnswers = (e: WordEntry, dir: Direction): AnswerSet => toAnswers(variants(e, dir));
 
 export type Grade = 'perfect' | 'good';
 
-/** Perfect or Good with the accepted spelling it matched, or null */
+/** Perfect or Good with the correct spelling it matched, or null */
 export function judge(answers: AnswerSet, typed: string): { grade: Grade; text: string } | null {
   const exact = clean(typed);
   if (!exact) return null;
-  const perfect = answers.find((a) => a.exact === exact);
+  const perfect = answers.find((a) => !a.glowOnly && a.exact === exact);
   if (perfect) return { grade: 'perfect', text: perfect.text };
   const loose = fold(typed);
-  const good = answers.find((a) => a.loose === loose);
+  const good = answers.find((a) => !a.glowOnly && a.loose === loose);
   return good ? { grade: 'good', text: good.text } : null;
 }
 
 /**
- * The glow: can what was typed so far still become an accepted answer (Perfect or Good)?
+ * The glow: can what was typed so far still become an answer (Perfect or Good, any gender's article)?
  * null for nothing typed. Accents are folded: a missing accent is for the Good feedback to show
  */
 export function onTheWay(answers: AnswerSet, typed: string): boolean | null {
@@ -111,37 +155,64 @@ export function onTheWay(answers: AnswerSet, typed: string): boolean | null {
   return answers.some((a) => a.loose.startsWith(sofar) || a.loose === loose);
 }
 
-/** A word whose prompt is itself an accepted answer in the other language ("table"): mixed mode skips it */
-export const sameInBoth = (e: WordEntry): boolean => judge(entryAnswers(e, 'en'), prompt(e, 'en')) !== null || judge(entryAnswers(e, 'fr'), prompt(e, 'fr')) !== null;
-
 /**
- * Answers per card: entries that show the same prompt with the same part of speech share them.
- * The card shows its part of speech, so "light" the noun and "light" the adjective stay apart
+ * What a card shows, as a key: direction, part of speech, the word, and on a FR→EN noun the gender
+ * and number it shows. Entries with the same key show the same card, so they share their answers
  */
+export const cardKey = (e: WordEntry, dir: Direction): string =>
+  `${dir}|${e.pos}|${dir === 'fr' && e.pos === 'noun' ? `${e.gender ?? ''}${pluralOf(e, 0) ? ' pl' : ''}` : ''}|${clean(prompt(e, dir))}`;
+
+/** Answers per card, the words spelled the same in both languages, and which cards sit too close together */
 export class AnswerIndex {
   private readonly groups = new Map<string, WordEntry[]>();
   private readonly cache = new Map<string, AnswerSet>();
+  /** Per card: its word and its accepted answers, folded */
+  private readonly shapes = new Map<string, { word: string; answers: ReadonlySet<string> }>();
+  private same: ReadonlySet<string> | null = null;
 
-  constructor(entries: readonly WordEntry[]) {
+  constructor(private readonly entries: readonly WordEntry[]) {
     for (const e of entries)
       for (const dir of ['en', 'fr'] as const) {
-        const k = AnswerIndex.key(e.pos, dir, prompt(e, dir));
+        const k = cardKey(e, dir);
         const g = this.groups.get(k);
         if (g) g.push(e);
         else this.groups.set(k, [e]);
       }
   }
 
-  private static key = (pos: Pos, dir: Direction, shown: string): string => `${dir}|${pos}|${clean(shown)}`;
-
   answers(e: WordEntry, dir: Direction): AnswerSet {
-    const k = AnswerIndex.key(e.pos, dir, prompt(e, dir));
+    const k = cardKey(e, dir);
     let set = this.cache.get(k);
     if (!set) {
-      const texts = new Set((this.groups.get(k) ?? [e]).flatMap((g) => answerTexts(g, dir)));
-      set = [...texts].map(answer);
+      set = toAnswers((this.groups.get(k) ?? [e]).flatMap((g) => variants(g, dir)));
       this.cache.set(k, set);
     }
     return set;
+  }
+
+  /** Ids of the words whose card accepts its own prompt ("table"): mixed mode skips them. Worked out once */
+  get sameInBoth(): ReadonlySet<string> {
+    this.same ??= new Set(this.entries.filter((e) => judge(this.answers(e, 'en'), prompt(e, 'en')) !== null || judge(this.answers(e, 'fr'), prompt(e, 'fr')) !== null).map((e) => e.id));
+    return this.same;
+  }
+
+  /**
+   * Two cards that must not share the screen, nor follow each other closely: the same word shown on
+   * both, or one card's word is an answer of the other ("woman" and "femme" would answer each other)
+   */
+  near(a: WordEntry, aDir: Direction, b: WordEntry, bDir: Direction): boolean {
+    const x = this.shape(a, aDir);
+    const y = this.shape(b, bDir);
+    return x.word === y.word || x.answers.has(y.word) || y.answers.has(x.word);
+  }
+
+  private shape(e: WordEntry, dir: Direction): { word: string; answers: ReadonlySet<string> } {
+    const k = `${dir}|${e.id}`;
+    let s = this.shapes.get(k);
+    if (!s) {
+      s = { word: fold(prompt(e, dir)), answers: new Set(this.answers(e, dir).flatMap((a) => (a.glowOnly ? [] : [a.loose]))) };
+      this.shapes.set(k, s);
+    }
+    return s;
   }
 }

@@ -485,33 +485,34 @@ Where no quiet start is left, the track has no more Swaps. A dense chart gets fe
 
 **Loop.** `read a card → type → Enter → card shatters (or shakes) → the word's memory updates → faster cards`
 
-**Controls.** The whole keyboard. Text input supports dead keys and composition (AZERTY ^ + e = ê). Enter submits; Tab or ↓ moves to the next card on screen; Esc pauses.
+**Controls.** The whole keyboard. Text input supports dead keys and composition (AZERTY ^ + e = ê). Enter (on the main keys or the keypad) submits; Tab or ↓ moves to the next card on screen; Esc pauses.
 
 **Rules.**
-- **Direction.** Chosen on the intro card: EN→FR, FR→EN, Mixed. A card shows its source language flag.
-- **Matching.** Case does not matter; spaces at the ends do not matter. Exact accents: **Perfect**. Right letters, wrong or missing accents: **Good** (half points, the correct spelling is shown for a second). French nouns are accepted with or without their article. Every entry has a list of accepted translations.
-- **Wrong submit.** The card shakes, the input clears, the card keeps falling.
+- **Direction.** Chosen on the intro card: EN→FR, FR→EN, Mixed. A card shows its source language flag, its word and its part of speech. A FR→EN noun card also shows the gender, and "pl." when the noun is plural in French ("lunettes · noun · f. pl.").
+- **Matching.** Case does not matter, nor the spaces at the ends, nor how many spaces sit between two words (non-breaking ones included): "l' eau" is "l'eau". Exact accents: **Perfect**. Right letters, wrong or missing accents: **Good** (half points, a correct spelling is shown for a second). English verbs are accepted with or without "to". Every entry has a list of accepted translations. Entries that show the same card (same word, same part of speech, and on FR→EN nouns the same gender) accept each other's answers; an answer never comes from another part of speech: "light" the noun takes "lumière", never "légère".
+- **French articles.** A French noun is accepted bare, or with an article that fits the form typed: le or un for a masculine singular, la or une for a feminine singular, l' before a vowel, les or des for a noun plural in French ("les lunettes"). A singular never takes les or des. Each form has its own gender: "le copain", "la copine". Month names take no article ("mai", never "le mai"). Before an h, mute or aspirated, both l' and le / la are accepted ("le homme" passes: a known compromise), and a Good there shows the noun without its article.
+- **Wrong submit.** The card shakes, the input clears, the card keeps falling. Enter with no card on screen does nothing.
 - **Landing.** A card that lands costs one of 3 lives and shows its answer for 2 s.
-- **Speed.** Fall speed rises every 10 words; two cards can be on screen from word 10, three from word 20.
+- **Speed.** A card takes 12 s to fall at first; every 10 words cleared, falls get 1.1 times faster. One card at a time until word 10, then two (the second comes half a fall after the first), three from word 20 (a third of a fall apart). An empty screen gets its next card 0.7 s later.
 - **Memory of words.** Each word has a box 0 to 5 per direction. Right: up one box. Landed or abandoned: back to 0. A card is a due word 70 % of the time (the lowest boxes, the longest unseen first) and a new word from the current tier 30 % of the time.
 
 **Progression.** Three tiers of vocabulary by frequency: the 300 most common words, the next 700, the next 1000. A tier unlocks when 80 % of the previous one is at box 3 or more in at least one direction. The intro card shows tier mastery as a bar.
 
 **Representative situations.** First run, EN→FR, tier 1: "house", "to eat", "always" fall slowly; the player meets the accent rule on "déjà". Mixed direction, word 25: three cards on screen, one French one English, and the player has to switch keyboards in their head. A week later: the words lost last time return first.
 
-**Feedback.** Cards are glass panels with neon edges. While typing, the input glows when what you typed is the start of an accepted answer and turns red when it is not. A right answer shatters the card into particles; Perfect in cyan, Good in green with the correct spelling. Lives are three shards.
+**Feedback.** Cards are glass panels with neon edges. While typing, the input glows when what you typed can still become an accepted answer and turns red when it cannot. The glow never gives the gender away: an article of the other gender glows too, and the gender is judged at Enter. A right answer shatters the card into particles; Perfect in cyan, Good in green with the correct spelling. Lives are three shards.
 
 **Failure.** Three lives. The attempt's learning is kept (boxes updated) even when it ends early.
 
 **Numbers and storage.** Number: words cleared. Secondary: accuracy, words moved up, new words met. Per word and direction: box and last seen date. Best and last 4 attempts per direction.
 
-**Edge cases.** A word with the same spelling in both languages ("table"): skipped in mixed mode. Two cards with the same answer on screen: Enter clears the lowest. The vocabulary file fails to load: the tile says so and stays unplayable.
+**Edge cases.** A word with the same spelling in both languages ("table"): skipped in mixed mode. A new card never shows a word already on screen, nor a word that answers a card on screen or that a card on screen answers ("woman" never falls next to "femme"); the same holds against the last 4 cards drawn. Two cards with the same answer on screen: Enter clears the lowest, an exact spelling before an accent slip. The vocabulary file fails to load: the tile and the intro card say so and the game can't start; each return to the mosaic tries the file again. Storage refuses a run: its results still show, marked not saved.
 
-**Content.** About 2000 entries: English headword, part of speech, accepted French translations (with gender for nouns), accepted English translations for the French side, frequency rank. Written for this repo and checked by a second pass (see Settled questions).
+**Content.** About 2000 entries: English headword, part of speech, accepted French translations, accepted English translations for the French side, frequency rank. A French noun gives the gender of each form and which forms are plural in French. Epicene forms (élève, prof, ado) are written masculine, and only the masculine article is accepted for them. Written for this repo and checked by a second pass (see Settled questions).
 
 **Validation.** PASS: after 5 runs, words missed in the first run are answered faster. PASS: the accent rule is understood from the Good feedback without explanation. FAIL: the prefix glow makes the game trivial (it would show answers letter by letter: it only says right or wrong so far, never the next letter).
 
-**Contract.** Text input through a real input element (composition events), never by mapping key codes to letters. The prefix glow never reveals a letter.
+**Contract.** Text input through a real input element (composition events), never by mapping key codes to letters. The prefix glow never reveals a letter, nor a gender.
 
 ---
 

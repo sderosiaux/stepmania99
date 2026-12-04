@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { VocabLoader, parseEntry, parseVocabulary, tierOf } from '../../../../src/arcade/words/vocab';
+import { VocabLoader, genderOf, parseEntry, parseVocabulary, pluralOf, tierOf } from '../../../../src/arcade/words/vocab';
 import { rawFile } from './fixtures';
 
 const good = { id: 'house', rank: 1, pos: 'noun', en: ['house', 'home'], fr: ['maison'], gender: 'f' };
+const friend = { id: 'friend', rank: 3, pos: 'noun', en: ['friend'], fr: ['ami', 'amie'], gender: 'm', genders: ['m', 'f'] };
+const advice = { id: 'advice', rank: 4, pos: 'noun', en: ['advice'], fr: ['conseil', 'conseils'], gender: 'm', genders: ['m', 'm'], plural: [false, true] };
 
 describe('vocabulary entries', () => {
   it('reads a well-formed noun and verb', () => {
@@ -26,12 +28,41 @@ describe('vocabulary entries', () => {
     ['answers not in a list', { ...good, fr: 'maison' }],
     ['a noun without gender', { ...good, gender: undefined }],
     ['a noun with another gender', { ...good, gender: 'n' }],
+    ['two French forms and no genders', { ...friend, genders: undefined }],
+    ['genders not aligned with the forms', { ...friend, genders: ['m'] }],
+    ['a first gender that is not the gender', { ...friend, genders: ['f', 'f'] }],
+    ['a gender that is neither m nor f', { ...friend, genders: ['m', 'x'] }],
+    ['genders that are not a list', { ...friend, genders: 'mf' }],
+    ['plural neither true nor a list', { ...good, plural: 'yes' }],
+    ['plural false', { ...good, plural: false }],
+    ['plural flags not aligned with the forms', { ...advice, plural: [true] }],
+    ['plural flags that are not booleans', { ...advice, plural: [0, 1] }],
   ])('drops an entry with %s', (_, raw) => {
     expect(parseEntry(raw)).toBeNull();
   });
 
+  it('reads the gender and the number of every French form', () => {
+    const f = parseEntry(friend)!;
+    expect(f).toEqual(friend);
+    expect([genderOf(f, 0), genderOf(f, 1)]).toEqual(['m', 'f']);
+    const a = parseEntry(advice)!;
+    expect([pluralOf(a, 0), pluralOf(a, 1)]).toEqual([false, true]);
+    const glasses = parseEntry({ id: 'glasses', rank: 5, pos: 'noun', en: ['glasses'], fr: ['lunettes'], gender: 'f', plural: true })!;
+    expect(pluralOf(glasses, 0)).toBe(true);
+    expect(pluralOf(parseEntry(good)!, 0)).toBe(false);
+    // one form: genders may be left out, or say the same
+    expect(genderOf(parseEntry(good)!, 0)).toBe('f');
+    expect(parseEntry({ ...good, genders: ['f'] })).toEqual({ ...good, genders: ['f'] });
+  });
+
   it('trims answers; a gender on a non-noun is ignored', () => {
-    expect(parseEntry({ id: 'big', rank: 9, pos: 'adjective', en: [' big '], fr: ['grand'], gender: 'm' })).toEqual({ id: 'big', rank: 9, pos: 'adjective', en: ['big'], fr: ['grand'] });
+    expect(parseEntry({ id: 'big', rank: 9, pos: 'adjective', en: [' big '], fr: ['grand'], gender: 'm', genders: ['m'], plural: true })).toEqual({
+      id: 'big',
+      rank: 9,
+      pos: 'adjective',
+      en: ['big'],
+      fr: ['grand'],
+    });
   });
 
   it('tiers: 1-300, 301-1000, 1001-2000', () => {

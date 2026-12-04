@@ -1,5 +1,5 @@
 import { isCount, isFiniteNumber, isObject } from '../storage';
-import { sameInBoth, type Direction } from './match';
+import type { Direction } from './match';
 import { TIERS, tierOf, type Tier, type WordEntry } from './vocab';
 
 // ============================================================================
@@ -26,7 +26,7 @@ export const MASTERED_BOX = 3;
 export const UNLOCK_SHARE = 0.8;
 /** Share of cards drawn from the words already met */
 export const DUE_SHARE = 0.7;
-/** A word is not drawn again until this many other cards have come (it would test the last 2 s, not memory) */
+/** A word is not drawn again until this many other cards have come (it would test the last 2 s, not memory). rules.ts applies it per prompt group */
 export const REPEAT_GAP = 4;
 
 /** [box, last seen (Date.now())] */
@@ -87,21 +87,25 @@ export interface PickRequest {
   entries: readonly WordEntry[];
   memory: WordsMemory;
   dir: Direction;
-  /** Mixed mode: words spelled the same in both languages are skipped */
-  mixed: boolean;
-  /** Words on screen, and the last REPEAT_GAP drawn */
-  exclude: ReadonlySet<string>;
+  /** Mixed mode: ids of the words spelled the same in both languages, skipped (AnswerIndex.sameInBoth). null otherwise */
+  sameInBoth: ReadonlySet<string> | null;
+  /** Kept out of this draw: rules.ts keeps out the words too close to a card on screen or to one drawn lately */
+  excluded: (e: WordEntry) => boolean;
   random: () => number;
 }
+
+/** Asked only of words the tier and the record let through (most fail there): these checks cost more */
+const allowed = (r: PickRequest, e: WordEntry): boolean => !r.sameInBoth?.has(e.id) && !r.excluded(e);
 
 /** Met in this direction, in an unlocked tier: lowest box first, then the longest unseen, then the most frequent */
 export function pickDue(r: PickRequest): WordEntry | null {
   let best: { e: WordEntry; rec: BoxRecord } | null = null;
   for (const e of r.entries) {
-    if (tierOf(e.rank) > r.memory.tier || r.exclude.has(e.id) || (r.mixed && sameInBoth(e))) continue;
+    if (tierOf(e.rank) > r.memory.tier) continue;
     const rec = recordOf(r.memory, e.id, r.dir);
     if (!rec) continue;
-    if (!best || rec[0] < best.rec[0] || (rec[0] === best.rec[0] && (rec[1] < best.rec[1] || (rec[1] === best.rec[1] && e.rank < best.e.rank)))) best = { e, rec };
+    const better = !best || rec[0] < best.rec[0] || (rec[0] === best.rec[0] && (rec[1] < best.rec[1] || (rec[1] === best.rec[1] && e.rank < best.e.rank)));
+    if (better && allowed(r, e)) best = { e, rec };
   }
   return best?.e ?? null;
 }
@@ -109,7 +113,7 @@ export function pickDue(r: PickRequest): WordEntry | null {
 /** Never met in this direction: from the current tier, at random; then from the tiers below once it is all met */
 export function pickNew(r: PickRequest): WordEntry | null {
   for (let tier = r.memory.tier; tier >= 1; tier--) {
-    const fresh = r.entries.filter((e) => tierOf(e.rank) === tier && !recordOf(r.memory, e.id, r.dir) && !r.exclude.has(e.id) && !(r.mixed && sameInBoth(e)));
+    const fresh = r.entries.filter((e) => tierOf(e.rank) === tier && !recordOf(r.memory, e.id, r.dir) && allowed(r, e));
     if (fresh.length) return fresh[Math.floor(r.random() * fresh.length)]!;
   }
   return null;

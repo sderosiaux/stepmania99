@@ -9,6 +9,13 @@
 // file that can't be read leaves the game unplayable, and the tile says so.
 //
 // Tiers follow frequency: ranks 1-300, 301-1000, 1001-2000.
+//
+// A French noun carries what its article depends on, form by form: the
+// gender of each form (ami is m, amie is f: fr[0]'s gender alone would let
+// "le copine" through) and whether a form is plural in French ("lunettes",
+// "conseils"), since a plural takes les or des and a singular never does.
+// Epicene forms (élève, prof, ado) are written with the generic masculine:
+// the schema has no third value, so only "un élève" is accepted.
 // ============================================================================
 
 export const POS = ['noun', 'verb', 'adjective', 'adverb', 'pronoun', 'preposition', 'conjunction', 'determiner', 'number', 'interjection'] as const;
@@ -25,9 +32,19 @@ export interface WordEntry {
   en: readonly string[];
   /** Accepted French answers, nouns without article; fr[0] is shown on FR→EN cards */
   fr: readonly string[];
-  /** Nouns only: the gender of fr[0] */
+  /** Nouns only: the gender of fr[0] (the one a FR→EN card shows) */
   gender?: Gender;
+  /** Nouns with more than one French form: the gender of each, aligned with fr (genders[0] is gender) */
+  genders?: readonly Gender[];
+  /** Nouns plural in French: true when every form is ("lunettes"), else one flag per form ("conseil", "conseils") */
+  plural?: true | readonly boolean[];
 }
+
+/** The gender of a noun's French form fr[i]; null when unknown, which only a hand-built entry can be */
+export const genderOf = (e: WordEntry, i: number): Gender | null => e.genders?.[i] ?? (i === 0 ? (e.gender ?? null) : null);
+
+/** Is a noun's French form fr[i] plural ("lunettes")? */
+export const pluralOf = (e: WordEntry, i: number): boolean => e.plural === true || (typeof e.plural === 'object' && e.plural[i] === true);
 
 export type Tier = 1 | 2 | 3;
 export const TIERS: readonly { tier: Tier; from: number; to: number }[] = [
@@ -48,6 +65,7 @@ export interface Vocabulary {
 /** Printable ASCII, no spaces, lowercase */
 const ID = /^[!-~]+$/;
 
+const isGender = (v: unknown): v is Gender => v === 'm' || v === 'f';
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const texts = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.every(isText) ? v.map((s: string) => s.trim()) : null);
 
@@ -64,9 +82,20 @@ export function parseEntry(raw: unknown): WordEntry | null {
   const pos = r.pos as Pos;
   const entry: WordEntry = { id: r.id, rank: r.rank as number, pos, en, fr };
   if (pos === 'noun') {
-    // The article a player may type is checked against it
-    if (r.gender !== 'm' && r.gender !== 'f') return null;
+    // The article a player may type is checked against the gender and number of the form it comes with
+    if (!isGender(r.gender)) return null;
     entry.gender = r.gender;
+    if (r.genders !== undefined || fr.length > 1) {
+      const g = r.genders;
+      if (!Array.isArray(g) || g.length !== fr.length || !g.every(isGender) || g[0] !== r.gender) return null;
+      entry.genders = [...(g as Gender[])];
+    }
+    if (r.plural !== undefined) {
+      const p = r.plural;
+      if (p === true) entry.plural = true;
+      else if (Array.isArray(p) && p.length === fr.length && p.every((x) => typeof x === 'boolean')) entry.plural = [...(p as boolean[])];
+      else return null;
+    }
   }
   return entry;
 }
