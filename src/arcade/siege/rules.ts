@@ -419,9 +419,16 @@ const stored = runStore(arcadeKey('siege'), parseSiegeAttempt, Infinity);
 /** Siege's attempts: the arcade's run store, pruned on write by pruneAttempts instead of a plain cap */
 export const siegeAttempts: RunStore<SiegeAttempt> = {
   all: stored.all,
+  /** False when the browser refused the write (storage full): never throws, as the arcade's stores */
   add(run) {
     const runs = [...stored.all(), run].sort((a, b) => a.date - b.date);
-    localStorage.setItem(arcadeKey('siege'), JSON.stringify(pruneAttempts(runs)));
+    try {
+      localStorage.setItem(arcadeKey('siege'), JSON.stringify(pruneAttempts(runs)));
+      return true;
+    } catch (e) {
+      console.warn('Siege: attempt not saved', e);
+      return false;
+    }
   },
 };
 
