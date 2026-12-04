@@ -28,6 +28,7 @@ import {
   type Stage as SplitStageNumber,
 } from './rules';
 import {
+  chartOfSlot,
   chartPool,
   isBetter,
   isCleared,
@@ -121,7 +122,7 @@ const STAGE_RULE: Record<SplitStageNumber, string> = {
   1: 'Gems only: learn to place.',
   2: 'Walls on some rows: never be under one when it lands.',
   3: 'Long walls: stay out of their column for their whole length.',
-  4: 'Swap: for 8 bars the halves trade colors and keys. A rising tone and the columns’ colors warn a bar ahead.',
+  4: 'Swap: for about 8 bars the halves trade colors and keys. A rising tone and the columns’ colors warn a bar ahead.',
 };
 const STAGE_NAME: Record<SplitStageNumber, string> = { 1: 'Gems', 2: 'Walls', 3: 'Long walls', 4: 'Swap' };
 
@@ -301,8 +302,8 @@ export class SplitScreen {
     this.showCard();
     try {
       const song = await this.load(entry);
-      const chart = song.charts.find((c) => c.difficulty === slot.difficulty);
-      if (!chart) throw new Error(`no ${slot.difficulty} chart`);
+      const chart = chartOfSlot(song.charts, slot);
+      if (!chart) throw new Error(`no ${slot.difficulty} ${slot.level} chart`);
       await audio.unlock();
       if (token !== this.loadToken) return;
       const s = this.settings!;
@@ -385,7 +386,8 @@ export class SplitScreen {
     this.updateHud();
     audio.play(startMs);
     audio.play1('ui-start', { gain: 0.6 });
-    if (document.hidden) this.pause();
+    // A window shown but not focused gets no key: the track waits, as it does when focus is lost
+    if (document.hidden || !document.hasFocus()) this.pause();
   }
 
   // --------------------------------------------------------------------------

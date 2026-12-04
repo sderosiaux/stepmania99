@@ -9,22 +9,37 @@ import { START_COLUMNS, endTimeOf, halfOf, laneOf, swappedAt, type SplitTrack } 
 // tiny, so the screen tests build their songs here; the tracked simfiles under public/songs
 // give the generator real step patterns (streams, jacks, jumps, holds, one-sided rows).
 
-/** A .sm file with one dance-single chart; `measures` are rows of four columns, ',' between measures */
-export function sm(measures: readonly string[], opts: { bpm?: number; offset?: number; difficulty?: string; level?: number; music?: string; stops?: string } = {}): string {
+interface SmOptions {
+  bpm?: number;
+  /** A whole #BPMS value ("0=120,8=60000,12=120"), instead of `bpm` */
+  bpms?: string;
+  offset?: number;
+  difficulty?: string;
+  level?: number;
+  music?: string;
+  stops?: string;
+  /** More dance-single charts after the first one */
+  more?: { measures: readonly string[]; difficulty: string; level: number }[];
+}
+
+const notesBlock = (measures: readonly string[], difficulty: string, level: number): string => `#NOTES:
+     dance-single:
+     :
+     ${difficulty}:
+     ${level}:
+     0,0,0,0,0:
+${measures.join('\n,\n')}
+;`;
+
+/** A .sm file with one dance-single chart (or more); `measures` are rows of four columns, ',' between measures */
+export function sm(measures: readonly string[], opts: SmOptions = {}): string {
   return `#TITLE:Fixture;
 #ARTIST:Tests;
 #MUSIC:${opts.music ?? 'virtual'};
 #OFFSET:${opts.offset ?? 0};
-#BPMS:0.000=${opts.bpm ?? 120};
+#BPMS:${opts.bpms ?? `0.000=${opts.bpm ?? 120}`};
 #STOPS:${opts.stops ?? ''};
-#NOTES:
-     dance-single:
-     :
-     ${opts.difficulty ?? 'Easy'}:
-     ${opts.level ?? 1}:
-     0,0,0,0,0:
-${measures.join('\n,\n')}
-;`;
+${[notesBlock(measures, opts.difficulty ?? 'Easy', opts.level ?? 1), ...(opts.more ?? []).map((c) => notesBlock(c.measures, c.difficulty, c.level))].join('\n')}`;
 }
 
 export function songOf(text: string, id = 'fixture'): Song {
@@ -67,7 +82,12 @@ export function trackedCharts(): { name: string; chart: Chart; timing: TimingDat
   });
 }
 
-/** The presses of a player who never misses: each move halfway between the last constraint and the next */
+/**
+ * The presses of a player who never misses: each move halfway between the last constraint and the
+ * next, with the key the colors show for the object it is for (the key of its column when it
+ * lands). A move whose span crossed a Swap edge would press the other mapping's key and send the
+ * other orb: this player follows the colors, so the Swap's fairness is tested, not assumed.
+ */
 export function perfectPresses(track: SplitTrack): { lane: number; t: number }[] {
   const presses: { lane: number; t: number }[] = [];
   for (const h of [0, 1]) {
@@ -77,7 +97,7 @@ export function perfectPresses(track: SplitTrack): { lane: number; t: number }[]
       const want = o.kind === 'gem' ? o.column : column === o.column ? o.column ^ 1 : column;
       if (want !== column) {
         const t = free === -Infinity ? o.time - 100 : (free + o.time) / 2;
-        presses.push({ lane: laneOf(want, swappedAt(track.swaps, t)), t });
+        presses.push({ lane: laneOf(want, swappedAt(track.swaps, o.time)), t });
         column = want;
       }
       free = Math.max(free, endTimeOf(o));

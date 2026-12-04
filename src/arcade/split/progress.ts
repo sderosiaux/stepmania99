@@ -2,6 +2,7 @@ import type { Difficulty, InputSource } from '../../types';
 import { INPUT_SOURCES } from '../../types';
 import { DIFFICULTY_ORDER, type SongEntry } from '../../core/manifest';
 import { arcadeKey, isCount, isFiniteNumber, isObject, runStore, stateStore } from '../storage';
+import { LIVES, enoughGems, starsFor } from './rules';
 
 // ============================================================================
 // Split progression: the ladder of tracks, and what is saved.
@@ -17,8 +18,12 @@ import { arcadeKey, isCount, isFiniteNumber, isObject, runStore, stateStore } fr
 // A track keeps its chart once assigned: retrying a lost track replays the
 // same song, and "best per track" means one thing. A chart that left the
 // library is replaced by another of the same level when the ladder is synced.
+// A chart is its song, difficulty and level: a song can hold two charts of one
+// difficulty (an Edit reads as Medium), and the level on the card must be the
+// chart played.
 //
-// Saved data is checked on load; anything malformed is dropped, never repaired.
+// Saved data is checked on load; anything malformed, or that the game can't
+// produce (stars that don't add up), is dropped, never repaired.
 // ============================================================================
 
 export interface TrackSlot {
@@ -75,7 +80,11 @@ export function pickChart(pool: readonly PoolChart[], level: number, used: Reado
   return sorted[Math.min(sorted.length - 1, Math.floor(random() * sorted.length))]!;
 }
 
-const sameSlot = (a: TrackSlot, b: TrackSlot): boolean => a.songId === b.songId && a.difficulty === b.difficulty;
+export const sameSlot = (a: TrackSlot, b: TrackSlot): boolean => a.songId === b.songId && a.difficulty === b.difficulty && a.level === b.level;
+
+/** The chart of a loaded song a track plays (the first one when a song repeats a difficulty and level) */
+export const chartOfSlot = <C extends { difficulty: Difficulty; level: number }>(charts: readonly C[], slot: TrackSlot): C | undefined =>
+  charts.find((c) => c.difficulty === slot.difficulty && c.level === slot.level);
 
 /**
  * The ladder against the library: tracks whose chart left the library get another of the same
@@ -152,10 +161,15 @@ const isLevel = (v: unknown): v is number => Number.isInteger(v) && (v as number
 const isDifficulty = (v: unknown): v is Difficulty => DIFFICULTY_ORDER.includes(v as Difficulty);
 const isSongId = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
+/**
+ * A best as the game makes them: 1 star is a finish under 90 % of the gems, 2 or 3 stars at 90 %
+ * or more (whether 3 had no wall hit, a best doesn't say)
+ */
 function parseBest(raw: unknown): TrackBest | null {
   if (!isObject(raw)) return null;
   const { stars, gems, total, sharp } = raw;
   if (!isStars(stars) || !isCount(gems) || !isCount(total) || !isCount(sharp) || gems > total || sharp > gems) return null;
+  if (stars > 0 && enoughGems({ gems, total }) !== stars >= 2) return null;
   return { stars, gems, total, sharp };
 }
 
@@ -166,8 +180,10 @@ export function parseSplitAttempt(raw: unknown): SplitAttempt | null {
   if (typeof r.finished !== 'boolean' || !INPUT_SOURCES.includes(r.source as InputSource) || !isCount(r.hits)) return null;
   const best = parseBest(r);
   if (!best) return null;
-  // Stars without finishing, or a finished track with none, is not an attempt this game makes
-  if (r.finished !== best.stars > 0) return null;
+  // Only a finish keeps a life, and only running out of lives ends a saved attempt early
+  if (r.finished ? r.hits >= LIVES : r.hits !== LIVES) return null;
+  // The stars must add up: none unfinished, 2 at 90 % of the gems, 3 with that and no wall hit
+  if (best.stars !== starsFor(r.finished, { gems: best.gems, total: best.total, hits: r.hits })) return null;
   return {
     date: r.date,
     track: r.track,
