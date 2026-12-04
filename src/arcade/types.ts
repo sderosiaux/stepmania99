@@ -17,7 +17,7 @@ import type { PlayChart } from './play';
 // Design rules for every game are in docs/arcade/GAME_SPEC.md, Part A.
 // ============================================================================
 
-export const ARCADE_GAME_IDS = ['reflex', 'vision', 'memory', 'tempo', 'ramp', 'split', 'run', 'siege', 'words'] as const;
+export const ARCADE_GAME_IDS = ['reflex', 'vision', 'memory', 'tempo', 'ramp', 'run', 'siege', 'words'] as const;
 export type ArcadeGameId = (typeof ARCADE_GAME_IDS)[number];
 
 export type ArcadeFamily = 'instrument' | 'ladder' | 'progression';

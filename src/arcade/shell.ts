@@ -10,7 +10,7 @@ import { makePlayChart } from './play';
 import type { ArcadeContext, ArcadeGame, ArcadeGameDef, ArcadeGameId } from './types';
 
 // ============================================================================
-// Arcade shell: the mosaic of nine tiles, and the door to each game.
+// Arcade shell: the mosaic of eight tiles, and the door to each game.
 //
 // Opening a tile gives the game a fresh layer and the stage (ArcadeContext);
 // leaving it (ctx.exit, or the shell hiding) calls the game's close() and
@@ -18,7 +18,7 @@ import type { ArcadeContext, ArcadeGame, ArcadeGameDef, ArcadeGameId } from './t
 // app's menu backdrop stops (ownsStage).
 // ============================================================================
 
-const COLUMNS = 3;
+const COLUMNS = 4;
 
 export interface ArcadeDeps {
   stage: Stage;
@@ -45,7 +45,7 @@ export class ArcadeScreen {
     this.root.className = 'arcade hidden';
     this.root.innerHTML = `
       <div class="arc-mosaic">
-        <header class="arc-head"><h1>Arcade</h1><p>Nine games on four arrows</p></header>
+        <header class="arc-head"><h1>Arcade</h1><p>Eight games on four arrows</p></header>
         <div class="arc-grid"></div>
         <footer class="arc-foot"><span><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> Choose</span><span><kbd>Enter</kbd> Play</span><span><kbd>Esc</kbd> Back</span></footer>
       </div>`;

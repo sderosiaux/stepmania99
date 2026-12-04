@@ -1,6 +1,6 @@
 # Arcade: game spec
 
-Nine keyboard micro-games behind one key, each built on the four arrows of the rhythm game and each testing or training one ability: reaction, sight, memory, inner tempo, speed, two-handed control, vocabulary, and the main game itself under roguelite pressure.
+Eight keyboard micro-games behind one key, each built on the four arrows of the rhythm game (or the whole keyboard, for Words) and each testing or training one ability: reaction, sight, memory, inner tempo, speed, typing, and the main game itself under roguelite pressure.
 
 This file is the design contract for the agents that build the arcade. Part A holds the rules every game shares. Part B has one section per game. Anything a game section does not say, Part A decides. Anything neither says is an open question (end of file), not a free choice.
 
@@ -10,7 +10,7 @@ This file is the design contract for the agents that build the arcade. Part A ho
 
 ## A1. Concept
 
-A mosaic of nine tiles in the desktop app and the web build. Each tile is a short game with one rule set, one number to beat, and a history that remembers when you played. Three of them are instruments (the number is the point), two are record ladders, four are progression games with unlocks.
+A mosaic of eight tiles in the desktop app and the web build. Each tile is a short game with one rule set, one number to beat, and a history that remembers when you played. Three of them are instruments (the number is the point), two are record ladders, three are progression games with unlocks.
 
 | Tile | Family | One line |
 |---|---|---|
@@ -21,18 +21,17 @@ A mosaic of nine tiles in the desktop app and the web build. Each tile is a shor
 | Ramp | ladder | An endless stream that speeds up until you break |
 | Run | progression | A roguelite of chart sections with cards between floors |
 | Siege | progression | The chart attacks the core from four sides |
-| Split | progression | One orb per hand, catch gems and dodge walls in time |
 | Words | progression | Type the translation before the word lands, English and French |
 
 ## A2. Player fantasy
 
-"My hands and eyes are instruments, and this is the lab where I tune them." Mechanically: the same four arrows mean something different in every room. In Reflex they answer a light, in Tempo they replace a metronome, in Siege they aim, in Split they place, in Memory they recall.
+"My hands and eyes are instruments, and this is the lab where I tune them." Mechanically: the same four arrows mean something different in every room. In Reflex they answer a light, in Tempo they replace a metronome, in Siege they aim, in Memory they recall.
 
 ## A3. Design principles
 
 1. **One rule per game, learnable in one try.** The intro card explains the rule in two sentences at most. If a game needs a third sentence, the rule is wrong.
-2. **The arrows keep their meaning.** ← ↓ ↑ → are always the same keys (arrows or S D K L, a dance pad too), always in that left-to-right order, always in their lane colors (pink, cyan, green, orange). A game may place them differently (Siege puts them on four sides, Vision on a ring) but the direction of a key never contradicts the side of the screen where its target is. The one exception is designed: Split's Swap (B8), announced a bar ahead, is the arcade's only rule inversion.
-3. **Under two minutes per attempt, except the three long games.** Reflex, Vision, Tempo, Memory, Ramp and a Split track fit a coffee break. Run, Siege and Words are the long sessions (5 to 15 minutes).
+2. **The arrows keep their meaning.** ← ↓ ↑ → are always the same keys (arrows or S D K L, a dance pad too), always in that left-to-right order, always in their lane colors (pink, cyan, green, orange). A game may place them differently (Siege puts them on four sides, Vision on a ring) but the direction of a key never contradicts the side of the screen where its target is.
+3. **Under two minutes per attempt, except the three long games.** Reflex, Vision, Tempo, Memory and Ramp fit a coffee break. Run, Siege and Words are the long sessions (5 to 15 minutes).
 4. **Every number has a history.** Each finished attempt is kept with its date and time. Instruments show by time of day; ladders show the best and the last runs; progression games show unlocks.
 5. **Measurement games never lie about time.** A reaction is measured from the frame that drew the stimulus to the event timestamp of the press. A rhythm tap is measured on the audio clock with the player's calibrated offset. No game may time anything with `setTimeout` or with the frame a press was processed in.
 6. **Progression adds rules.** As a ladder or progression game advances, the player meets a new pattern kind, an inverted rule or a new verb. Speed alone never counts as a new stage.
@@ -42,9 +41,9 @@ A mosaic of nine tiles in the desktop app and the web build. Each tile is a shor
 - **Key:** the physical key `KeyQ` on song select (solo only, as Reflex today). On an AZERTY keyboard that key is labelled **A**, and the player calls the arcade "the A menu". Every label that names this key reads the layout (`navigator.keyboard.getLayoutMap()` where available, `Q` otherwise).
 - **Visible entry:** an `Arcade` button in the song-select header, next to Jukebox, showing that key label. The arcade is now a real feature, not an easter egg.
 - **Deep links:** `?arcade` opens the mosaic after the title screen; `?arcade=<tile id>` opens a game's intro card; `?reflex` keeps working and opens Reflex.
-- **Mosaic:** 3 × 3 tiles. Rows: Reflex, Vision, Memory / Tempo, Ramp, Split / Run, Siege, Words. Arrow keys move the selection, Enter opens the game's intro card, Esc returns to song select.
-- **Esc everywhere:** in the short games (Reflex, Vision, Memory, Tempo), Esc during an attempt stops it, not saved. The games with music (Ramp, Run, Siege, Split) and Words open a pause card first, as gameplay does; Esc on it stops the attempt (not saved; in Run it counts as losing the run). On an intro or results card, Esc returns to the mosaic.
-- **Focus lost:** games timed against frames (Reflex, Vision, Memory) drop the attempt. Tempo drops it too: resuming in silence would need a cue the game forbids, and resuming with new clicks would hide a second attempt inside the first. The games with music (Ramp, Run, Siege, Split) pause, as gameplay does, including when focus is already gone as the song starts. Words pauses.
+- **Mosaic:** 4 × 2 tiles. Rows: Reflex, Vision, Memory, Tempo / Ramp, Run, Siege, Words. Arrow keys move the selection, Enter opens the game's intro card, Esc returns to song select.
+- **Esc everywhere:** in the short games (Reflex, Vision, Memory, Tempo), Esc during an attempt stops it, not saved. The games with music (Ramp, Run, Siege) and Words open a pause card first, as gameplay does; Esc on it stops the attempt (not saved; in Run it counts as losing the run). On an intro or results card, Esc returns to the mosaic.
+- **Focus lost:** games timed against frames (Reflex, Vision, Memory) drop the attempt. Tempo drops it too: resuming in silence would need a cue the game forbids, and resuming with new clicks would hide a second attempt inside the first. The games with music (Ramp, Run, Siege) pause, as gameplay does, including when focus is already gone as the song starts. Words pauses.
 
 ## A5. Tile anatomy
 
@@ -72,7 +71,7 @@ Reflex already follows this flow; it is the reference implementation.
 |---|---|---|
 | Lane input | all but Words | Lanes come from the game's input manager: keyboard arrows, S D K L, dance pad. Each press carries its event timestamp and its source. |
 | Frame timing | Reflex, Vision, Memory | A stimulus counts as shown from the rAF timestamp of the frame that draws it. |
-| Audio timing | Tempo, Ramp, Run, Siege, Split | Times are song time on the audio output clock; presses are mapped through it with the settings' offset. |
+| Audio timing | Tempo, Ramp, Run, Siege | Times are song time on the audio output clock; presses are mapped through it with the settings' offset. |
 | Judgment | Tempo, Ramp, Run, Siege | The game's windows: 22.5 / 45 / 90 / 135 / 180 ms. Great or better keeps a combo, unless a game says otherwise. |
 | Sources | instruments | Keyboard and pad attempts are stored apart and never compared. |
 | Records | all | Arcade attempts never touch song records, play counts or personal levels. |
@@ -82,13 +81,13 @@ Reflex already follows this flow; it is the reference implementation.
 ## A8. Art direction (shared)
 
 - Same world as the game: synthwave background, neon extruded arrows, bloom, the four lane colors. Night and Focus effects settings apply.
-- Each game adds one signature element and nothing else: Vision the mask burst, Tempo the silent ring, Memory the four sockets, Ramp the stage banner, Run the floor map, Siege the core, Split the two orbs, Words the falling glass cards.
+- Each game adds one signature element and nothing else: Vision the mask burst, Tempo the silent ring, Memory the four sockets, Ramp the stage banner, Run the floor map, Siege the core, Words the falling glass cards.
 - Text is DOM over the canvas, as in the game (Orbitron numbers, Chakra Petch text). Big numbers are for the one number that matters.
 
 ## A9. Sound (shared)
 
 - Sound effects come from the game's existing set (`assist-clap`, `ui-*`, `combo-break`, `mine-explode`, `clear-fanfare`…) plus one new primitive: **lane tones**, four short synthesized notes of a major-seventh chord, one per lane (← C, ↓ E, ↑ G, → B), used by Memory and Tempo's polyrhythm tier.
-- Only Run, Siege, Split and Ramp have music. The others are silent or clicked: music would give a rhythm to lean on.
+- Only Run, Siege and Ramp have music. The others are silent or clicked: music would give a rhythm to lean on.
 
 ## A10. Technical constraints that shape design
 
@@ -427,53 +426,9 @@ Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "to
 
 ---
 
-## B8. Split
+## B8. Split (removed)
 
-**Concept.** Two orbs at the bottom of four columns: the left hand moves one between the two left columns, the right hand moves the other between the two right columns. Gems and walls fall in time with the music. Be under every gem, never under a wall.
-
-**Fantasy.** "My hands are two players."
-
-**Loop.** `read both halves → place each orb → catch / dodge → the halves ask for different things at the same time`
-
-**Controls.** ← puts the left orb in column 1, ↓ in column 2; ↑ puts the right orb in column 3, → in column 4. An orb stays where it was put. Keyboard or pad.
-
-**Rules.**
-- **Position, not taps.** What counts is where an orb is when an object reaches its line. A press counts from its event timestamp; a press the game handles after that instant was already settled moves the orb from the settled instant on.
-- **Gem.** Orb in its column on arrival: caught. A move into the gem's column within 50 ms of its arrival is a **sharp catch** (bonus). A press handled late is never sharp: it did not move the orb when it was pressed.
-- **Wall.** Orb in its column on arrival: hit, one of 3 lives lost. A long wall hits an orb that enters its column at any point before its end.
-- **Always solvable.** In one half, a wall and a gem never share a column at the same time (a long wall covers its whole length) and two walls never overlap. Around every wall the half keeps the **minimum gap**, an eighth note and at least 120 ms of song time: the wall arrives at least that long after the end of the half's previous object, and no gem lands in the wall's column less than that after the wall's end. The gap is measured in ms as well as in beats because the field scrolls in song time, and old gimmick charts fake warps with huge BPMs (`#BPMS:0=120,8=60000,12=120` fits four beats in 4 ms).
-- **Generation.** From a library chart: a note in lane c becomes a gem in column c, one gem per half and row (an orb is in one column). From track 4, each row gets at most one wall, with the chance in the table below: in the other column of a gem's half, or, in a half with no note on that row, in the column mirroring the other half's gem. A chart's empty half (under 20 % of its notes) gets that wall twice as often. From track 7, holds become long walls in their own column. A wall that would break a rule above is not drawn, and a hold that can't be a long wall stays a gem at its head. Which note of a later row becomes its half's gem is drawn later, so the gap after a wall is checked against every note of the wall's lane.
-- **End.** The song ends with a life left (stars), or 3 lives are lost.
-
-**Progression.** A track is a library chart: a song, a difficulty and a level. A song can hold two charts of one difficulty (an Edit reads as Medium), and the level on the card is always the chart played. Track 1 is a chart of the library's lowest level. Clearing a track opens the next one: a chart of the cleared level + 1, or of the next level up when the library has none at that level. Past the library's highest level, new tracks stay at that level while their numbers keep counting, so the rules that come with the track number arrive in order whatever levels the library holds. A track keeps its chart and its walls (seeded by the track): a retry replays the same rows.
-
-| Tracks | Wall chance per row | Change |
-|---|---|---|
-| 1-3 | none | gems only: learn to place |
-| 4-6 | 30 % | walls on some rows |
-| 7-9 | 35 % | long walls (from holds): stay out for their whole length |
-| 10+ | 40 % | **Swap**: for about 8 bars at a time, the colors of the halves swap and the left hand's keys move the right orb. Announced over the bar before by the columns' colors crossing over, a rising tone (C E G B, one per beat) and a SWAP banner; the way back by the colors crossing back, a falling tone and SWAP BACK over the Swap's last bar |
-
-**Swap edges.** A gem that lands just after an edge is drawn in its new key's color, but a press before the edge still uses the old mapping, so a player who follows the color early moves the other orb. No orb ever has to move within one beat (and 250 ms) of an edge, on either side. In each half, every move, from the end of one object to the arrival of the next object that needs the other column, lies entirely before that quiet zone or entirely after it. The orbs start in the outer columns, so a first object in an inner column needs a move from the start of the track. The plan is 8 bars as usual from the bar of the first object, then 8 bars swapped, 8 as usual, and so on; each edge goes on a quiet whole beat near its planned place:
-- the start on the quiet beat nearest the planned one (the later one on a tie), at least 2 bars after the previous Swap's end (or the first bar), before the last object, and with a quiet end available;
-- the end on the quiet beat nearest 8 bars after the start, at most 4 bars away, so a Swap lasts 4 to 12 bars;
-- the next Swap is planned 8 bars after this one's end.
-
-Where no quiet start is left, the track has no more Swaps. A dense chart gets fewer Swaps (on the tracked charts about half of the planned ones are played), never one that asks for a move at its edge. The announcement moves with the edge: always the bar before the start, and the last bar before the end.
-
-**Representative situations.** Track 1: gems on the beat, both hands mirror each other. Track 5: a wall on the left while a gem comes on the right, the left hand learns to stay. Track 10: the first Swap; almost everyone loses a life in its first bar and then gets it.
-
-**Feedback.** Orbs glow in their half's colors; a catch sparkles, a sharp catch rings; a wall hit cracks the orb and dims the screen for a moment. Stars add up: 1 when the song ends with a life left, 2 with that and at least 90 % of the gems, 3 with both and no wall hit. Tracks 1-3 have no wall, so 2 stars there are 3.
-
-**Failure.** Three lives; a lost track keeps its best stars.
-
-**Numbers and storage.** Number: stars per track, gems caught. Next track, best per track, last 4 attempts. Saved data is checked on load. An attempt or a best the game could not have produced is dropped, never repaired: stars that don't match the gems and hits, a finished track with no life left, an unfinished one with a life left (leaving a track is not saved), a best of 2 or 3 stars under 90 % of the gems or of 1 star at 90 % or more.
-
-**Edge cases.** A chart with notes only in one half: walls are drawn more often in the empty half so both hands work. Holding two keys of one half: the last one pressed wins. A track that starts while the window is shown but not focused starts paused, as when focus is lost. A chart with BPM gimmicks: the gaps hold in ms. A dense chart may get few Swaps, or none.
-
-**Validation.** PASS: track 5 is cleared by a new player within three attempts. PASS: players say the Swap was surprising and fair. FAIL: losses come from unreadable rows (two objects too close) rather than from the hands' independence.
-
-**Contract.** Generated from real songs and charts on the audio clock. The solvability rules are never broken.
+Split (one orb per hand, gems and walls from a chart) was built and dropped after the first playtest on 2026-12-04: not fun. Its tile, code and saved data key (`sm99.arcade.split.*`, no longer read) are gone.
 
 ---
 
@@ -547,7 +502,7 @@ Where no quiet start is left, the track has no more Swaps. A dense chart gets fe
 1. Never time a stimulus or a press with timers or processing time: frame timestamps for visual stimuli, the audio clock for anything on a beat, event timestamps for presses.
 2. Never write to song records, play counts, the run log or personal levels from the arcade.
 3. Never change a game's protocol without a new storage key.
-4. Never let a key's direction contradict the side of the screen where its target is, except during Split's announced Swap.
+4. Never let a key's direction contradict the side of the screen where its target is.
 5. Never leave objects on the stage or listeners on the window after leaving a game.
 6. Every game ships with tests for its rules and its saved-data checks.
 

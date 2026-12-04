@@ -14,7 +14,7 @@
 .arc-head h1 { font: 900 clamp(2rem, 4vw, 3rem) var(--font-display); letter-spacing: 0.3em; text-transform: uppercase; text-shadow: 0 0 24px var(--accent-magenta); }
 .arc-head p { color: var(--text-secondary); letter-spacing: 0.2em; text-transform: uppercase; font-size: 0.8rem; }
 
-.arc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem; width: min(1100px, 94vw); align-self: center; }
+.arc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.2rem; width: min(1280px, 94vw); align-self: center; }
 .arc-tile {
   --fam: var(--accent-cyan);
   position: relative; display: grid; grid-template-rows: 4.2rem auto auto 1fr; gap: 0.35rem; text-align: left;

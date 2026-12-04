@@ -108,7 +108,7 @@ export class SongSelectScreen {
         <label class="search"><kbd>/</kbd><input type="search" placeholder="Search · lv:12 · my:12" aria-label="Search songs" /><span class="search-count"></span></label>
         <button class="sort-toggle" data-act="sort" title="Order the wheel by pack, level, my level, plays or favorites (Shift+G goes back)"><kbd>G</kbd><span>By</span><b></b></button>
         <div class="select-room"></div>
-        <button class="btn btn-ghost" data-act="arcade" title="Nine micro-games on the four arrows"><kbd>Q</kbd> Arcade</button>
+        <button class="btn btn-ghost" data-act="arcade" title="Eight micro-games on the four arrows"><kbd>Q</kbd> Arcade</button>
         <button class="btn btn-ghost" data-act="jukebox" title="Songs play themselves, shuffled from this list"><kbd>J</kbd> Jukebox</button>
         <button class="btn btn-ghost" data-act="mp"><kbd>M</kbd> Multiplayer</button>
       </header>
