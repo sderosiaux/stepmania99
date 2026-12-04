@@ -68,18 +68,18 @@ describe('arcade shell', () => {
     parent.remove();
   });
 
-  it('the registry lists the nine games in mosaic order', () => {
-    expect(ARCADE_GAMES.map((g) => g.id)).toEqual(['reflex', 'vision', 'memory', 'tempo', 'ramp', 'split', 'run', 'siege', 'words']);
+  it('the registry lists the eight games in mosaic order', () => {
+    expect(ARCADE_GAMES.map((g) => g.id)).toEqual(['reflex', 'vision', 'memory', 'tempo', 'ramp', 'run', 'siege', 'words']);
   });
 
-  it('shows nine tiles with their status, New when never played', () => {
+  it('shows eight tiles with their status, New when never played', () => {
     shell.show();
     expect(tiles().map((t) => t.dataset.id)).toEqual([...ARCADE_GAME_IDS]);
     expect(tiles()[2]!.querySelector('.arc-tile-status')!.textContent).toBe('Best 12');
     expect(tiles()[0]!.querySelector('.arc-tile-status')!.textContent).toBe('New');
   });
 
-  it('arrows move on a 3 × 3 grid and stop at its edges', () => {
+  it('arrows move on a 4 × 2 grid and stop at its edges', () => {
     shell.show();
     expect(selected()).toBe(0);
     key('ArrowLeft');
@@ -87,9 +87,12 @@ describe('arcade shell', () => {
     expect(selected()).toBe(0);
     key('ArrowRight');
     key('ArrowDown');
-    expect(selected()).toBe(4);
+    expect(selected()).toBe(5);
     key('ArrowDown');
-    key('ArrowDown');
+    expect(selected()).toBe(5);
+    key('ArrowRight');
+    key('ArrowRight');
+    key('ArrowRight');
     expect(selected()).toBe(7);
   });
 
@@ -119,7 +122,7 @@ describe('arcade shell', () => {
     shell.show('siege');
     stage.overlay.children.push({}, {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    games[7]!.calls.ctx!.exit();
+    games[6]!.calls.ctx!.exit();
     expect(stage.background.setImage).toHaveBeenCalledWith(null);
     expect(stage.setFocus).toHaveBeenCalledWith(false);
     expect(stage.setPerspective).toHaveBeenCalledWith(DEFAULT_SETTINGS.perspective);
@@ -137,9 +140,9 @@ describe('arcade shell', () => {
 
   it('show(id) goes straight to that game; hide() closes it', () => {
     shell.show('words');
-    expect(games[8]!.calls.open).toBe(1);
+    expect(games[7]!.calls.open).toBe(1);
     shell.hide();
-    expect(games[8]!.calls.close).toBe(1);
+    expect(games[7]!.calls.close).toBe(1);
     expect(shell.ownsStage).toBe(false);
   });
 
