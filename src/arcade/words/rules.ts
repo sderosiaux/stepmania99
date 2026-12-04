@@ -18,6 +18,11 @@ import type { Tier, Vocabulary, WordEntry } from './vocab';
 // follows the typing when what was typed fits another card and no longer the
 // focused one, so a green glow and an accepted Enter never disagree.
 //
+// A new card keeps clear of the cards on screen and of the last few drawn,
+// by prompt group rather than by word id: never the same word shown twice,
+// and never a card whose word is another's answer ("woman" over "femme" would
+// give both away). Enter with no card on screen does nothing.
+//
 // Driven by explicit times on the game's own clock (ms, stopped while paused)
 // and a seeded random, so tests replay any run. Words is not a measurement
 // game: card positions follow frame time, nothing is judged on time.
@@ -107,8 +112,8 @@ export class WordsSession {
   private nextId = 1;
   private lastSpawnAt = -Infinity;
   private emptySince: number;
-  /** Words drawn lately, newest last */
-  private readonly recent: string[] = [];
+  /** Cards drawn lately, newest last */
+  private readonly recent: { entry: WordEntry; dir: Direction }[] = [];
   private readonly answersIndex: AnswerIndex;
 
   constructor(
@@ -177,10 +182,14 @@ export class WordsSession {
 
   private spawn(t: number): Card | null {
     const dir: Direction = this.mode === 'mix' ? (this.random() < 0.5 ? 'en' : 'fr') : this.mode;
-    const onScreen = this.cards.map((c) => c.entry.id);
-    const request = { entries: this.vocab.entries, memory: this.memory, dir, mixed: this.mode === 'mix', random: this.random };
+    const index = this.answersIndex;
+    const nearOneOf =
+      (cards: readonly { entry: WordEntry; dir: Direction }[]) =>
+      (e: WordEntry): boolean =>
+        cards.some((c) => index.near(e, dir, c.entry, c.dir));
+    const request = { entries: this.vocab.entries, memory: this.memory, dir, sameInBoth: this.mode === 'mix' ? index.sameInBoth : null, random: this.random };
     // A vocabulary smaller than the gap would run dry: only the cards on screen are kept out then
-    const pick = pickWord({ ...request, exclude: new Set([...onScreen, ...this.recent]) }) ?? pickWord({ ...request, exclude: new Set(onScreen) });
+    const pick = pickWord({ ...request, excluded: nearOneOf([...this.cards, ...this.recent]) }) ?? pickWord({ ...request, excluded: nearOneOf(this.cards) });
     if (!pick) return null;
     const used = new Set(this.cards.map((c) => c.slot));
     const free = Array.from({ length: SLOTS }, (_, i) => i).filter((s) => !used.has(s));
@@ -188,7 +197,7 @@ export class WordsSession {
     const isNew = !recordOf(this.memory, pick.entry.id, dir);
     const card: Card = { id: this.nextId++, entry: pick.entry, dir, slot, spawnAt: t, fallMs: fallMs(this.cleared), answers: this.answersIndex.answers(pick.entry, dir), isNew };
     this.cards.push(card);
-    this.recent.push(pick.entry.id);
+    this.recent.push({ entry: pick.entry, dir });
     if (this.recent.length > REPEAT_GAP) this.recent.shift();
     if (isNew) this.newWords++;
     this.lastSpawnAt = t;
@@ -196,9 +205,9 @@ export class WordsSession {
     return card;
   }
 
-  /** Enter with `text` at `t` */
+  /** Enter with `text` at `t`; with no card on screen it is no submit at all (no wrong, no accuracy lost) */
   submit(text: string, t: number, date: number): WordsEvent[] {
-    if (this.over || !text.trim()) return [];
+    if (this.over || !text.trim() || this.cards.length === 0) return [];
     let hit: { card: Card; grade: Grade; text: string } | null = null;
     for (const card of this.cards) {
       const j = judge(card.answers, text);

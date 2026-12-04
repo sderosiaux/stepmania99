@@ -20,8 +20,21 @@ import {
 } from '../../../../src/arcade/words/rules';
 import { boxOf, initialMemory, recordRight, type WordsMemory } from '../../../../src/arcade/words/memory';
 import { REPEAT_GAP } from '../../../../src/arcade/words/memory';
-import { ALREADY, HOUSE, TABLE, plain, seq, vocabOf, word } from './fixtures';
+import { ALREADY, HOUSE, TABLE, noun, plain, seq, vocabOf, word } from './fixtures';
 import type { WordEntry } from '../../../../src/arcade/words/vocab';
+import { AnswerIndex } from '../../../../src/arcade/words/match';
+
+/** A seeded random (mulberry32): long runs that replay exactly */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /** Answer of a plain() word in a direction */
 const answerOf = (c: Card): string => (c.dir === 'en' ? c.entry.fr[0]! : c.entry.en[0]!);
@@ -88,6 +101,19 @@ describe('a run', () => {
     s.tick(BREATH_MS, 1);
     expect(s.submit('deja', 1000, 1)[0]).toMatchObject({ type: 'clear', grade: 'good', text: 'déjà', points: POINTS.good });
     expect([s.good, s.points]).toEqual([1, 50]);
+  });
+
+  it('Enter with no card on screen is no submit: no wrong, no accuracy lost', () => {
+    const s = session(entries);
+    expect(s.submit('mw1', 100, 1)).toEqual([]);
+    expect(s.wrong).toBe(0);
+    expect(accuracyOf(s.run(1))).toBeNull();
+    s.tick(BREATH_MS, 1);
+    s.submit(answerOf(s.cards[0]!), BREATH_MS, 1);
+    // between two cards
+    expect(s.cards).toEqual([]);
+    expect(s.submit('anything', BREATH_MS + 10, 1)).toEqual([]);
+    expect(s.wrong).toBe(0);
   });
 
   it('a wrong submit shakes the focused card, which keeps falling; the box does not move', () => {
@@ -265,6 +291,45 @@ describe('a run', () => {
     for (let i = REPEAT_GAP; i < drawn.length; i++) expect(drawn.slice(i - REPEAT_GAP, i)).not.toContain(drawn[i]);
   });
 
+  it('mixed mode: no card shows another card\'s answer, no word shows twice, and the gap holds per prompt group', () => {
+    // Words that answer each other across directions (woman / femme), share a shown word (grand,
+    // femme), or both: with plain words around them so the gap never runs dry
+    const close = [
+      noun('woman', 1, ['woman', 'wife'], ['femme'], 'f'),
+      noun('wife', 2, ['wife', 'woman'], ['femme', 'épouse'], 'f'),
+      noun('room', 3, ['room'], ['pièce', 'chambre'], 'f'),
+      noun('bedroom', 4, ['bedroom', 'room'], ['chambre'], 'f'),
+      word('big', 5, 'adjective', ['big'], ['grand', 'gros']),
+      word('tall', 6, 'adjective', ['tall'], ['grand']),
+      word('large', 7, 'adjective', ['large', 'big'], ['grand', 'large']),
+      noun('chance_en', 8, ['chance'], ['occasion'], 'f'),
+      noun('luck', 9, ['luck'], ['chance'], 'f'),
+    ];
+    const entries = [...close, ...plain(14, 20)];
+    const index = new AnswerIndex(entries);
+    const s = new WordsSession(vocabOf(entries), initialMemory(), 'mix', 0, seeded(7), index);
+    const drawn: Card[] = [];
+    let t = 0;
+    let spawns = 0;
+    while (spawns < 400) {
+      for (const e of s.tick((t += 50), 1)) {
+        if (e.type !== 'spawn') continue;
+        spawns++;
+        const card = e.card;
+        for (const other of s.cards) if (other !== card) expect(index.near(card.entry, card.dir, other.entry, other.dir), `${card.entry.id}/${card.dir} with ${other.entry.id}/${other.dir} on screen`).toBe(false);
+        for (const before of drawn.slice(-REPEAT_GAP)) expect(index.near(card.entry, card.dir, before.entry, before.dir), `${card.entry.id}/${card.dir} right after ${before.entry.id}/${before.dir}`).toBe(false);
+        drawn.push(card);
+      }
+      // the screen fills up to its limit, then the lowest card is answered
+      if (s.cards.length >= maxCards(s.cleared)) s.submit(answerOf(s.lowest(t)!), t, 1);
+    }
+    expect(s.lives).toBe(LIVES);
+    // the close words did come, in both directions, and up to three cards shared the screen
+    const seen = new Set(drawn.map((c) => `${c.entry.id}/${c.dir}`));
+    for (const id of ['woman', 'wife', 'big', 'tall', 'room', 'bedroom']) for (const dir of ['en', 'fr']) expect(seen.has(`${id}/${dir}`), `${id}/${dir}`).toBe(true);
+    expect(s.cleared).toBeGreaterThan(20);
+  });
+
   it('a vocabulary smaller than the gap still deals cards', () => {
     const s = session(plain(2, 1));
     expect(() => clearMany(s, 6)).not.toThrow();
@@ -304,10 +369,12 @@ describe('a run', () => {
 
   it('sums the run up', () => {
     const s = session(entries);
-    const t = clearMany(s, 4);
+    let t = clearMany(s, 4);
+    while (s.cards.length === 0) s.tick((t += 50), 1);
     s.submit('nope', t, 1);
     const r = s.run(123);
-    expect(r).toEqual({ date: 123, mode: 'en', tier: 1, perfect: 4, good: 0, wrong: 1, newWords: 4, movedUp: 4, points: 400 });
+    // the fifth card, answered wrong, was met too
+    expect(r).toEqual({ date: 123, mode: 'en', tier: 1, perfect: 4, good: 0, wrong: 1, newWords: 5, movedUp: 4, points: 400 });
     expect(accuracyOf(r)).toBe(0.8);
     expect(accuracyOf({ perfect: 0, good: 0, wrong: 0 })).toBeNull();
   });

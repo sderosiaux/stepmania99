@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_BOX,
   boxOf,
@@ -16,6 +16,13 @@ import {
   type WordsMemory,
 } from '../../../../src/arcade/words/memory';
 import { HOUSE, TABLE, plain, seq } from './fixtures';
+import type { WordEntry } from '../../../../src/arcade/words/vocab';
+
+/** An exclusion that keeps these ids out */
+const out =
+  (...ids: string[]) =>
+  (e: WordEntry): boolean =>
+    ids.includes(e.id);
 
 const withBoxes = (boxes: Record<string, [number, number]>, dir: 'en' | 'fr' = 'en', tier: 1 | 2 | 3 = 1): WordsMemory => ({
   tier,
@@ -78,13 +85,13 @@ describe('tiers', () => {
 
 describe('the next word', () => {
   const entries = [...plain(6, 1), ...plain(3, 301, 'x'), TABLE];
-  const req = (memory: WordsMemory, over: Partial<PickRequest> = {}): PickRequest => ({ entries, memory, dir: 'en', mixed: false, exclude: new Set(), random: seq(0.5), ...over });
+  const req = (memory: WordsMemory, over: Partial<PickRequest> = {}): PickRequest => ({ entries, memory, dir: 'en', sameInBoth: null, excluded: () => false, random: seq(0.5), ...over });
 
   it('due: the lowest box first, then the longest unseen, then the most frequent', () => {
     const m = withBoxes({ w1: [2, 10], w2: [0, 50], w3: [0, 20], w4: [0, 20], w5: [1, 1] });
     expect(pickDue(req(m))!.id).toBe('w3');
-    expect(pickDue(req(m, { exclude: new Set(['w3']) }))!.id).toBe('w4');
-    expect(pickDue(req(m, { exclude: new Set(['w2', 'w3', 'w4']) }))!.id).toBe('w5');
+    expect(pickDue(req(m, { excluded: out('w3') }))!.id).toBe('w4');
+    expect(pickDue(req(m, { excluded: out('w2', 'w3', 'w4') }))!.id).toBe('w5');
   });
 
   it('due words are per direction', () => {
@@ -126,8 +133,26 @@ describe('the next word', () => {
     const onlyTable = [TABLE, HOUSE];
     const m = withBoxes({ table: [0, 1], house: [3, 5] });
     expect(pickDue(req(m, { entries: onlyTable }))!.id).toBe('table');
-    expect(pickDue(req(m, { entries: onlyTable, mixed: true }))!.id).toBe('house');
-    expect(pickNew(req(initialMemory(), { entries: [TABLE], mixed: true }))).toBeNull();
+    expect(pickDue(req(m, { entries: onlyTable, sameInBoth: new Set(['table']) }))!.id).toBe('house');
+    expect(pickNew(req(initialMemory(), { entries: [TABLE], sameInBoth: new Set(['table']) }))).toBeNull();
+  });
+
+  it('the costly checks only run on words the tier and the record let through', () => {
+    // w1 and w2 met; the others never
+    const m = withBoxes({ w1: [0, 1], w2: [1, 1] });
+    const same = new Set<string>();
+    const has = vi.spyOn(same, 'has');
+    const excluded = vi.fn((_e: WordEntry) => false);
+    expect(pickDue(req(m, { sameInBoth: same, excluded }))!.id).toBe('w1');
+    // due: only words met in this direction are asked about; w2 never beats w1, so it is not asked either
+    expect(has.mock.calls.map(([id]) => id)).toEqual(['w1']);
+    expect(excluded.mock.calls.map(([e]) => e.id)).toEqual(['w1']);
+    has.mockClear();
+    excluded.mockClear();
+    pickNew(req(m, { sameInBoth: same, excluded }));
+    // new: only tier-1 words never met
+    expect(has.mock.calls.map(([id]) => id)).toEqual(['w3', 'w4', 'w5', 'w6', 'table']);
+    expect(excluded).toHaveBeenCalledTimes(5);
   });
 });
 

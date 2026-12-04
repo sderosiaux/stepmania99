@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../../src/audio', () => ({ audio: { play1: vi.fn(), stopPreview: vi.fn(), stopMenuMusic: vi.fn() } }));
 
 import { FLOOR, SLOT_X, WordsScreen, type WordsStage } from '../../../../src/arcade/words/screen';
-import { BREATH_MS, FALL_START_MS, MEMORY_KEY, wordsMemory, wordsRuns } from '../../../../src/arcade/words/rules';
+import { BREATH_MS, FALL_START_MS, MEMORY_KEY, wordsMemory, wordsRuns, type WordsRun } from '../../../../src/arcade/words/rules';
+import type { RunStore } from '../../../../src/arcade/storage';
 import { boxOf, recordRight, initialMemory } from '../../../../src/arcade/words/memory';
 import { wordsStatus } from '../../../../src/arcade/words';
 import type { VocabSource, VocabState, Vocabulary } from '../../../../src/arcade/words/vocab';
@@ -67,9 +68,9 @@ describe('Words screen', () => {
   const glow = () => q('.words-entry')!.dataset.state;
   const cards = () => [...parent.querySelectorAll<HTMLElement>('.words-field .words-card:not(.landed):not(.dropped)')];
 
-  const open = (src = source({ kind: 'ready', vocab: VOCAB })) => {
+  const open = (src = source({ kind: 'ready', vocab: VOCAB }), runs?: RunStore<WordsRun>) => {
     vocab = src;
-    screen = new WordsScreen(parent, stage, { onClose, vocab }, () => clock, () => 0, () => ++date);
+    screen = new WordsScreen(parent, stage, { onClose, vocab, ...(runs ? { runs } : {}) }, () => clock, () => 0, () => ++date);
     screen.show({ ...DEFAULT_SETTINGS });
   };
   const startWithCard = () => {
@@ -212,6 +213,38 @@ describe('Words screen', () => {
     expect(q('.words-shatter')).toBeNull();
   });
 
+  it('Enter with no card on screen does nothing: the text waits, no wrong is counted', () => {
+    open();
+    key('Enter');
+    run(BREATH_MS / 2);
+    expect(cards()).toHaveLength(0);
+    type('fête');
+    key('Enter');
+    expect(input().value).toBe('fête');
+    expect(animate).not.toHaveBeenCalled();
+    run(BREATH_MS);
+    key('Enter');
+    expect(cards()).toHaveLength(0);
+    expect(text('.words-count b')).toBe('1');
+    for (let i = 0; i < 3; i++) run(BREATH_MS + FALL_START_MS + 100);
+    run(2500);
+    expect(wordsRuns.all()[0]).toMatchObject({ perfect: 1, wrong: 0 });
+  });
+
+  it('the keypad Enter starts, answers and resumes like Enter', () => {
+    open();
+    key('NumpadEnter');
+    expect(screen.running).toBe(true);
+    run(BREATH_MS + 50);
+    key('Escape');
+    expect(screen.paused).toBe(true);
+    key('NumpadEnter');
+    expect(screen.paused).toBe(false);
+    type('fête');
+    key('NumpadEnter');
+    expect(cards()).toHaveLength(0);
+  });
+
   it('a Good bursts in green and shows the right spelling', () => {
     open();
     startWithCard();
@@ -304,6 +337,45 @@ describe('Words screen', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('a composition cut by a pause does not freeze the glow: it is read again on resume', () => {
+    open();
+    startWithCard();
+    type('f');
+    input().dispatchEvent(new CompositionEvent('compositionstart'));
+    input().value = 'f^';
+    input().dispatchEvent(new InputEvent('input', { data: '^', isComposing: true }));
+    // the window loses focus mid-composition: no compositionend ever comes
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    focus.mockRestore();
+    expect(screen.paused).toBe(true);
+    // the blur dropped the pending accent and a stray letter came with it
+    input().value = 'fx';
+    key('Enter');
+    expect(screen.paused).toBe(false);
+    expect(glow()).toBe('wrong');
+    expect(text('.words-typed')).toBe('fx');
+    // typing goes on as usual
+    type('fê');
+    expect(glow()).toBe('right');
+    type('fête');
+    key('Enter');
+    expect(cards()).toHaveLength(0);
+  });
+
+  it('a composition cut by the end of a run does not freeze the next run', () => {
+    open();
+    startWithCard();
+    input().dispatchEvent(new CompositionEvent('compositionstart'));
+    key('Escape');
+    key('Escape');
+    expect(screen.running).toBe(false);
+    key('Enter');
+    run(BREATH_MS + 50);
+    type('fx');
+    expect(glow()).toBe('wrong');
+  });
+
   it('losing focus pauses', () => {
     open();
     startWithCard();
@@ -340,6 +412,67 @@ describe('Words screen', () => {
     open();
     startWithCard();
     expect(cards()[0]!.classList.contains('new')).toBe(true);
+  });
+
+  it('a run that storage refuses still gets its results, marked not saved, and the frames go on', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const refusing: RunStore<WordsRun> = {
+      all: () => [],
+      add: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+    };
+    open(undefined, refusing);
+    key('Enter');
+    for (let i = 0; i < 3; i++) run(BREATH_MS + FALL_START_MS + 100);
+    run(2500);
+    expect(text('.arc-big b')).toBe('0');
+    expect(text('.words-unsaved')).toContain('could not be saved');
+    expect(warn).toHaveBeenCalled();
+    // and Enter starts the next run
+    run(1000);
+    key('Enter');
+    expect(screen.running).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('an error in a frame never stops the frame loop', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    open();
+    expect(frames).toHaveLength(1);
+    (stage.render as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    expect(() => frames[0]!(16)).toThrow('boom');
+    expect(frames).toHaveLength(2);
+    frames[1]!(32);
+    expect(frames).toHaveLength(3);
+    // once closed, the loop ends
+    screen.close();
+    frames[2]!(48);
+    expect(frames).toHaveLength(3);
+  });
+
+  it('the tile tries a failed word list again, and plays once it comes', async () => {
+    const src = source({ kind: 'failed' }, { kind: 'ready', vocab: VOCAB });
+    vocab = src;
+    expect(wordsStatus(src)).toBe('Word list unavailable');
+    expect(src.load).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(src.state.kind).toBe('ready'));
+    expect(wordsStatus(src)).toBeNull();
+    expect(src.load).toHaveBeenCalledTimes(1);
+    open(src);
+  });
+
+  it('a FR→EN card of a noun shows its gender, and pl. when it is plural in French', () => {
+    const glasses = { ...noun('glasses', 1, ['glasses'], ['lunettes'], 'f'), plural: true as const };
+    open(source({ kind: 'ready', vocab: vocabOf([glasses]) }));
+    key('ArrowRight');
+    key('Enter');
+    run(BREATH_MS + 50);
+    expect(cards()[0]!.querySelector('.words-word')!.textContent).toBe('lunettes');
+    expect(cards()[0]!.querySelector('.words-pos')!.textContent).toBe('noun · f. pl.');
   });
 
   it('close leaves nothing listening and restores the layout', () => {

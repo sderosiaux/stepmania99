@@ -26,7 +26,7 @@ import {
   type WordsEvent,
   type WordsRun,
 } from './rules';
-import { TIERS, type Tier, type Vocabulary, type VocabSource, type WordEntry } from './vocab';
+import { TIERS, pluralOf, type Tier, type Vocabulary, type VocabSource, type WordEntry } from './vocab';
 
 // ============================================================================
 // Words screen: glass cards falling in three slots over the stage, one text
@@ -44,6 +44,10 @@ import { TIERS, type Tier, type Vocabulary, type VocabSource, type WordEntry } f
 // The run's clock is frame time, stopped while paused: Words judges spelling,
 // not timing. Esc pauses; Esc again stops the run, which is not saved, but
 // the boxes it moved are (each card saves them).
+//
+// Storage may refuse a write (full, blocked): the frame loop outlives any
+// error, and a run that could not be saved still gets its results card,
+// which says so.
 // ============================================================================
 
 /** Horizontal centers of the three slots (share of the screen width) */
@@ -69,6 +73,8 @@ const FLAG: Record<Direction, string> = {
   fr: `<svg viewBox="0 0 3 2" aria-hidden="true"><path d="M0,0h1v2h-1z" fill="#0055a4"/><path d="M1,0h1v2h-1z" fill="#fff"/><path d="M2,0h1v2h-1z" fill="#ef4135"/></svg>`,
 };
 const LANG: Record<Direction, string> = { en: 'EN', fr: 'FR' };
+/** Enter on the main keyboard and on the numeric keypad */
+const isEnter = (code: string): boolean => code === 'Enter' || code === 'NumpadEnter';
 const POS_LABEL: Record<WordEntry['pos'], string> = {
   noun: 'noun',
   verb: 'verb',
@@ -111,12 +117,17 @@ interface Result {
   previousBest: number | null;
   unlocked: Tier | null;
   missed: { entry: WordEntry; dir: Direction }[];
+  /** False when storage refused the run */
+  saved: boolean;
 }
 
-/** What a card asks for, written out: "maison" (and its gender), "to eat" */
+/** What a card asks for, written out: "maison", "to eat" (the gender comes apart, see genderLabel) */
 export function answerLabel(e: WordEntry, dir: Direction): string {
   return dir === 'en' ? e.fr[0]! : e.en[0]!;
 }
+
+/** What a French noun shows next to fr[0]: its gender, and its number when plural ("f.", "f. pl.") */
+export const genderLabel = (e: WordEntry): string => (e.gender ? `${e.gender}.${pluralOf(e, 0) ? ' pl.' : ''}` : '');
 
 export class WordsScreen {
   private readonly root: HTMLElement;
@@ -216,8 +227,12 @@ export class WordsScreen {
     cancelAnimationFrame(this.raf);
     const loop = (t: number) => {
       if (!this.visible) return;
-      this.frame(t);
-      this.raf = requestAnimationFrame(loop);
+      // An error in one frame (a storage write refused...) is reported, and the next frame still comes
+      try {
+        this.frame(t);
+      } finally {
+        if (this.visible) this.raf = requestAnimationFrame(loop);
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -258,6 +273,8 @@ export class WordsScreen {
     this.result = null;
     this.unlockedThisRun = null;
     this.notice = '';
+    // A composition cut by the end of the last run never sent its compositionend
+    this.composing = false;
     this.clearField();
     this.root.classList.add('running');
     this.root.classList.remove('paused', 'ending');
@@ -320,7 +337,8 @@ export class WordsScreen {
 
   private submit(): void {
     const s = this.session;
-    if (!s) return;
+    // No card to answer: Enter is no submit, and the text waits for the next card
+    if (!s || s.cards.length === 0) return;
     const text = this.input.value;
     this.input.value = '';
     this.mirror();
@@ -334,13 +352,20 @@ export class WordsScreen {
     const before = this.runs.all();
     const run = s.run(this.date());
     const best = bestRun(before, run.mode);
-    this.runs.add(run);
+    let saved = true;
+    try {
+      this.runs.add(run);
+    } catch (e) {
+      saved = false;
+      console.warn('Words: run not saved', e);
+    }
     this.result = {
       run,
       first: !before.some((r) => r.mode === run.mode),
       previousBest: best ? clearedOf(best) : null,
       unlocked: this.unlockedThisRun,
       missed: [...s.missed],
+      saved,
     };
     this.phase = 'ending';
     this.endingUntil = now + ENDING_MS;
@@ -377,6 +402,10 @@ export class WordsScreen {
     this.input.focus();
     // The pause does not count: the next frame's step starts now
     this.lastFrame = this.now();
+    // A composition the pause's blur cut short may never send compositionend: the field is read afresh
+    this.composing = false;
+    this.mirror();
+    this.setGlow(this.input.value && this.session ? this.session.typed(this.input.value, this.gameT, false) : null);
   }
 
   /** Esc in the pause: the run is not saved; the boxes it moved are, abandoned cards back to 0 */
@@ -416,7 +445,7 @@ export class WordsScreen {
         if (code === 'Escape') {
           e.preventDefault();
           this.deps.onClose();
-        } else if (code === 'Enter' && !e.repeat) {
+        } else if (isEnter(code) && !e.repeat) {
           e.preventDefault();
           if (this.now() - this.cardAt >= START_LOCK_MS || this.result === null) this.start();
         } else if (code === 'ArrowLeft' || code === 'ArrowRight') {
@@ -429,7 +458,7 @@ export class WordsScreen {
           e.preventDefault();
           audio.play1('ui-back', { gain: 0.6 });
           this.pause('Esc again stops the run.');
-        } else if (code === 'Enter' || code === 'NumpadEnter') {
+        } else if (isEnter(code)) {
           e.preventDefault();
           if (!e.repeat) this.submit();
         } else if (code === 'Tab' || code === 'ArrowDown' || code === 'ArrowUp') {
@@ -447,13 +476,13 @@ export class WordsScreen {
           e.preventDefault();
           audio.play1('ui-back', { gain: 0.6 });
           this.stop();
-        } else if (code === 'Enter' && !e.repeat) {
+        } else if (isEnter(code) && !e.repeat) {
           e.preventDefault();
           this.resume();
         }
         return;
       case 'ending':
-        if (code === 'Enter' || code === 'Escape' || code === 'Tab') e.preventDefault();
+        if (isEnter(code) || code === 'Escape' || code === 'Tab') e.preventDefault();
         return;
     }
   };
@@ -522,7 +551,7 @@ export class WordsScreen {
     el.dataset.slot = `${card.slot}`;
     el.style.left = `${SLOT_X[card.slot]! * 100}%`;
     const e = card.entry;
-    const pos = POS_LABEL[e.pos] + (card.dir === 'fr' && e.gender ? ` · ${e.gender}.` : '');
+    const pos = POS_LABEL[e.pos] + (card.dir === 'fr' && e.gender ? ` · ${genderLabel(e)}` : '');
     el.innerHTML = `<div class="words-glass">
       <span class="words-flag">${FLAG[card.dir]}<b>${LANG[card.dir]}</b></span>
       <b class="words-word">${escapeHtml(prompt(e, card.dir))}</b>
@@ -592,7 +621,7 @@ export class WordsScreen {
     const answer = document.createElement('div');
     answer.className = 'words-answer';
     const e = card.entry;
-    answer.innerHTML = `${escapeHtml(answerLabel(e, card.dir))}${card.dir === 'en' && e.gender ? `<small>${e.gender}.</small>` : ''}`;
+    answer.innerHTML = `${escapeHtml(answerLabel(e, card.dir))}${card.dir === 'en' && e.gender ? `<small>${genderLabel(e)}</small>` : ''}`;
     el.querySelector('.words-glass')!.appendChild(answer);
     this.fx.push({ el, until: now + LANDED_REVEAL_MS });
     const [x, y] = this.stage.screenToWorld(SLOT_X[card.slot]!, FLOOR);
@@ -751,6 +780,7 @@ export class WordsScreen {
     return `
       ${bigNumberHtml('Words', `${cleared}`)}
       ${tag}${res.unlocked ? tagHtml(`Tier ${res.unlocked} unlocked`, 'good') : ''}
+      ${res.saved ? '' : '<p class="arc-notice words-unsaved">This run could not be saved: the browser\'s storage refused it.</p>'}
       <p class="arc-sub">Accuracy ${acc === null ? '—' : `${Math.round(acc * 100)} %`} · ${r.movedUp} moved up · ${r.newWords} new word${r.newWords === 1 ? '' : 's'}</p>
       <p class="arc-hint">Perfect ${r.perfect} · Good ${r.good} · ${r.points} points · ${MODE_LABEL[r.mode]}</p>
       ${missed ? `<h3>Missed</h3><ul class="words-missed">${missed}</ul>` : ''}
