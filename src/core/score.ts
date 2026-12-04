@@ -18,11 +18,17 @@ export const INITIAL_LIFE = 50;
  * Every field is optional; a state created without rules plays by the rules above, unchanged.
  */
 export interface ScoreRules {
-  /** The lowest tap grade that keeps the combo, instead of Great (Glass: 'perfect', Steady Hands: 'good') */
-  comboFrom?: Exclude<JudgmentGrade, 'boo' | 'miss'>;
   /**
-   * Shield charges at the start. A charge absorbs the next miss or boo, or a tap that breaks the combo
-   * only because `comboFrom` is stricter than Great: no life lost, combo kept.
+   * The lowest tap grade that keeps the combo, instead of Great. In this game the combo counts for
+   * neither the score nor the life, so the rule carries a life cost both ways:
+   *   - looser (Steady Hands: 'boo'): a tap it keeps costs no life (Great, Good and Boo; a miss still costs),
+   *   - stricter (Glass: 'perfect'): a tap the normal game keeps but this breaks (Glass's Great) costs a
+   *     Boo's life on top of the break. A tap the normal game breaks already (a Good) is unchanged.
+   */
+  comboFrom?: Exclude<JudgmentGrade, 'miss'>;
+  /**
+   * Shield charges at the start. A charge absorbs the next miss or boo, or a tap only the stricter
+   * `comboFrom` breaks (Glass's Great): no life lost, combo kept. A Good, a freeze NG and a mine are not absorbed.
    */
   shields?: number;
   /** No Regen: taps and freezes no longer give life (losses stay) */
@@ -103,12 +109,17 @@ export function applyEvent(s: ScoreState, e: JudgeEvent, canFail = true): ScoreS
   let next: ScoreState;
   switch (e.kind) {
     case 'tap': {
-      const keeps = rules?.comboFrom ? GRADE_RANK[e.grade] <= GRADE_RANK[rules.comboFrom] : JUDGMENT_MAINTAINS_COMBO[e.grade];
-      // A shield takes a miss or a boo, or a hit that only the stricter combo rule breaks (Glass's Greats)
-      const shielded = !keeps && (s.shields ?? 0) > 0 && (e.grade === 'miss' || e.grade === 'boo' || JUDGMENT_MAINTAINS_COMBO[e.grade]);
-      const combo = keeps ? s.combo + 1 : shielded ? s.combo + (JUDGMENT_MAINTAINS_COMBO[e.grade] ? 1 : 0) : 0;
-      // A tap that keeps the combo never costs life (Steady Hands' Good); a shielded one neither
-      const delta = keeps || shielded ? Math.max(0, lifeDelta(e.grade, rules)) : lifeDelta(e.grade, rules);
+      const normal = JUDGMENT_MAINTAINS_COMBO[e.grade];
+      const keeps = rules?.comboFrom ? GRADE_RANK[e.grade] <= GRADE_RANK[rules.comboFrom] : normal;
+      // Broken only by the stricter combo rule (Glass's Great)
+      const strict = normal && !keeps;
+      // A shield takes a miss, a boo, or what the stricter rule does to a hit
+      const shielded = !keeps && (s.shields ?? 0) > 0 && (e.grade === 'miss' || e.grade === 'boo' || strict);
+      const combo = keeps ? s.combo + 1 : shielded ? s.combo + (normal ? 1 : 0) : 0;
+      // A tap the rules keep never costs life (Steady Hands), a shielded one neither (a shielded Great
+      // under Glass is a plain Great again); one only the stricter rule breaks costs a Boo's life
+      const own = lifeDelta(e.grade, rules);
+      const delta = keeps || shielded ? Math.max(0, own) : strict ? LIFE_DELTA.boo : own;
       next = {
         ...s,
         counts: { ...s.counts, [e.grade]: s.counts[e.grade] + 1 },

@@ -238,18 +238,44 @@ describe('score rules (the arcade Run cards)', () => {
     expect(ruled.shields).toBe(0);
   });
 
-  it('Glass: only Perfect and better keep the combo', () => {
+  it('Glass: only Perfect and better keep the combo, and a Great costs a Boo\'s life', () => {
     const s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), [tap('marvelous'), tap('perfect'), tap('great')]);
     expect(s.combo).toBe(0);
     expect(s.maxCombo).toBe(2);
-    expect(s.life).toBe(52.5);
+    expect(s.life).toBe(50 + 1 + 1 - 5);
+    // A Great that breaks no combo still costs: the combo is not the point, the life is
+    expect(applyEvent(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), tap('great')).life).toBe(45);
   });
 
-  it('Steady Hands: Good keeps the combo and costs no life', () => {
-    const s = play(createScoreState(10, 0, 50, { comboFrom: 'good' }), [tap('great'), tap('good'), tap('marvelous')]);
-    expect(s.combo).toBe(3);
-    expect(s.life).toBe(51.5);
-    expect(play(createScoreState(10, 0, 50, { comboFrom: 'good' }), [tap('boo')]).combo).toBe(0);
+  it('Glass leaves what the normal game breaks already as it is: Good, Boo, miss', () => {
+    const glass = play(createScoreState(10, 0, 50, { comboFrom: 'perfect' }), [tap('good'), tap('boo'), tap('miss')]);
+    const plain = play(createScoreState(10, 0, 50), [tap('good'), tap('boo'), tap('miss')]);
+    expect(glass.life).toBe(plain.life);
+    expect(glass.combo).toBe(0);
+  });
+
+  it('Glass with No Regen: the Great still costs 5, nothing heals', () => {
+    const s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect', noRegen: true }), [tap('marvelous'), tap('great'), tap('great')]);
+    expect(s.life).toBe(40);
+  });
+
+  it('Glass can fail the chart on Greats alone', () => {
+    let s = createScoreState(20, 0, 10, { comboFrom: 'perfect' });
+    s = applyEvent(s, tap('great'));
+    expect(s).toMatchObject({ life: 5, failed: false });
+    s = applyEvent(s, tap('great'));
+    expect(s).toMatchObject({ life: 0, failed: true });
+  });
+
+  it('Steady Hands: Great, Good and Boo keep the combo and cost no life; a miss still costs', () => {
+    let s = play(createScoreState(10, 0, 50, { comboFrom: 'boo' }), [tap('great'), tap('good'), tap('boo'), tap('marvelous')]);
+    expect(s.combo).toBe(4);
+    expect(s.life).toBe(50 + 0.5 + 0 + 0 + 1);
+    s = applyEvent(s, tap('miss'));
+    expect(s).toMatchObject({ combo: 0, life: 41.5 });
+    // Freezes and mines are not taps: they cost as usual
+    s = play(s, [hold('ng'), mine]);
+    expect(s.life).toBe(41.5 - 8 - 10);
   });
 
   it('Shield: a miss or a boo costs no life and keeps the combo, one charge each', () => {
@@ -268,16 +294,24 @@ describe('score rules (the arcade Run cards)', () => {
     expect(s).toMatchObject({ shields: 3, combo: 0, life: 51 - 8 - 10 });
   });
 
-  it('Shield with Glass: the charges absorb the Greats Glass breaks, the combo goes on', () => {
+  it('Shield with Glass: a charge takes what Glass does to a Great (the 5 life and the break)', () => {
     let s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect', shields: 1 }), [tap('marvelous'), tap('great')]);
+    // The shielded Great is a plain Great again: +0.5, combo on
     expect(s).toMatchObject({ combo: 2, shields: 0, life: 51.5 });
     s = applyEvent(s, tap('great'));
-    expect(s.combo).toBe(0);
+    expect(s).toMatchObject({ combo: 0, shields: 0, life: 46.5 });
   });
 
-  it('Steady Hands beats Glass: no charge is spent on a Great or a Good', () => {
-    const s = play(createScoreState(10, 0, 50, { comboFrom: 'good', shields: 1 }), [tap('great'), tap('good')]);
-    expect(s).toMatchObject({ combo: 2, shields: 1 });
+  it('Shield with Glass: a Good under Glass spends no charge', () => {
+    const s = play(createScoreState(10, 0, 50, { comboFrom: 'perfect', shields: 1 }), [tap('marvelous'), tap('good')]);
+    expect(s).toMatchObject({ combo: 0, shields: 1, life: 51 });
+  });
+
+  it('Steady Hands beats Glass: its Great costs nothing, no charge is spent on a Great, a Good or a Boo', () => {
+    const s = play(createScoreState(10, 0, 50, { comboFrom: 'boo', shields: 1 }), [tap('great'), tap('good'), tap('boo')]);
+    expect(s).toMatchObject({ combo: 3, shields: 1, life: 50.5 });
+    // The miss is the shield's
+    expect(applyEvent(s, tap('miss'))).toMatchObject({ combo: 3, shields: 0, life: 50.5 });
   });
 
   it('No Regen: no judgment gives life, losses stay', () => {

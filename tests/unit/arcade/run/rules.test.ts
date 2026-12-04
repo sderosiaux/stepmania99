@@ -39,12 +39,14 @@ describe('a run, floor by floor', () => {
     expect(r.shields).toBe(0);
   });
 
-  it('Second Wind +25, capped at 100; All In sets 30 and doubles; Shield adds a charge up to 3', () => {
+  it('Second Wind +25, capped at 100; All In drops life to 30 (never up) and doubles; Shield adds a charge up to 3', () => {
     const r = cleared(startRun(0, 7), 1, 90);
     expect(takeCard(r, 'second-wind').life).toBe(100);
     expect(takeCard(cleared(startRun(0, 7), 1, 40), 'second-wind').life).toBe(65);
     expect(takeCard(r, 'all-in')).toMatchObject({ life: 30, multiplier: 2 });
-    expect(takeCard(cleared(startRun(0, 7), 1, 10), 'all-in').life).toBe(30);
+    // Under 30 it is not a heal
+    expect(takeCard(cleared(startRun(0, 7), 1, 10), 'all-in')).toMatchObject({ life: 10, multiplier: 2 });
+    expect(takeCard(cleared(startRun(0, 7), 1, 30), 'all-in').life).toBe(30);
     let s = r;
     for (let i = 0; i < 5; i++) s = takeCard(s, 'shield');
     expect(s.shields).toBe(3);

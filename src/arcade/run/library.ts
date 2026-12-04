@@ -10,6 +10,10 @@ import { shuffle } from './cards';
 // Levels are the player's when known (personal levels, src/ui/my-levels.ts),
 // the chart's own otherwise, both for R and for matching a target: a chart
 // that is a 9 on paper but an 8 for this player is offered as an 8.
+//
+// A song can hold two charts under one difficulty name (an Edit is read as a
+// Medium). A loaded song is searched by difficulty, which finds the first: only
+// that one is ever offered or counted, so what is shown is what is played.
 // ============================================================================
 
 export const FLOORS = 7;
@@ -60,10 +64,20 @@ export interface ChartChoice {
   mine?: number;
 }
 
-/** Every chart of the library with notes, at the level that counts for this player */
+/** The first chart of each difficulty, in the song's order: the one `song.charts.find` plays */
+export function firstOfEachDifficulty<C extends { difficulty: string }>(charts: readonly C[]): C[] {
+  const seen = new Set<string>();
+  return charts.filter((c) => {
+    if (seen.has(c.difficulty)) return false;
+    seen.add(c.difficulty);
+    return true;
+  });
+}
+
+/** Every chart of the library that can be played, with notes, at the level that counts for this player */
 export function chartChoices(songs: readonly SongEntry[], personal: (songId: string, difficulty: ChartMeta['difficulty']) => number | undefined): ChartChoice[] {
   return songs.flatMap((entry) =>
-    entry.charts
+    firstOfEachDifficulty(entry.charts)
       .filter((chart) => chart.steps > 0)
       .map((chart): ChartChoice => {
         const mine = personal(entry.id, chart.difficulty);
@@ -75,23 +89,28 @@ export function chartChoices(songs: readonly SongEntry[], personal: (songId: str
 export interface Routes {
   /** Two charts of two different songs (one when the library has a single song, none when it is empty) */
   routes: ChartChoice[];
-  /** A route is at the target level; false: the library had nothing there, the nearest are offered */
-  exact: boolean;
+  /**
+   * Why no route is at the target level, null when one is: 'none', the library has nothing there;
+   * 'played', what it has there is in songs already played this run
+   */
+  off: 'none' | 'played' | null;
 }
 
 /**
- * The two charts nearest the target, from two songs not yet played in this run (played ones only
- * when nothing else is left). Ties are drawn at random, so two runs at the same R differ.
+ * The two charts nearest the target, from two songs not yet played in this run. With one such song
+ * left it comes first, beside the nearest of the songs already played; with none, every song is back.
+ * Ties are drawn at random, so two runs at the same R differ.
  */
 export function pickRoutes(choices: readonly ChartChoice[], target: number, played: ReadonlySet<string>, random: () => number): Routes {
-  const fresh = choices.filter((c) => !played.has(c.entry.id));
-  const songsLeft = new Set(fresh.map((c) => c.entry.id)).size;
-  const pool = songsLeft >= 2 ? fresh : choices;
   const distance = (c: ChartChoice) => Math.abs(Math.round(c.level) - target);
-  const ranked = shuffle(pool, random).sort((a, b) => distance(a) - distance(b));
-  const first = ranked[0];
-  if (!first) return { routes: [], exact: false };
-  const second = ranked.find((c) => c.entry.id !== first.entry.id);
+  const fresh = (c: ChartChoice) => !played.has(c.entry.id);
+  const freshSongs = new Set(choices.filter(fresh).map((c) => c.entry.id)).size;
+  // Sorting is stable: within a distance the shuffled order stays, and a filter keeps the ranking
+  const ranked = shuffle(choices, random).sort((a, b) => distance(a) - distance(b));
+  const first = ranked.find((c) => freshSongs === 0 || fresh(c));
+  if (!first) return { routes: [], off: 'none' };
+  const second = ranked.find((c) => c.entry.id !== first.entry.id && (freshSongs < 2 || fresh(c)));
   const routes = second ? [first, second] : [first];
-  return { routes, exact: routes.some((c) => distance(c) === 0) };
+  if (routes.some((c) => distance(c) === 0)) return { routes, off: null };
+  return { routes, off: choices.some((c) => distance(c) === 0) ? 'played' : 'none' };
 }
