@@ -51,7 +51,7 @@ export interface StateStore<T> {
   set(value: T): boolean;
 }
 
-/** One object (unlocks, ranks, word boxes): `initial()` when missing or malformed */
+/** One object (unlocks, ranks, progress): `initial()` when missing or malformed */
 export function stateStore<T>(key: string, parse: (raw: unknown) => T | null, initial: () => T): StateStore<T> {
   return {
     get(): T {
