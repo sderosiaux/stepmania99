@@ -78,3 +78,15 @@ A run's number is the median over all 24 counted arrows, with a wrong arrow or a
 The arrow counts as shown from the rAF timestamp of the frame that draws it, the press at its event timestamp. The difference also holds the display pipeline and the input latency, a few tens of ms that stay the same on one screen and controller. So runs are compared with earlier runs on the same input (keyboard or pad, kept with each run), never with outside reaction-time figures.
 
 The protocol is fixed on purpose: runs are kept to compare days and times of day. Changing it (arrow count, warm-up, wait law, placement) means a new storage key, not two tests mixed in one history: columns went from `sm99.reflex.v1` to `v2`, the warm-up to `v3`.
+
+## Arcade: nine games beside the game, never inside its records
+
+The arcade (design in `docs/arcade/GAME_SPEC.md`) lives in `src/arcade/`, one folder per game, behind a shell that gives each open game a layer and the stage. A game draws its own frames while it is open and the menu backdrop stops: each one times something (a stimulus frame, a tap on the audio clock), and a second loop drawing the stage would make that timing depend on which loop ran first.
+
+Arcade charts go through `playChart`, not through song select's flow, because that flow records scores, plays and personal levels. A generated stream, a 40-second section with cards, or a chart played at Overdrive's 1.1x is not the chart as written, and one such run would move a personal level fitted on real runs. The player's rate setting does not apply there either; only a game can ask for a rate.
+
+Every option the arcade added to GameController, the score reducer, the judge and the playfield is optional, and its absence leaves normal play exactly as it was. Tests check both sides. The one exception to "a key's direction never contradicts its target's side" is Split's Swap, announced a bar ahead and with a quiet beat on each edge.
+
+A game's saved data is its protocol: rules and numbers change, the storage key changes. Saves never throw: a refused write returns false and the game says "Not saved", because a save runs inside a frame loop and an exception there would freeze the screen.
+
+Hotkeys stay bound to physical keys (`KeyboardEvent.code`), so the hands do the same thing on any layout. Labels on screen read the layout (Keyboard Map API in Chromium, US names elsewhere), so a player on AZERTY sees A on the arcade's key.
