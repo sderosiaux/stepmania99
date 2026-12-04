@@ -22,7 +22,15 @@ export function runStore<T extends { date: number }>(key: string, parse: (raw: u
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
       if (!Array.isArray(raw)) return [];
-      return raw.map(parse).filter((r): r is T => r !== null).sort((a, b) => a.date - b.date);
+      // One attempt a parser chokes on is dropped alone: the next add() rewrites the key with what all() returned
+      const safe = (r: unknown): T | null => {
+        try {
+          return parse(r);
+        } catch {
+          return null;
+        }
+      };
+      return raw.map(safe).filter((r): r is T => r !== null).sort((a, b) => a.date - b.date);
     } catch {
       return [];
     }

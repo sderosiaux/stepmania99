@@ -32,6 +32,7 @@ vi.mock('../../../src/core/loader', () => ({
 vi.mock('../../../src/ui/multiplayer-ui', () => ({ openMultiplayerModal: vi.fn(), roomBarHtml: () => '', bindRoomBar: vi.fn() }));
 
 import { SongSelectScreen } from '../../../src/ui/song-select';
+import { resetKeyLabels } from '../../../src/arcade/keys';
 import { DEFAULT_SETTINGS, type Difficulty } from '../../../src/types';
 import type { ChartMeta, SongEntry } from '../../../src/core/manifest';
 
@@ -355,6 +356,28 @@ describe('song select: the options bar', () => {
     press('KeyX');
     expect(onSettings).toHaveBeenLastCalledWith(expect.objectContaining({ noMines: false, noHands: true }));
     expect(bar()).toEqual(['speed', 'rate']);
+    screen.hide();
+  });
+});
+
+describe('song select: hotkey labels follow the keyboard layout', () => {
+  afterEach(() => {
+    resetKeyLabels();
+    document.body.innerHTML = '';
+  });
+
+  const label = (sel: string) => document.querySelector(`${sel} kbd`)!.textContent;
+
+  it('US names without a layout; on AZERTY, Arcade reads A and Autoplay reads Q, as printed on the keys', () => {
+    mp.room = null;
+    let screen = open();
+    expect([label('[data-act="arcade"]'), label('[data-act="demo"]'), label('[data-act="mp"]')]).toEqual(['Q', 'A', 'M']);
+    screen.hide();
+    document.body.innerHTML = '';
+    const azerty: Record<string, string> = { KeyQ: 'a', KeyA: 'q', KeyM: ',', KeyW: 'z', KeyZ: 'w' };
+    resetKeyLabels({ get: (code) => azerty[code] ?? code.replace('Key', '').toLowerCase() });
+    screen = open();
+    expect([label('[data-act="arcade"]'), label('[data-act="demo"]'), label('[data-act="mp"]'), label('[data-act="practice"]')]).toEqual(['A', 'Q', ',', 'S']);
     screen.hide();
   });
 });

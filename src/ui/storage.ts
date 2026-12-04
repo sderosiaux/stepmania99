@@ -249,5 +249,3 @@ export function toggleFavorite(songId: string): boolean {
   localStorage.setItem(FAVORITES_KEY, JSON.stringify([...ids]));
   return on;
 }
-
-/** Other protocols, not read, not mixed in: v1 arrows anywhere on screen, v2 no warm-up */

@@ -4,7 +4,7 @@ import type { SongEntry } from '../core/manifest';
 import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
 import { audio } from '../audio';
-import { escapeHtml } from '../ui/dom';
+import { escapeHtml, toast } from '../ui/dom';
 import { ARCADE_GAMES } from './registry';
 import { makePlayChart } from './play';
 import type { ArcadeContext, ArcadeGame, ArcadeGameDef, ArcadeGameId } from './types';
@@ -34,7 +34,7 @@ export class ArcadeScreen {
   private readonly mosaic: HTMLElement;
   private visible = false;
   private index = 0;
-  private current: { def: ArcadeGameDef; game: ArcadeGame; layer: HTMLElement } | null = null;
+  private current: { def: ArcadeGameDef; game: ArcadeGame; layer: HTMLElement; abort: AbortController } | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -139,6 +139,7 @@ export class ArcadeScreen {
     const layer = document.createElement('div');
     layer.className = `arc-game arc-${def.id}`;
     this.root.appendChild(layer);
+    const abort = new AbortController();
     const ctx: ArcadeContext = {
       root: layer,
       stage: this.deps.stage,
@@ -146,21 +147,34 @@ export class ArcadeScreen {
       settings: () => this.deps.settings(),
       songs: () => this.deps.songs(),
       exit: () => this.exitGame(),
-      playChart: makePlayChart({ stage: this.deps.stage, hud: this.deps.hud, settings: () => this.deps.settings() }),
+      playChart: makePlayChart({ stage: this.deps.stage, hud: this.deps.hud, settings: () => this.deps.settings() }, abort.signal),
     };
-    const game = def.create(ctx);
-    this.current = { def, game, layer };
     audio.play1('ui-select', { gain: 0.7 });
-    game.open();
+    // A game that fails to start must not leave the player on an empty layer the shell's keys ignore
+    try {
+      this.current = { def, game: def.create(ctx), layer, abort };
+      this.current.game.open();
+    } catch (e) {
+      console.error(`Arcade: ${def.id} failed to open`, e);
+      this.exitGame();
+      toast(`${def.name} could not start`, 3000);
+    }
   }
 
   private closeGame(): void {
     const c = this.current;
     if (!c) return;
     this.current = null;
-    c.game.close();
-    c.layer.remove();
-    this.resetStage(c.def.id);
+    // A chart still playing stops with its game
+    c.abort.abort();
+    try {
+      c.game.close();
+    } catch (e) {
+      console.error(`Arcade: ${c.def.id} failed to close`, e);
+    } finally {
+      c.layer.remove();
+      this.resetStage(c.def.id);
+    }
   }
 
   /**
@@ -182,8 +196,11 @@ export class ArcadeScreen {
 
   /** ctx.exit(): back to the mosaic, statuses refreshed */
   private exitGame(): void {
-    if (!this.current) return;
+    // Nothing open and no layer left: a second exit() from the same game does nothing
+    const layers = this.root.querySelectorAll('.arc-game');
+    if (!this.current && layers.length === 0) return;
     this.closeGame();
+    layers.forEach((l) => l.remove());
     audio.play1('ui-back');
     if (this.visible) this.showMosaic();
   }
