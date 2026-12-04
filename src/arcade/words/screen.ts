@@ -3,47 +3,49 @@ import type { Settings } from '../../types';
 import type { Stage } from '../../render/stage';
 import { escapeHtml } from '../../ui/dom';
 import { emptyHistoryHtml, recentHtml } from '../history';
-import type { RunStore, StateStore } from '../storage';
+import type { RunStore } from '../storage';
 import { actionsHtml, bigNumberHtml, cardHtml, optionHtml, tagHtml } from '../ui';
-import { AnswerIndex, prompt, type Direction } from './match';
-import { mastery, UNLOCK_SHARE, type WordsMemory } from './memory';
+import { clean } from './match';
 import {
-  MODES,
-  MODE_LABEL,
+  LANGS,
+  LANG_LABEL,
   LIVES,
+  RANK_BANDS,
+  SPEEDUP,
+  WORDS_PER_STEP,
   WordsSession,
   accuracyOf,
   bestRun,
+  bestWpm,
   clearedOf,
   maxCards,
+  pointsOf,
   speedStep,
-  SPEEDUP,
-  WORDS_PER_STEP,
-  wordsMemory,
   wordsRuns,
+  wpmOf,
   type Card,
-  type Mode,
+  type Grade,
   type WordsEvent,
   type WordsRun,
 } from './rules';
-import { TIERS, pluralOf, type Tier, type Vocabulary, type VocabSource, type WordEntry } from './vocab';
+import { wordsOf, type Lang, type VocabSource, type Vocabulary, type Word } from './vocab';
 
 // ============================================================================
-// Words screen: glass cards falling in three slots over the stage, one text
-// field at the bottom, the intro and results cards between runs.
+// Words screen: glass cards falling in three slots over the stage, the typed
+// text at the bottom, the intro and results cards between runs.
 //
 // Typing goes through a real <input> kept focused but visually hidden, so the
 // browser does the text: dead keys and IME composition (AZERTY ^ then e = ê),
-// any layout, any OS. Nothing maps key codes to letters. The glow is read when
-// a composition ends, never on its pending "^".
+// any layout, any OS. Nothing maps key codes to letters. The text is checked
+// when it changes and when a composition ends, never on a pending "^".
 //
 // Cards are DOM (crisp text at any DPI); a cleared card breaks into DOM
 // shards and the stage bursts at the same spot (screenToWorld of the card),
 // Perfect in cyan, Good in green. A landed card explodes on the floor.
 //
-// The run's clock is frame time, stopped while paused: Words judges spelling,
-// not timing. Esc pauses; Esc again stops the run, which is not saved, but
-// the boxes it moved are (each card saves them).
+// The run's clock is frame time, stopped while paused: it moves the cards
+// and measures words per minute. Esc pauses and blurs the cards; Esc again
+// stops the run, which is not saved. Losing focus pauses.
 //
 // Storage may refuse a write (full, blocked): the frame loop outlives any
 // error, and a run that could not be saved still gets its results card,
@@ -55,12 +57,12 @@ export const SLOT_X = [0.2, 0.5, 0.8] as const;
 /** A card's bottom edge: where it enters, where it lands (share of the screen height) */
 export const FIELD_TOP = 0.27;
 export const FLOOR = 0.79;
-/** The correct spelling after a Good, the answer of a landed card */
+/** The correct spelling after a Good */
 const GOOD_REVEAL_MS = 1000;
-const LANDED_REVEAL_MS = 2000;
+const LANDED_FADE_MS = 900;
 const PERFECT_POP_MS = 700;
 const SHATTER_MS = 650;
-/** Game over: the last answer stays on screen this long before the results */
+/** Game over: the last card stays on screen this long before the results */
 const ENDING_MS = 2000;
 /** After a run, Enter starts the next only after this long: a late Enter must not */
 const START_LOCK_MS = 800;
@@ -68,25 +70,12 @@ const BANNER_MS = 2200;
 const RECENT_ROWS = 4;
 const MAX_FRAME_MS = 100;
 
-const FLAG: Record<Direction, string> = {
+const FLAG: Record<Lang, string> = {
   en: `<svg viewBox="0 0 60 30" aria-hidden="true"><clipPath id="words-uk"><path d="M30,15h30v15zv15h-30zh-30v-15zv-15h30z"/></clipPath><path d="M0,0v30h60v-30z" fill="#012169"/><path d="M0,0L60,30M60,0L0,30" stroke="#fff" stroke-width="6"/><path d="M0,0L60,30M60,0L0,30" clip-path="url(#words-uk)" stroke="#c8102e" stroke-width="4"/><path d="M30,0v30M0,15h60" stroke="#fff" stroke-width="10"/><path d="M30,0v30M0,15h60" stroke="#c8102e" stroke-width="6"/></svg>`,
   fr: `<svg viewBox="0 0 3 2" aria-hidden="true"><path d="M0,0h1v2h-1z" fill="#0055a4"/><path d="M1,0h1v2h-1z" fill="#fff"/><path d="M2,0h1v2h-1z" fill="#ef4135"/></svg>`,
 };
-const LANG: Record<Direction, string> = { en: 'EN', fr: 'FR' };
 /** Enter on the main keyboard and on the numeric keypad */
 const isEnter = (code: string): boolean => code === 'Enter' || code === 'NumpadEnter';
-const POS_LABEL: Record<WordEntry['pos'], string> = {
-  noun: 'noun',
-  verb: 'verb',
-  adjective: 'adj.',
-  adverb: 'adv.',
-  pronoun: 'pron.',
-  preposition: 'prep.',
-  conjunction: 'conj.',
-  determiner: 'det.',
-  number: 'number',
-  interjection: 'interj.',
-};
 /** Shards a cleared card breaks into: a fan of triangles around its center (percent polygons) */
 const SHARDS: readonly (readonly [number, number])[] = [
   [0, 0],
@@ -106,7 +95,6 @@ export interface WordsDeps {
   onClose: () => void;
   vocab: VocabSource;
   runs?: RunStore<WordsRun>;
-  memory?: StateStore<WordsMemory>;
 }
 
 type Phase = 'card' | 'play' | 'paused' | 'ending';
@@ -115,19 +103,12 @@ interface Result {
   run: WordsRun;
   first: boolean;
   previousBest: number | null;
-  unlocked: Tier | null;
-  missed: { entry: WordEntry; dir: Direction }[];
+  previousWpm: number | null;
   /** False when storage refused the run */
   saved: boolean;
 }
 
-/** What a card asks for, written out: "maison", "to eat" (the gender comes apart, see genderLabel) */
-export function answerLabel(e: WordEntry, dir: Direction): string {
-  return dir === 'en' ? e.fr[0]! : e.en[0]!;
-}
-
-/** What a French noun shows next to fr[0]: its gender, and its number when plural ("f.", "f. pl.") */
-export const genderLabel = (e: WordEntry): string => (e.gender ? `${e.gender}.${pluralOf(e, 0) ? ' pl.' : ''}` : '');
+const wpmText = (v: number | null): string => (v === null ? '—' : `${Math.round(v)}`);
 
 export class WordsScreen {
   private readonly root: HTMLElement;
@@ -138,23 +119,24 @@ export class WordsScreen {
   private raf = 0;
   private settings: Settings | null = null;
   private phase: Phase = 'card';
-  private mode: Mode = 'en';
+  private lang: Lang = 'en';
   private session: WordsSession | null = null;
-  private index: { vocab: Vocabulary; answers: AnswerIndex } | null = null;
+  private pools: { vocab: Vocabulary; words: Record<Lang, Word[]> } | null = null;
   /** The run's clock (ms), stopped while paused */
   private gameT = 0;
   private lastFrame = 0;
-  private cardAt = 0;
+  /** When the last results card appeared: Enter starts the next run only START_LOCK_MS later */
+  private resultsAt = -Infinity;
   private endingUntil = 0;
   private composing = false;
+  /** The card the typed text points at */
+  private targetId: number | null = null;
   private readonly cardEls = new Map<number, HTMLElement>();
   /** Short-lived elements (shards, pops, landed cards), removed on frame time */
   private fx: { el: HTMLElement; until: number }[] = [];
   private result: Result | null = null;
-  private unlockedThisRun: Tier | null = null;
   private notice = '';
   private readonly runs: RunStore<WordsRun>;
-  private readonly memory: StateStore<WordsMemory>;
 
   constructor(
     parent: HTMLElement,
@@ -165,25 +147,24 @@ export class WordsScreen {
     private readonly date: () => number = () => Date.now()
   ) {
     this.runs = deps.runs ?? wordsRuns;
-    this.memory = deps.memory ?? wordsMemory;
     this.root = document.createElement('div');
     this.root.className = 'words hidden';
     this.root.innerHTML = `
       <header class="words-hud">
         <div class="words-lives" title="Lives">${'<i></i>'.repeat(LIVES)}</div>
         <div class="words-count"><b>0</b><span>words</span></div>
-        <div class="words-meta"><span class="words-mode"></span><span class="words-speed"></span><span class="words-points"></span></div>
+        <div class="words-meta"><span class="words-lang"></span><span class="words-wpm"></span><span class="words-speed"></span><span class="words-points"></span></div>
       </header>
       <div class="words-banner"></div>
       <div class="words-field"></div>
       <div class="words-floor"></div>
       <div class="words-entry"><span class="words-typed"></span><i class="words-caret"></i></div>
-      <p class="words-keys"><span><kbd>Enter</kbd> Answer</span><span><kbd>Tab</kbd> or <kbd>↓</kbd> Next card</span><span><kbd>Esc</kbd> Pause</span></p>
-      <input class="words-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="48" aria-label="Your answer" readonly>
+      <p class="words-keys"><span>Type a word: it clears</span><span><kbd>Enter</kbd> Submit with an accent off</span><span><kbd>Esc</kbd> Pause</span></p>
+      <input class="words-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="48" aria-label="Type the words" readonly>
       <div class="words-pause glass"><h2>Paused</h2><p class="words-pause-why"></p>${actionsHtml([
         [['Enter'], 'Resume'],
         [['Esc'], 'Stop the run'],
-      ])}<p class="arc-hint">A stopped run is not saved. The words it moved keep their boxes.</p></div>
+      ])}<p class="arc-hint">A stopped run is not saved.</p></div>
       <div class="arc-card glass"></div>`;
     this.field = this.root.querySelector('.words-field') as HTMLElement;
     this.input = this.root.querySelector('.words-input') as HTMLInputElement;
@@ -208,8 +189,9 @@ export class WordsScreen {
     this.visible = true;
     this.phase = 'card';
     this.result = null;
+    this.resultsAt = -Infinity;
     this.notice = '';
-    this.mode = this.runs.all().at(-1)?.mode ?? this.mode;
+    this.lang = this.runs.all().at(-1)?.lang ?? this.lang;
     this.stage.setPerspective(settings.perspective, true);
     this.stage.setFocus(settings.effects !== 'full');
     audio.stopPreview(150);
@@ -244,9 +226,12 @@ export class WordsScreen {
     const s = this.session;
     if (s && this.phase === 'play') {
       this.gameT += step;
-      this.apply(s.tick(this.gameT, this.date()), now);
+      this.apply(s.tick(this.gameT), now);
       // A click elsewhere must not leave the player typing into nothing
       if (this.phase === 'play' && document.activeElement !== this.input && document.hasFocus()) this.input.focus();
+      // Cards fall at their own speed: the lowest card the text fits can change between two keys
+      if (this.phase === 'play') this.aim();
+      this.updateWpm();
     }
     if (this.phase === 'ending' && now >= this.endingUntil) this.showResults();
     this.expireFx(now);
@@ -266,20 +251,23 @@ export class WordsScreen {
   private start(): void {
     const vocab = this.vocab();
     if (!vocab) return;
-    if (this.index?.vocab !== vocab) this.index = { vocab, answers: new AnswerIndex(vocab.entries) };
-    this.session = new WordsSession(vocab, this.memory.get(), this.mode, 0, this.random, this.index.answers);
+    if (this.pools?.vocab !== vocab) this.pools = { vocab, words: { en: wordsOf(vocab, 'en'), fr: wordsOf(vocab, 'fr') } };
+    this.session = new WordsSession(this.pools.words[this.lang], this.lang, 0, this.random);
     this.gameT = 0;
     this.phase = 'play';
     this.result = null;
-    this.unlockedThisRun = null;
     this.notice = '';
+    this.targetId = null;
     // A composition cut by the end of the last run never sent its compositionend
     this.composing = false;
     this.clearField();
     this.root.classList.add('running');
     this.root.classList.remove('paused', 'ending');
+    this.root.dataset.lang = this.lang;
     this.root.querySelectorAll('.words-lives i').forEach((i) => i.classList.remove('lost'));
+    (this.root.querySelector('.words-lang') as HTMLElement).innerHTML = `${FLAG[this.lang]}${LANG_LABEL[this.lang]}`;
     this.updateHud();
+    this.updateWpm();
     this.input.value = '';
     this.input.readOnly = false;
     this.mirror();
@@ -291,67 +279,83 @@ export class WordsScreen {
   private apply(events: WordsEvent[], now: number): void {
     const s = this.session;
     if (!s || events.length === 0) return;
-    /** The focused card changed: the glow must speak about the new one */
-    let refocus = false;
-    /** A box moved: saved now, so a run that ends early keeps it */
-    let learned = false;
     for (const e of events) {
       switch (e.type) {
         case 'spawn':
           this.addCard(e.card);
-          refocus = true;
           break;
-        case 'clear':
-          this.shatter(e.card, e.grade, e.text, now);
-          refocus = learned = true;
-          if (s.cleared % WORDS_PER_STEP === 0) {
-            const cards = maxCards(s.cleared);
-            this.banner(`Faster${cards > maxCards(s.cleared - 1) ? ` · ${cards} cards` : ''}`);
-          }
+        case 'clear': {
+          this.shatter(e.card, e.grade, now);
+          const banner = this.milestone(s.cleared);
+          if (banner) this.banner(banner);
           break;
+        }
         case 'wrong':
-          if (e.card) this.cardEls.get(e.card.id)?.querySelector('.words-glass')?.animate?.(SHAKE, { duration: 320, easing: 'ease-out' });
           this.entryEl.animate?.(SHAKE, { duration: 320, easing: 'ease-out' });
           audio.play1('combo-break', { gain: 0.4 });
           break;
         case 'land':
           this.land(e.card, now);
-          refocus = learned = true;
-          break;
-        case 'unlock':
-          this.unlockedThisRun = e.tier;
-          this.banner(`Tier ${e.tier} unlocked`);
-          audio.play1('milestone', { gain: 0.7 });
           break;
         case 'over':
-          for (const c of e.abandoned) this.dropCard(c, now);
-          learned = true;
+          for (const el of this.cardEls.values()) this.fadeOut(el, now);
+          this.cardEls.clear();
           this.end(now);
           break;
       }
     }
-    if (learned) this.saveMemory();
     this.updateHud();
-    if (refocus && this.phase === 'play') this.setGlow(this.input.value ? s.typed(this.input.value, this.gameT, false) : null);
+    if (this.phase === 'play') this.aim();
+  }
+
+  /** What changes at this word count: faster every 10, more cards at 10 and 20, rarer words at 15 and 30 */
+  private milestone(cleared: number): string {
+    const parts: string[] = [];
+    if (cleared % WORDS_PER_STEP === 0) {
+      const cards = maxCards(cleared);
+      parts.push(`Faster${cards > maxCards(cleared - 1) ? ` · ${cards} cards` : ''}`);
+    }
+    if (cleared > 0 && RANK_BANDS.some((b) => b.from === cleared)) parts.push('Rarer words');
+    return parts.join(' · ');
+  }
+
+  /** The text changed: typed exactly, a card's word clears at once */
+  private onTyped(): void {
+    const s = this.session;
+    if (this.phase !== 'play' || !s) return;
+    const events = s.input(this.input.value, this.gameT);
+    if (events.length) {
+      this.input.value = '';
+      this.mirror();
+      this.apply(events, this.now());
+    } else this.aim();
   }
 
   private submit(): void {
     const s = this.session;
-    // No card to answer: Enter is no submit, and the text waits for the next card
-    if (!s || s.cards.length === 0) return;
     const text = this.input.value;
+    // Nothing typed, or no card to answer: Enter is no submit, and the text waits for the next card
+    if (!s || s.cards.length === 0 || clean(text) === '') return;
     this.input.value = '';
     this.mirror();
-    this.setGlow(null);
-    this.apply(s.submit(text, this.gameT, this.date()), this.now());
+    this.apply(s.submit(text, this.gameT), this.now());
   }
 
-  /** Game over: the last answer stays a moment, then the results */
+  /** The glow and the target card for the text typed so far; read after a composition, never during one */
+  private aim(): void {
+    const s = this.session;
+    if (!s || this.composing) return;
+    const { glow, target } = s.aim(this.input.value, this.gameT);
+    this.setGlow(glow);
+    this.targetId = target?.id ?? null;
+  }
+
+  /** Game over: the last card stays a moment, then the results */
   private end(now: number): void {
     const s = this.session!;
     const before = this.runs.all();
     const run = s.run(this.date());
-    const best = bestRun(before, run.mode);
+    const best = bestRun(before, run.lang);
     // A store refusing the write (storage full) answers false; a store that throws is guarded too, the frame must go on
     let saved: boolean;
     try {
@@ -362,14 +366,14 @@ export class WordsScreen {
     }
     this.result = {
       run,
-      first: !before.some((r) => r.mode === run.mode),
+      first: !before.some((r) => r.lang === run.lang),
       previousBest: best ? clearedOf(best) : null,
-      unlocked: this.unlockedThisRun,
-      missed: [...s.missed],
+      previousWpm: bestWpm(before, run.lang),
       saved,
     };
     this.phase = 'ending';
     this.endingUntil = now + ENDING_MS;
+    this.targetId = null;
     this.input.readOnly = true;
     this.input.blur();
     this.root.classList.add('ending');
@@ -383,6 +387,8 @@ export class WordsScreen {
     this.phase = 'card';
     const record = res !== null && !res.first && (res.previousBest === null || clearedOf(res.run) > res.previousBest);
     audio.play1(record ? 'clear-fanfare' : 'ui-select', { gain: 0.7 });
+    // The lock starts when the results appear; a language change on them does not start it again
+    this.resultsAt = this.now();
     this.showCard();
   }
 
@@ -406,30 +412,20 @@ export class WordsScreen {
     // A composition the pause's blur cut short may never send compositionend: the field is read afresh
     this.composing = false;
     this.mirror();
-    this.setGlow(this.input.value && this.session ? this.session.typed(this.input.value, this.gameT, false) : null);
+    this.onTyped();
   }
 
-  /** Esc in the pause: the run is not saved; the boxes it moved are, abandoned cards back to 0 */
+  /** Esc in the pause: the run ends here, not saved */
   private stop(): void {
     const s = this.session;
     if (!s) return;
-    s.stop(this.date());
-    this.saveMemory();
+    s.stop();
     this.session = null;
     this.result = null;
-    this.notice = 'Run stopped, not saved. The words you answered keep their boxes.';
+    this.notice = 'Run stopped, not saved.';
     this.clearField();
     this.phase = 'card';
     this.showCard();
-  }
-
-  private saveMemory(): void {
-    if (!this.session) return;
-    try {
-      this.memory.set(this.session.memory);
-    } catch (e) {
-      console.warn('Words: boxes not saved', e);
-    }
   }
 
   // --------------------------------------------------------------------------
@@ -448,10 +444,10 @@ export class WordsScreen {
           this.deps.onClose();
         } else if (isEnter(code) && !e.repeat) {
           e.preventDefault();
-          if (this.now() - this.cardAt >= START_LOCK_MS || this.result === null) this.start();
+          if (this.now() - this.resultsAt >= START_LOCK_MS) this.start();
         } else if (code === 'ArrowLeft' || code === 'ArrowRight') {
           e.preventDefault();
-          this.changeMode(code === 'ArrowLeft' ? -1 : 1);
+          this.changeLang(code === 'ArrowLeft' ? -1 : 1);
         }
         return;
       case 'play':
@@ -462,13 +458,8 @@ export class WordsScreen {
         } else if (isEnter(code)) {
           e.preventDefault();
           if (!e.repeat) this.submit();
-        } else if (code === 'Tab' || code === 'ArrowDown' || code === 'ArrowUp') {
-          e.preventDefault();
-          this.session?.moveFocus(code === 'ArrowUp' || (code === 'Tab' && e.shiftKey) ? -1 : 1);
-          if (this.input.value) this.setGlow(this.session?.typed(this.input.value, this.gameT, false) ?? null);
-          audio.play1('ui-move', { gain: 0.35 });
-        } else if (code === 'ArrowLeft' || code === 'ArrowRight' || code === 'Home' || code === 'End') {
-          // The caret stays at the end: the mirror shows no caret inside the word
+        } else if (code === 'Tab' || code === 'ArrowLeft' || code === 'ArrowRight' || code === 'ArrowUp' || code === 'ArrowDown' || code === 'Home' || code === 'End') {
+          // The caret stays at the end (the mirror shows no caret inside the word), and Tab keeps the focus here
           e.preventDefault();
         } else if (document.activeElement !== this.input) this.input.focus();
         return;
@@ -500,24 +491,19 @@ export class WordsScreen {
 
   private onInput = (e: Event) => {
     this.mirror();
-    // "^" waiting for its letter says nothing yet: the glow is read when the composition ends
+    // "^" waiting for its letter says nothing yet: the text is read when the composition ends
     if (this.composing || (e as InputEvent).isComposing) return;
     this.onTyped();
   };
-
-  private onTyped(): void {
-    if (this.phase !== 'play' || !this.session) return;
-    this.setGlow(this.session.typed(this.input.value, this.gameT));
-  }
 
   private onBlur = () => {
     if (this.phase === 'play' && (document.hidden || !document.hasFocus())) this.pause('The window lost focus.');
   };
 
-  private changeMode(step: -1 | 1): void {
-    const i = MODES.indexOf(this.mode) + step;
-    if (i < 0 || i >= MODES.length) return;
-    this.mode = MODES[i]!;
+  private changeLang(step: -1 | 1): void {
+    const i = LANGS.indexOf(this.lang) + step;
+    if (i < 0 || i >= LANGS.length) return;
+    this.lang = LANGS[i]!;
     audio.play1('ui-change', { gain: 0.6 });
     this.showCard();
   }
@@ -525,9 +511,8 @@ export class WordsScreen {
   /** Tear down: listeners, frames, what the stage shows. Safe to call more than once */
   close(): void {
     if (!this.visible) return;
-    // Leaving mid-run is a stop: the boxes are kept, the run is not
-    if (this.session && this.phase !== 'ending') this.session.stop(this.date());
-    this.saveMemory();
+    // Leaving mid-run is a stop: the run is not saved
+    this.session?.stop();
     this.visible = false;
     cancelAnimationFrame(this.raf);
     this.session = null;
@@ -547,23 +532,16 @@ export class WordsScreen {
 
   private addCard(card: Card): void {
     const el = document.createElement('div');
-    el.className = `words-card${card.isNew ? ' new' : ''}`;
-    el.dataset.dir = card.dir;
+    el.className = 'words-card';
     el.dataset.slot = `${card.slot}`;
     el.style.left = `${SLOT_X[card.slot]! * 100}%`;
-    const e = card.entry;
-    const pos = POS_LABEL[e.pos] + (card.dir === 'fr' && e.gender ? ` · ${genderLabel(e)}` : '');
-    el.innerHTML = `<div class="words-glass">
-      <span class="words-flag">${FLAG[card.dir]}<b>${LANG[card.dir]}</b></span>
-      <b class="words-word">${escapeHtml(prompt(e, card.dir))}</b>
-      <small class="words-pos">${pos}</small>
-    </div>`;
+    el.innerHTML = `<div class="words-glass"><b class="words-word">${escapeHtml(card.word.text)}</b></div>`;
     this.field.appendChild(el);
     this.cardEls.set(card.id, el);
   }
 
-  /** Right answer: the card breaks into shards in the grade's color, the stage bursts there */
-  private shatter(card: Card, grade: 'perfect' | 'good', text: string, now: number): void {
+  /** Cleared: the card breaks into shards in the grade's color, the stage bursts there; a Good shows the spelling */
+  private shatter(card: Card, grade: Grade, now: number): void {
     const el = this.cardEls.get(card.id);
     this.cardEls.delete(card.id);
     if (!el) return;
@@ -601,39 +579,37 @@ export class WordsScreen {
     this.fx.push({ el: burst, until: now + SHATTER_MS });
     const pop = document.createElement('div');
     pop.className = `words-pop ${grade}`;
-    pop.innerHTML = grade === 'perfect' ? '<b>Perfect</b>' : `<b>Good</b><span>${escapeHtml(text)}</span>`;
+    pop.innerHTML = grade === 'perfect' ? '<b>Perfect</b>' : `<b>Good</b><span>${escapeHtml(card.word.text)}</span>`;
     pop.style.left = `${sx * 100}%`;
     pop.style.top = `${sy * 100}%`;
     this.field.appendChild(pop);
     this.fx.push({ el: pop, until: now + (grade === 'perfect' ? PERFECT_POP_MS : GOOD_REVEAL_MS) });
   }
 
-  /** Landed: it explodes on the floor and shows its answer for 2 s */
+  /** Landed: a life goes, the card flashes red on the floor and is gone */
   private land(card: Card, now: number): void {
     const el = this.cardEls.get(card.id);
     this.cardEls.delete(card.id);
     const lives = [...this.root.querySelectorAll('.words-lives i')];
     lives[this.session ? this.session.lives : 0]?.classList.add('lost');
     audio.play1('mine-explode', { gain: 0.45 });
-    if (!el) return;
-    el.style.top = `${FLOOR * 100}%`;
-    el.classList.remove('focus');
-    el.classList.add('landed');
-    const answer = document.createElement('div');
-    answer.className = 'words-answer';
-    const e = card.entry;
-    answer.innerHTML = `${escapeHtml(answerLabel(e, card.dir))}${card.dir === 'en' && e.gender ? `<small>${genderLabel(e)}</small>` : ''}`;
-    el.querySelector('.words-glass')!.appendChild(answer);
-    this.fx.push({ el, until: now + LANDED_REVEAL_MS });
     const [x, y] = this.stage.screenToWorld(SLOT_X[card.slot]!, FLOOR);
     this.stage.playfield.explodeAt(x, y);
+    // The text typed for it is no use any more: it goes, unless it fits another card or a composition is open
+    if (this.targetId === card.id && !this.composing && this.session && this.session.aim(this.input.value, this.gameT).glow === 'wrong') {
+      this.input.value = '';
+      this.mirror();
+    }
+    if (!el) return;
+    el.style.top = `${FLOOR * 100}%`;
+    el.classList.remove('target');
+    el.classList.add('landed');
+    this.fx.push({ el, until: now + LANDED_FADE_MS });
   }
 
-  /** Abandoned when the run ends: it fades where it was */
-  private dropCard(card: Card, now: number): void {
-    const el = this.cardEls.get(card.id);
-    this.cardEls.delete(card.id);
-    if (!el) return;
+  /** On screen when the run ends: it fades where it was */
+  private fadeOut(el: HTMLElement, now: number): void {
+    el.classList.remove('target');
     el.classList.add('dropped');
     this.fx.push({ el, until: now + ENDING_MS });
   }
@@ -660,6 +636,7 @@ export class WordsScreen {
     this.field.innerHTML = '';
     this.cardEls.clear();
     this.fx = [];
+    this.targetId = null;
     this.root.classList.remove('running', 'paused', 'ending');
     (this.root.querySelector('.words-banner') as HTMLElement).classList.remove('on');
   }
@@ -695,7 +672,7 @@ export class WordsScreen {
       el.style.top = `${(FIELD_TOP + p * (FLOOR - FIELD_TOP)) * 100}%`;
       // Red creeps into the edge over the last 40 % of the fall
       el.style.setProperty('--danger', `${Math.max(0, (p - 0.6) / 0.4).toFixed(3)}`);
-      el.classList.toggle('focus', card.id === s.focus);
+      el.classList.toggle('target', card.id === this.targetId);
     }
   }
 
@@ -720,9 +697,16 @@ export class WordsScreen {
     const s = this.session;
     if (!s) return;
     (this.root.querySelector('.words-count b') as HTMLElement).textContent = `${s.cleared}`;
-    (this.root.querySelector('.words-mode') as HTMLElement).textContent = MODE_LABEL[s.mode];
     (this.root.querySelector('.words-speed') as HTMLElement).textContent = `Speed ×${(SPEEDUP ** speedStep(s.cleared)).toFixed(2)}`;
     (this.root.querySelector('.words-points') as HTMLElement).textContent = `${s.points} pts`;
+  }
+
+  /** Words per minute so far, on the run's clock */
+  private updateWpm(): void {
+    const s = this.session;
+    if (!s) return;
+    const wpm = s.cleared ? wpmOf({ chars: s.chars, playMs: this.gameT }) : null;
+    (this.root.querySelector('.words-wpm') as HTMLElement).textContent = `${wpmText(wpm)} wpm`;
   }
 
   // --------------------------------------------------------------------------
@@ -730,7 +714,6 @@ export class WordsScreen {
   // --------------------------------------------------------------------------
 
   private showCard(): void {
-    this.cardAt = this.now();
     this.root.classList.remove('running', 'paused', 'ending');
     this.input.readOnly = true;
     const runs = this.runs.all();
@@ -746,85 +729,70 @@ export class WordsScreen {
     return '';
   }
 
-  private modeHtml(): string {
-    const i = MODES.indexOf(this.mode);
-    return optionHtml('Direction', MODE_LABEL[this.mode], i > 0, i < MODES.length - 1);
+  private langHtml(): string {
+    const i = LANGS.indexOf(this.lang);
+    return optionHtml('Language', `${FLAG[this.lang]}${LANG_LABEL[this.lang]}`, i > 0, i < LANGS.length - 1);
   }
 
   private introHtml(): string {
     const ready = this.vocab() !== null;
     return `
       <h2>Words</h2>
-      <p class="arc-lead">Cards fall with a word on them: type its translation and press Enter before the card lands. Words you miss come back soon, words you know come back rarely.</p>
-      ${this.modeHtml()}
+      <p class="arc-lead">Type the word on a falling card and it shatters; three cards that land end the run. With an accent off, Enter still takes it for half the points.</p>
+      ${this.langHtml()}
       ${this.notice ? `<p class="arc-notice">${this.notice}</p>` : ''}
       ${this.availability()}
       ${actionsHtml([
         ...(ready ? [[['Enter'], 'Start'] as const] : []),
-        [['←', '→'], 'Direction'],
+        [['←', '→'], 'Language'],
         [['Esc'], 'Back'],
       ])}`;
   }
 
   private resultHtml(res: Result): string {
-    const cleared = clearedOf(res.run);
+    const r = res.run;
+    const cleared = clearedOf(r);
+    const wpm = Math.round(wpmOf(r));
     let tag: string;
-    if (res.first) tag = tagHtml(`First run ${MODE_LABEL[res.run.mode]}`);
+    if (res.first) tag = tagHtml(`First run in ${LANG_LABEL[r.lang]}`);
     else if (res.previousBest === null || cleared > res.previousBest) tag = tagHtml(`New best${res.previousBest === null ? '' : ` · +${cleared - res.previousBest}`}`, 'best');
     else tag = tagHtml(`Best ${res.previousBest}`, cleared === res.previousBest ? 'good' : 'plain');
-    const acc = accuracyOf(res.run);
-    const r = res.run;
-    const missed = res.missed
-      .slice(0, 6)
-      .map(({ entry, dir }) => `<li><span>${escapeHtml(prompt(entry, dir))}</span><b>${escapeHtml(answerLabel(entry, dir))}</b></li>`)
-      .join('');
+    const fasterTag = !res.first && res.previousWpm !== null && wpm > res.previousWpm ? tagHtml(`Fastest yet · ${wpm} wpm`, 'good') : '';
+    const acc = accuracyOf(r);
     return `
       ${bigNumberHtml('Words', `${cleared}`)}
-      ${tag}${res.unlocked ? tagHtml(`Tier ${res.unlocked} unlocked`, 'good') : ''}
+      <div class="words-tags">${tag}${fasterTag}</div>
       ${res.saved ? '' : '<p class="arc-notice words-unsaved">This run could not be saved: the browser\'s storage refused it.</p>'}
-      <p class="arc-sub">Accuracy ${acc === null ? '—' : `${Math.round(acc * 100)} %`} · ${r.movedUp} moved up · ${r.newWords} new word${r.newWords === 1 ? '' : 's'}</p>
-      <p class="arc-hint">Perfect ${r.perfect} · Good ${r.good} · ${r.points} points · ${MODE_LABEL[r.mode]}</p>
-      ${missed ? `<h3>Missed</h3><ul class="words-missed">${missed}</ul>` : ''}
-      ${this.modeHtml()}
+      <p class="arc-sub words-stats"><b>${wpm}</b> wpm · accuracy <b>${acc === null ? '—' : `${Math.round(acc * 100)} %`}</b> · Perfect <b>${r.perfect}</b> · Good <b>${r.good}</b></p>
+      <p class="arc-hint">${r.wrong} wrong · ${r.landed} landed · ${pointsOf(r)} points</p>
+      ${this.langHtml()}
       ${actionsHtml([
         [['Enter'], 'Again'],
-        [['←', '→'], 'Direction'],
+        [['←', '→'], 'Language'],
         [['Esc'], 'Back'],
       ])}`;
   }
 
   private sideHtml(runs: readonly WordsRun[], current: WordsRun | null): string {
-    const mine = runs.filter((r) => r.mode === this.mode);
-    const best = bestRun(mine, this.mode);
-    const history = mine.length
-      ? `<h3>${MODE_LABEL[this.mode]} · ${mine.length} run${mine.length === 1 ? '' : 's'} · best <b>${best ? clearedOf(best) : 0}</b> words</h3>
-        ${recentHtml(
-          mine
-            .slice(-RECENT_ROWS)
-            .reverse()
-            .map((r) => ({ date: r.date, value: `${clearedOf(r)} words`, best: r === best, now: current !== null && r.date === current.date }))
-        )}`
-      : emptyHistoryHtml(`Every run is kept, per direction. Your best ${MODE_LABEL[this.mode]} run and your last four show here, with the words each cleared.`);
-    return `${history}${this.tiersHtml()}`;
-  }
-
-  /** Tier mastery: share of the tier's words at box 3 or more, the unlock mark at 80 % */
-  private tiersHtml(): string {
-    const vocab = this.vocab();
-    if (!vocab) return '';
-    const memory = this.memory.get();
-    const rows = TIERS.map(({ tier, from, to }) => {
-      const share = mastery(memory, vocab.entries, tier);
-      const state = tier > memory.tier ? 'locked' : tier === memory.tier ? 'current' : 'open';
-      return `<li class="${state}" style="--m: ${share.toFixed(3)}; --unlock: ${UNLOCK_SHARE}">
-        <span>Tier ${tier}</span><small>${state === 'locked' ? 'locked' : `words ${from}–${to}`}</small>
-        <i><em></em></i><b>${Math.round(share * 100)} %</b></li>`;
-    }).join('');
-    return `<h3>Tiers · mastered words</h3><ul class="words-tiers">${rows}</ul><p class="arc-hint">A tier opens when ${Math.round(UNLOCK_SHARE * 100)} % of the one before is mastered.</p>`;
+    const mine = runs.filter((r) => r.lang === this.lang);
+    const label = LANG_LABEL[this.lang];
+    if (!mine.length) return emptyHistoryHtml(`Every run is kept, per language. Your best words and your best speed in ${label}, and your last four runs, show here.`);
+    const best = bestRun(mine, this.lang);
+    return `<h3>${label} · ${mine.length} run${mine.length === 1 ? '' : 's'}</h3>
+      <ul class="words-bests">
+        <li><span>Best</span><b>${best ? clearedOf(best) : 0}</b><small>words</small></li>
+        <li><span>Best</span><b>${wpmText(bestWpm(mine, this.lang))}</b><small>wpm</small></li>
+      </ul>
+      ${recentHtml(
+        mine
+          .slice(-RECENT_ROWS)
+          .reverse()
+          .map((r) => ({ date: r.date, value: `${clearedOf(r)} words · ${Math.round(wpmOf(r))} wpm`, best: r === best, now: current !== null && r.date === current.date }))
+      )}`;
   }
 }
 
-/** On `translate`, not `transform`: the shaken elements keep their own centering and focus scale */
+/** On `translate`, not `transform`: the shaken element keeps its own centering */
 const SHAKE: Keyframe[] = [
   { translate: '0' },
   { translate: '-10px' },

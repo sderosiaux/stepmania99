@@ -1,62 +1,37 @@
-// ============================================================================
-// Words: the vocabulary, read at runtime from public/arcade/words.json.
-//
-// About 2000 frequent English words with their French translations, written
-// for this repo by one agent and checked entry by entry by another (spec,
-// Settled questions). It is content, not code: it ships as a file the game
-// fetches when the arcade asks for it, and every entry is checked on load. A
-// malformed entry is dropped (a wrong translation would teach a mistake); a
-// file that can't be read leaves the game unplayable, and the tile says so.
-//
-// Tiers follow frequency: ranks 1-300, 301-1000, 1001-2000.
-//
-// A French noun carries what its article depends on, form by form: the
-// gender of each form (ami is m, amie is f: fr[0]'s gender alone would let
-// "le copine" through) and whether a form is plural in French ("lunettes",
-// "conseils"), since a plural takes les or des and a singular never does.
-// Epicene forms (élève, prof, ado) are written with the generic masculine:
-// the schema has no third value, so only "un élève" is accepted.
-// ============================================================================
+import { clean, fold } from './match';
 
-export const POS = ['noun', 'verb', 'adjective', 'adverb', 'pronoun', 'preposition', 'conjunction', 'determiner', 'number', 'interjection'] as const;
-export type Pos = (typeof POS)[number];
-export type Gender = 'm' | 'f';
+// ============================================================================
+// Words: the word list, read at runtime from public/arcade/words.json.
+//
+// About 2000 frequent English words with their French translation, written
+// for this repo (spec, Settled questions). Words is a typing game: a run
+// shows the words of one language and never asks for a translation. The
+// file keeps its translation fields (part of speech, genders, accepted
+// forms) as they are; the game reads only what it shows: the English
+// headword en[0] ("to eat" shown as "eat") and the French fr[0], with each
+// entry's frequency rank, which decides when the word comes into a run.
+//
+// It is content, not code: it ships as a file the game fetches when the
+// arcade asks for it, and every entry is checked on load. An entry the game
+// can't show is dropped; a file that can't be read leaves the game
+// unplayable, and the tile says so.
+// ============================================================================
 
 export interface WordEntry {
-  /** Unique, lowercase ASCII ("light_noun"): the key of the word's boxes */
+  /** Unique, lowercase ASCII ("light_noun") */
   id: string;
   /** 1 = the most frequent English word */
   rank: number;
-  pos: Pos;
-  /** Accepted English answers; en[0] is shown on EN→FR cards */
+  /** en[0] is the English word shown */
   en: readonly string[];
-  /** Accepted French answers, nouns without article; fr[0] is shown on FR→EN cards */
+  /** fr[0] is the French word shown */
   fr: readonly string[];
-  /** Nouns only: the gender of fr[0] (the one a FR→EN card shows) */
-  gender?: Gender;
-  /** Nouns with more than one French form: the gender of each, aligned with fr (genders[0] is gender) */
-  genders?: readonly Gender[];
-  /** Nouns plural in French: true when every form is ("lunettes"), else one flag per form ("conseil", "conseils") */
-  plural?: true | readonly boolean[];
 }
 
-/** The gender of a noun's French form fr[i]; null when unknown, which only a hand-built entry can be */
-export const genderOf = (e: WordEntry, i: number): Gender | null => e.genders?.[i] ?? (i === 0 ? (e.gender ?? null) : null);
-
-/** Is a noun's French form fr[i] plural ("lunettes")? */
-export const pluralOf = (e: WordEntry, i: number): boolean => e.plural === true || (typeof e.plural === 'object' && e.plural[i] === true);
-
-export type Tier = 1 | 2 | 3;
-export const TIERS: readonly { tier: Tier; from: number; to: number }[] = [
-  { tier: 1, from: 1, to: 300 },
-  { tier: 2, from: 301, to: 1000 },
-  { tier: 3, from: 1001, to: 2000 },
-];
 export const MAX_RANK = 2000;
 
-export const tierOf = (rank: number): Tier => (rank <= 300 ? 1 : rank <= 1000 ? 2 : 3);
-
 export interface Vocabulary {
+  /** By rank */
   entries: readonly WordEntry[];
   /** Entries left out on load: malformed, or a repeated id or rank */
   dropped: number;
@@ -65,42 +40,22 @@ export interface Vocabulary {
 /** Printable ASCII, no spaces, lowercase */
 const ID = /^[!-~]+$/;
 
-const isGender = (v: unknown): v is Gender => v === 'm' || v === 'f';
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const texts = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 && v.every(isText) ? v.map((s: string) => s.trim()) : null);
 
-/** One entry, or null when anything the game relies on is missing or wrong */
+/** One entry, or null when anything the game shows is missing or wrong. Fields it does not show are not read */
 export function parseEntry(raw: unknown): WordEntry | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== 'string' || !ID.test(r.id) || r.id !== r.id.toLowerCase()) return null;
   if (!Number.isInteger(r.rank) || (r.rank as number) < 1 || (r.rank as number) > MAX_RANK) return null;
-  if (!POS.includes(r.pos as Pos)) return null;
   const en = texts(r.en);
   const fr = texts(r.fr);
   if (!en || !fr) return null;
-  const pos = r.pos as Pos;
-  const entry: WordEntry = { id: r.id, rank: r.rank as number, pos, en, fr };
-  if (pos === 'noun') {
-    // The article a player may type is checked against the gender and number of the form it comes with
-    if (!isGender(r.gender)) return null;
-    entry.gender = r.gender;
-    if (r.genders !== undefined || fr.length > 1) {
-      const g = r.genders;
-      if (!Array.isArray(g) || g.length !== fr.length || !g.every(isGender) || g[0] !== r.gender) return null;
-      entry.genders = [...(g as Gender[])];
-    }
-    if (r.plural !== undefined) {
-      const p = r.plural;
-      if (p === true) entry.plural = true;
-      else if (Array.isArray(p) && p.length === fr.length && p.every((x) => typeof x === 'boolean')) entry.plural = [...(p as boolean[])];
-      else return null;
-    }
-  }
-  return entry;
+  return { id: r.id, rank: r.rank as number, en, fr };
 }
 
-/** The file: null when it is not a version 1 vocabulary or keeps no valid entry */
+/** The file: null when it is not a version 1 word list or keeps no valid entry */
 export function parseVocabulary(raw: unknown): Vocabulary | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -110,7 +65,7 @@ export function parseVocabulary(raw: unknown): Vocabulary | null {
   const entries: WordEntry[] = [];
   for (const item of r.entries) {
     const e = parseEntry(item);
-    // A repeated id would share boxes; a repeated rank would blur the tiers: the first one stays
+    // A repeated rank would blur when a word comes in: the first one stays
     if (!e || ids.has(e.id) || ranks.has(e.rank)) continue;
     ids.add(e.id);
     ranks.add(e.rank);
@@ -121,6 +76,43 @@ export function parseVocabulary(raw: unknown): Vocabulary | null {
 }
 
 // ----------------------------------------------------------------------------
+// The words of one language
+// ----------------------------------------------------------------------------
+
+export type Lang = 'en' | 'fr';
+
+export interface Word {
+  /** As shown and as it must be typed: "eat", "fête", "tout le monde" */
+  text: string;
+  /** The entry's rank: rarer words come later in a run */
+  rank: number;
+  /** clean(text): two words with the same key are the same word */
+  key: string;
+  /** fold(text): the word with its accents folded */
+  bare: string;
+}
+
+/** The English headword without its leading "to ": a verb shows "eat", not "to eat" */
+export const englishWord = (headword: string): string => headword.replace(/^to\s+/i, '').trim();
+
+/**
+ * The words a run in `lang` draws from, by rank. A word met again further down the list ("light" the
+ * noun, then "light" the adjective) is the same word to type: only its first, most frequent entry stays
+ */
+export function wordsOf(vocab: Vocabulary, lang: Lang): Word[] {
+  const seen = new Set<string>();
+  const out: Word[] = [];
+  for (const e of vocab.entries) {
+    const text = lang === 'en' ? englishWord(e.en[0]!) : e.fr[0]!;
+    const key = clean(text);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, rank: e.rank, key, bare: fold(text) });
+  }
+  return out;
+}
+
+// ----------------------------------------------------------------------------
 // Loading: once, when the arcade first asks; a failed load is tried again on the next ask
 // ----------------------------------------------------------------------------
 
@@ -128,7 +120,7 @@ export type VocabState = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready
 
 export interface VocabSource {
   readonly state: VocabState;
-  /** Resolves with the vocabulary, or null when it can't be read */
+  /** Resolves with the word list, or null when it can't be read */
   load(): Promise<Vocabulary | null>;
 }
 
@@ -147,7 +139,7 @@ export class VocabLoader implements VocabSource {
     this.state = { kind: 'loading' };
     this.pending = this.fetchJson(this.url)
       .then(parseVocabulary, (e: unknown) => {
-        console.warn('Words: no vocabulary', e);
+        console.warn('Words: no word list', e);
         return null;
       })
       .then((vocab) => {
