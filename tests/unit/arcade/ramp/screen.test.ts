@@ -34,7 +34,6 @@ describe('Ramp screen', () => {
   let onClose: ReturnType<typeof vi.fn>;
   let played: { song: Song; chart: Chart; opts: PlayOptions; resolve: (o: PlayOutcome) => void }[];
   const stage = { renderMenu: vi.fn(), setPerspective: vi.fn() } satisfies RampStage;
-  const hud = { message: vi.fn() };
   const lanes = { start: vi.fn(), stop: vi.fn(), pollGamepads: vi.fn(), drain: () => queue.splice(0) } satisfies RampInput;
 
   const press = (lane: number) => queue.push({ lane, timestamp: clock, pressed: true, source: 'keyboard' });
@@ -44,6 +43,8 @@ describe('Ramp screen', () => {
   };
   const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
   const card = () => parent.querySelector('.ramp:not(.hidden) .arc-card')!.textContent!.replace(/\s+/g, ' ');
+  const root = () => parent.querySelector('.ramp') as HTMLElement;
+  const text = (sel: string) => root().querySelector(sel)?.textContent ?? '';
   const flush = () => new Promise((r) => setTimeout(r, 0));
   const scheduled = () => audio.scheduleAt.mock.calls.map(([id, at]) => [id, Math.round(at as number)]);
   const run = (date: number, start: number, stage: number): RampRun => ({ date, start, stage, accuracy: 90 });
@@ -51,7 +52,6 @@ describe('Ramp screen', () => {
   const open = () => {
     const deps: RampDeps = {
       stage,
-      hud,
       settings: () => ({ ...DEFAULT_SETTINGS, offsetMs }),
       playChart: (song, chart, opts = {}) => new Promise((resolve) => played.push({ song, chart, opts, resolve })),
       onClose,
@@ -196,28 +196,33 @@ describe('Ramp screen', () => {
     expect(scheduled()).toEqual([['assist-clap', 1200]]);
   });
 
-  it('the stage banner when the receptors reach a new stage, with the player offset', () => {
+  it('the tempo meter beside the lanes: stage, BPM and bars to the next +5 %, with the player offset; it flashes on a new stage', () => {
     offsetMs = 20;
     open();
     key('Enter');
     const plan = rampPlan(0, SEED);
+    const meter = () => ({
+      stage: text('.ramp-meter-stage'),
+      bpm: text('.ramp-meter-bpm b'),
+      next: text('.ramp-meter-next'),
+      up: (root().querySelector('.ramp-meter') as HTMLElement).dataset.up,
+    });
     audio.songTimeAt.mockReturnValue(10);
     frame();
-    expect(hud.message).not.toHaveBeenCalled();
+    expect(meter()).toEqual({ stage: 'Stage 0', bpm: '100', next: 'Count-in', up: undefined });
     audio.songTimeAt.mockReturnValue(25);
     frame();
-    expect(hud.message).toHaveBeenLastCalledWith('STAGE 0\n100 BPM', 'ramp', expect.any(Number));
+    expect(meter()).toMatchObject({ stage: 'Stage 0', bpm: '100', next: '+5 % in 8 bars', up: undefined });
+    // 10 ms of song time past stage 1's start, minus the 20 ms offset: still stage 0, in its last bar
     audio.songTimeAt.mockReturnValue(plan.stageStarts[1]! + 10);
     frame();
-    expect(hud.message).toHaveBeenCalledTimes(1);
+    expect(meter()).toMatchObject({ stage: 'Stage 0', next: '+5 % in 1 bar', up: undefined });
     audio.songTimeAt.mockReturnValue(plan.stageStarts[1]! + 20);
     frame();
-    frame();
-    expect(hud.message).toHaveBeenCalledTimes(2);
-    expect(hud.message).toHaveBeenLastCalledWith('STAGE 1\n105 BPM', 'ramp', expect.any(Number));
+    expect(meter()).toEqual({ stage: 'Stage 1', bpm: '105', next: '+5 % in 8 bars', up: '1' });
   });
 
-  it('when the life bar empties, clicks and banners stop', () => {
+  it('when the life bar empties, clicks stop and the meter holds where the run broke', () => {
     open();
     key('Enter');
     audio.scheduledSongTimeMs.mockReturnValue(-3000);
@@ -229,7 +234,7 @@ describe('Ramp screen', () => {
     audio.songTimeAt.mockReturnValue(plan.stageStarts[2]!);
     frame();
     expect(scheduled()).toEqual([]);
-    expect(hud.message).not.toHaveBeenCalled();
+    expect(text('.ramp-meter-stage')).not.toBe('Stage 2');
   });
 
   it('a break is saved and shown: the stage, its tempo and notes/s, accuracy, the history', async () => {

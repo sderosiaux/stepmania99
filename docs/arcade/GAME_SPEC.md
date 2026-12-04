@@ -81,7 +81,7 @@ Reflex already follows this flow; it is the reference implementation.
 ## A8. Art direction (shared)
 
 - Same world as the game: synthwave background, neon extruded arrows, bloom, the four lane colors. Night and Focus effects settings apply.
-- Each game adds one signature element and nothing else: Vision the mask burst, Tempo the silent ring, Memory the four sockets, Ramp the stage banner, Run the floor map, Siege the core, Words the falling glass cards.
+- Each game adds one signature element and nothing else: Vision the mask burst, Tempo the silent ring, Memory the four sockets, Ramp the tempo meter, Run the floor map, Siege the core, Words the falling glass cards.
 - Text is DOM over the canvas, as in the game (Orbitron numbers, Chakra Petch text). Big numbers are for the one number that matters.
 
 ## A9. Sound (shared)
@@ -252,26 +252,26 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 ## B5. Ramp
 
-**Concept.** An endless stream of arrows in the game's own scrolling playfield. Every 8 bars the tempo rises 5 % and the stream gets new kinds of patterns. Your number is the stage you reached.
+**Concept.** An endless stream of single arrows in the game's own scrolling playfield. Every 8 bars the tempo rises 5 %, and nothing else changes. Your number is the stage you reached.
 
 **Fantasy.** "How fast can I really read?"
 
-**Loop.** `read and hit → stage up (faster, new pattern kind) → life drains → break`
+**Loop.** `read and hit → see the next +5 % coming → stage up (faster) → life drains → break`
 
 **Controls.** Lane keys, keyboard or pad. The normal gameplay keys apply (pause, quit).
 
 **Rules.**
 - **Stream.** Sixteenth notes (4 per beat) generated without a song, over a click track (kick on every beat, accent on each stage change).
 - **Stage.** 8 bars (32 beats). Stage n runs at `100 × 1.05^n` BPM.
-- **Pattern kinds by stage.** 0-4: single notes, no lane twice in a row. 5-9: plus a jump on every beat. 10-14: plus two-note jacks. 15 and up: plus occasional hands (three arrows).
+- **One pattern kind, start to end.** Single notes, never the same lane twice in a row, never a four-note trill. The first version added jumps at stage 5, jacks at 10 and hands at 15; after the first playtest (2026-12-04) they went: a break past stage 5 could come from a jumpstream as much as from speed, so the stage measured two difficulties at once. Ramp measures reading speed only; pattern variety is what real charts (Run, Siege) are for.
 - **Life.** The game's life bar and life rules, no refill between stages. The attempt ends when life is empty.
 - **Rate setting ignored.** Always 1.0×; scroll speed is the player's own setting.
 
 **Progression.** Every 5 stages reached unlocks starting there (checkpoints 0, 5, 10, 15…) on the intro card. The best stage is kept per checkpoint start, because starting fresh at stage 15 is harder than arriving there warm.
 
-**Representative situations.** Stage 0 to 4: a warm-up for him. Stage 10 (~163 BPM, 10.9 notes/s): the first jacks interrupt the stream reading. Stage 15+ (~208 BPM): hands appear, the life bar starts to move.
+**Representative situations.** Stage 0 to 4: a warm-up for him. Stage 10 (~163 BPM, 10.9 notes/s): the stream starts to blur. Stage 15+ (~208 BPM): the life bar starts to move, and the meter's "+5 % in 2 bars" becomes something to brace for.
 
-**Feedback.** The playfield and HUD of the game. A stage banner on each change ("STAGE 11 · 171 BPM"), background energy rising with the stage. On the break: the stage, the BPM and the notes per second reached.
+**Feedback.** The playfield and HUD of the game. A tempo meter right of the lanes for the whole attempt: the stage, the BPM in big gold digits, a bar filling through the stage and "+5 % in N bars"; it flashes when the tempo goes up. Background energy rises with the stage. On the break: the stage, the BPM and the notes per second reached.
 
 **Failure.** Life at zero ends the attempt.
 
@@ -279,7 +279,7 @@ No change to the rules. It moves under the arcade: Esc on its card returns to th
 
 **Edge cases.** Pause: allowed (the clock stops), as in gameplay; Esc on the pause card stops the attempt, not saved. A generated pattern must never ask for the same lane faster than a sixteenth at the current tempo (no impossible jacks), nor complete a four-note trill. The player's No hands / No mines never apply (the stream is played as written).
 
-**Numbers as built.** One bar of clicks before the first note. From stage 10, one two-note jack per bar; from stage 15, one hand every other bar. 40 stages are generated from the start checkpoint; a stored stage past them is damage. The beat is the assist clap, the stage accent the grade slam (no kick sample exists, and A9 allows no new sound but lane tones). Notes per second is BPM × 4 / 60 (a jump counts once).
+**Numbers as built.** One bar of clicks before the first note (the meter says "Count-in"). 40 stages are generated from the start checkpoint; a stored stage past them is damage. The beat is the assist clap, the stage accent the grade slam (no kick sample exists, and A9 allows no new sound but lane tones). Notes per second is BPM × 4 / 60. Attempts are stored under `sm99.arcade.ramp.v2`; v1 (with jumps, jacks and hands) is not read.
 
 **Validation.** PASS: the break is caused by speed, not by a pattern that feels unfair. PASS: an attempt from stage 0 lasts 3 to 6 minutes for a strong player.
 

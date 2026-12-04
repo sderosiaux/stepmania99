@@ -10,10 +10,12 @@ import { arcadeKey, isCount, isFiniteNumber, isObject, runStore } from '../stora
 //
 // The stream is a real chart, generated without a song and played in the
 // game's own playfield: one BPM change per stage, notes on a sixteenth grid
-// timed through the same TimingData as a parsed simfile. Pattern kinds come
-// in by stage (jumps at 5, jacks at 10, hands at 15) and never ask for one
-// lane faster than a sixteenth at the current tempo. The generator is seeded,
-// so a stream can be rebuilt and tested.
+// timed through the same TimingData as a parsed simfile. It is single notes
+// from the first stage to the last: only the tempo moves, so the stage a
+// player reaches measures reading speed and nothing else. (The first version
+// added jumps, jacks and hands by stage; past stage 5 a break could come from
+// a jumpstream rather than from speed, and two difficulties were mixed in one
+// number.) The generator is seeded, so a stream can be rebuilt and tested.
 //
 // Also here: the click track (a beat on every beat, an accent on each stage
 // change) and its lookahead scheduler, the stage timeline, and the attempts
@@ -26,8 +28,7 @@ export const BPM_GROWTH = 1.05;
 export const STAGE_BEATS = 32;
 /** Sixteenth notes */
 export const ROWS_PER_BEAT = 4;
-const BEATS_PER_BAR = 4;
-const BAR_ROWS = BEATS_PER_BAR * ROWS_PER_BEAT;
+export const BEATS_PER_BAR = 4;
 export const CHECKPOINT_EVERY = 5;
 /**
  * Stages generated from the start: the last one runs at 100 × 1.05^(start + 39) BPM, 670 BPM and 44 notes/s
@@ -36,25 +37,14 @@ export const CHECKPOINT_EVERY = 5;
 export const STAGES_GENERATED = 40;
 /** One bar of clicks before the first note, to catch the tempo */
 export const COUNT_IN_BEATS = 4;
-/** Stages 10+: one two-note jack per bar */
-export const JACKS_PER_BAR = 1;
-/** Stages 15+: "occasional" hands, one every this many bars (4 per stage), on a beat in place of its jump */
-export const BARS_PER_HAND = 2;
 /** Background energy reaches its top at this stage */
 const ENERGY_FULL_STAGE = 20;
 
 export const stageBpm = (stage: number): number => BASE_BPM * BPM_GROWTH ** stage;
 /** Notes per second of the stream at a stage, as the spec counts them: one per sixteenth, a jump or a hand once */
 export const notesPerSecond = (stage: number): number => (stageBpm(stage) * ROWS_PER_BEAT) / 60;
-/** The banner shown when a stage begins: two lines, it stands beside the lanes, never over them */
-export const stageBanner = (stage: number): string => `STAGE ${stage}\n${Math.round(stageBpm(stage))} BPM`;
 /** Background energy at a stage: rises with it, full at stage 20 */
 export const stageEnergy = (stage: number): number => Math.min(1, 0.2 + (0.8 * stage) / ENERGY_FULL_STAGE);
-
-/** Pattern kinds a stage adds to the single-note stream, cumulative */
-export function stageRules(stage: number): { jumps: boolean; jacks: boolean; hands: boolean } {
-  return { jumps: stage >= 5, jacks: stage >= 10, hands: stage >= 15 };
-}
 
 // ----------------------------------------------------------------------------
 // Seeded random
@@ -74,84 +64,40 @@ export function seededRandom(seed: number): () => number {
 
 const pickIndex = (n: number, random: () => number): number => Math.min(n - 1, Math.floor(random() * n));
 
-function shuffled<T>(xs: readonly T[], random: () => number): T[] {
-  const out = [...xs];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = pickIndex(i + 1, random);
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
-}
 
 // ----------------------------------------------------------------------------
 // Stream generator
 // ----------------------------------------------------------------------------
 
-/** single: one arrow. jump: two. hand: three. jack: the previous row's single arrow again */
-export type RowKind = 'single' | 'jump' | 'hand' | 'jack';
-
 export interface Row {
   /** Chart beat (0 = first note of the starting stage) */
   beat: number;
   stage: number;
-  kind: RowKind;
-  /** Sorted */
-  lanes: number[];
-}
-
-/**
- * The kinds of the 16 rows of a stage's bar `bar` (0-7). Jumps sit on every beat; a hand takes one
- * beat's place. A jack repeats the row before it, on a beat's third or fourth sixteenth: that row is
- * always a single, and with one jack per beat at most, no lane ever comes three times in a row.
- */
-export function barKinds(stage: number, bar: number, random: () => number): RowKind[] {
-  const { jumps, jacks, hands } = stageRules(stage);
-  const kinds: RowKind[] = Array.from({ length: BAR_ROWS }, (_, i) => (jumps && i % ROWS_PER_BEAT === 0 ? 'jump' : 'single'));
-  if (hands && bar % BARS_PER_HAND === BARS_PER_HAND - 1) kinds[pickIndex(BEATS_PER_BAR, random) * ROWS_PER_BEAT] = 'hand';
-  if (jacks) for (const b of shuffled([0, 1, 2, 3], random).slice(0, JACKS_PER_BAR)) kinds[b * ROWS_PER_BEAT + 2 + pickIndex(2, random)] = 'jack';
-  return kinds;
+  lane: number;
 }
 
 const LANES = [0, 1, 2, 3] as const;
 
 /**
- * Lanes for a row. Outside a jack no lane repeats the row before (the spec's "no lane twice in a row"),
- * so a lane never comes back faster than every other sixteenth. A single also never completes a
- * four-note trill (A B A then B): a long two-lane trill on one hand reads as a trick, not as speed.
+ * The lane after `recent` (the last rows, oldest first). Never the lane of the row before (a lane comes
+ * back at most every other sixteenth), and never the one that would complete a four-note trill (A B A then
+ * B): a long two-lane trill on one hand reads as a trick, not as speed.
  */
-export function pickLanes(kind: RowKind, prev: readonly number[], recent: readonly (readonly number[])[], random: () => number): number[] {
-  if (kind === 'jack') {
-    if (prev.length !== 1) throw new Error('A jack follows a single');
-    return [...prev];
-  }
-  let free = LANES.filter((l) => !prev.includes(l));
-  if (kind === 'single') {
-    const [a, b, c] = recent.slice(-3);
-    if (a?.length === 1 && b?.length === 1 && c?.length === 1 && a[0] === c[0] && a[0] !== b[0]) free = free.filter((l) => l !== b[0]);
-    return [free[pickIndex(free.length, random)]!];
-  }
-  const count = kind === 'jump' ? 2 : 3;
-  if (free.length < count) throw new Error(`No room for a ${kind} after ${prev.join(',')}`);
-  return shuffled(free, random)
-    .slice(0, count)
-    .sort((x, y) => x - y);
+export function nextLane(recent: readonly number[], random: () => number): number {
+  // From the end: with fewer than three rows behind, the missing ones are the oldest
+  const [a, b, c] = [recent.at(-3), recent.at(-2), recent.at(-1)];
+  let free = LANES.filter((l) => l !== c);
+  if (a !== undefined && b !== undefined && c !== undefined && a === c && a !== b) free = free.filter((l) => l !== b);
+  return free[pickIndex(free.length, random)]!;
 }
 
 /** Every row of the stream: `stages` stages from `start`, 8 bars each */
 export function generateRows(start: number, stages: number, random: () => number): Row[] {
   const rows: Row[] = [];
-  const barsPerStage = STAGE_BEATS / BEATS_PER_BAR;
-  for (let s = 0; s < stages; s++) {
-    const stage = start + s;
-    for (let bar = 0; bar < barsPerStage; bar++) {
-      const kinds = barKinds(stage, bar, random);
-      kinds.forEach((kind, i) => {
-        const prev = rows.at(-1)?.lanes ?? [];
-        const lanes = pickLanes(kind, prev, rows.slice(-3).map((r) => r.lanes), random);
-        const index = (s * barsPerStage + bar) * BAR_ROWS + i;
-        rows.push({ beat: index / ROWS_PER_BEAT, stage, kind, lanes });
-      });
-    }
+  const rowsPerStage = STAGE_BEATS * ROWS_PER_BEAT;
+  for (let i = 0; i < stages * rowsPerStage; i++) {
+    const lane = nextLane(rows.slice(-3).map((r) => r.lane), random);
+    rows.push({ beat: i / ROWS_PER_BEAT, stage: start + Math.floor(i / rowsPerStage), lane });
   }
   return rows;
 }
@@ -191,7 +137,7 @@ export function rampPlan(start: number, seed: number, stages = STAGES_GENERATED)
   for (const row of generateRows(start, stages, seededRandom(seed))) {
     const time = td.beatToTime(row.beat);
     const quant = quantizeBeat(row.beat);
-    for (const lane of row.lanes) notes.push({ id: notes.length, time, beat: row.beat, direction: DIRECTIONS[lane]!, lane, type: 'tap', quant });
+    notes.push({ id: notes.length, time, beat: row.beat, direction: DIRECTIONS[row.lane]!, lane: row.lane, type: 'tap', quant });
   }
   const chart: Chart = { difficulty: 'Challenge', level: start, notes, timing };
   const song: Song = {
@@ -217,6 +163,29 @@ export function stageAt(plan: Pick<RampPlan, 'start' | 'stageStarts'>, ms: numbe
   let i = 0;
   while (i + 1 < plan.stageStarts.length && plan.stageStarts[i + 1]! <= ms) i++;
   return plan.start + i;
+}
+
+export interface TempoMeter {
+  stage: number;
+  /** Rounded, as shown */
+  bpm: number;
+  /** Bars left before the next +5 % (rounded up); 0 in the last generated stage */
+  barsLeft: number;
+  /** 0..1 through the current stage */
+  progress: number;
+}
+
+/** What the tempo meter shows at song time `ms` (before the first note: the first stage, not started) */
+export function tempoMeter(plan: Pick<RampPlan, 'start' | 'stageStarts'>, ms: number): TempoMeter {
+  const stage = stageAt(plan, ms);
+  const i = stage - plan.start;
+  const from = plan.stageStarts[i]!;
+  const to = plan.stageStarts[i + 1];
+  const bpm = stageBpm(stage);
+  if (to === undefined) return { stage, bpm: Math.round(bpm), barsLeft: 0, progress: 1 };
+  const t = Math.min(Math.max(ms, from), to);
+  const beatsLeft = ((to - t) / 60000) * bpm;
+  return { stage, bpm: Math.round(bpm), barsLeft: Math.ceil(beatsLeft / BEATS_PER_BAR - 1e-9), progress: (t - from) / (to - from) };
 }
 
 /**
@@ -292,7 +261,8 @@ export function runFrom(plan: Pick<RampPlan, 'start' | 'stageStarts'>, results: 
   return { date, start: plan.start, stage, accuracy: Math.round(accuracyOf(results.judgmentCounts) * 100) / 100 };
 }
 
-export const RAMP_KEY = arcadeKey('ramp');
+/** v1 held streams with jumps, jacks and hands from stage 5: another test, not read */
+export const RAMP_KEY = arcadeKey('ramp', 2);
 
 export function parseRampRun(raw: unknown): RampRun | null {
   if (!isObject(raw)) return null;
