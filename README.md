@@ -88,6 +88,8 @@ npm run dev                                                   # http://localhost
 
 `npm run dev` rescans `public/songs` on every start. The [online build](https://sderosiaux.github.io/stepmania99/) ships with one song and a few drills. Packs: [StepMania Online](https://stepmaniaonline.net/), [Zenius-I-vanisher](https://zenius-i-vanisher.com/).
 
+Try the [Astra keyboard charts and A/B passages](charts/README.md) with matching local recordings. The [StepMania Stepper skill](skills/stepmania-stepper/SKILL.md) includes the tools used to write and check them.
+
 ### Desktop app
 
 Download it from the [latest release](https://github.com/sderosiaux/stepmania99/releases/latest): a `.dmg` for Mac (Apple Silicon and Intel), an installer for Windows, an AppImage for Linux. It runs offline, keeps playing when the window is hidden (handy for the jukebox), and starts the audio without waiting for a key press.

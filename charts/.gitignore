@@ -1,0 +1,7 @@
+# Recordings belong to the local song library.
+*.mp3
+*.ogg
+*.oga
+*.wav
+*.flac
+*.m4a
