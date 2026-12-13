@@ -22,6 +22,8 @@ Every screenshot here comes from the game itself, on a real chart (*Music Of The
 
 [Astra Originals](public/songs/Astra%20Originals/) includes five original tracks and their Hard 11 keyboard charts. [Play Night Crossing](https://sderosiaux.github.io/stepmania99/?song=Astra%20Originals%2FNight%20Crossing&diff=Hard&play=1) or [download the pack for StepMania and OutFox](https://sderosiaux.github.io/stepmania99/astra-originals.zip). Extract the ZIP into your `Songs` folder.
 
+The [music generator and scores](music/README.md) include both arrangements of *Night Crossing*. Rebuild all six charts with `python3 music/render.py all --chart-only`.
+
 <img src="docs/media/select.webp" alt="Song select with density graph, last run's errors and a practice section">
 
 Point it at a StepMania or OutFox `Songs` folder and every pack shows up: 945 songs in 18 packs here. The desktop app rescans the folder in about 120 ms once it has a cache. `.sm` and `.ssc` files are read with the game's own parser, so a song in the list is a song you can play.

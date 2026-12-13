@@ -1,0 +1,12 @@
+# Only source and score data belong in the repository.
+__pycache__/
+out/
+sounds/
+takes/
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.aif*
+*.dylib
+*.zip
