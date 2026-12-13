@@ -70,6 +70,12 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 
 No hands (`N`) turns 3- and 4-arrow rows into jumps. No mines (`X`) takes the mines out. Runs with either still set records.
 
+### Review a chart
+
+Add `&review=2.5-14,29-39` to a song link copied with `L`. Pick up to nine passages in seconds from the start of the audio. To compare another edit of the same recording, append `&compare=Pack%2FOld` using its encoded song ID. The second chart defaults to the same difficulty. Add `&compareDiff=Challenge` to pick a different one.
+
+Click a passage or press its number. Each passage loops with a two-second lead-in and saves no record. Press `B` to switch edits at the same passage, `R` to restart, `Enter` to advance on the first edit or `Esc` to exit.
+
 ## Run it
 
 ### In the browser

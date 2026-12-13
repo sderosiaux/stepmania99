@@ -51,13 +51,13 @@ export interface GameOptions {
   multiplayer: boolean;
   /** Autoplay run in the jukebox: no announcer, no fanfare, straight on to the next song */
   jukebox?: boolean;
-  /** Loop a section of the chart (song ms), fail off, no record */
-  practice?: { from: number; to: number };
+  /** Loop a section (song ms), fail off, no record. Review keeps the same musical boundaries across edits. */
+  practice?: { from: number; to: number; review?: boolean };
   /** Arcade: play a section of the chart (song ms) once, failing allowed, no loop */
   section?: { from: number; to: number };
   /** Arcade: life at the start instead of the usual 50 (a run carries it from one chart to the next) */
   initialLife?: number;
-  /** Arcade: the HUD badge's first word instead of PRACTICE / JUKEBOX / AUTOPLAY */
+  /** Arcade or review label in place of PRACTICE / JUKEBOX / AUTOPLAY */
   badge?: string;
   /** Arcade: music rate for this chart instead of the player's setting (battles stay 1.0x) */
   rate?: number;
@@ -152,6 +152,7 @@ export class GameController {
     this.handsRemoved = mods.handsRemoved;
     this.minesRemoved = mods.minesRemoved;
     this.notes = mods.notes;
+    if (p?.review && !this.notes.some((n) => n.type !== 'mine')) throw new Error('No playable notes in this review passage.');
     this.jumpRows = rowsWithJumps(this.notes);
     this.loop = 1;
     this.failed = false;
@@ -175,10 +176,12 @@ export class GameController {
     }
     audio.setSong(buffer, this.rate);
 
-    const first = this.notes[0]?.time ?? 0;
+    const first = p?.review ? p.from : (this.notes[0]?.time ?? 0);
     const last = this.lastNoteEnd();
     this.startMs = range ? first - PRACTICE_LEAD_MS * this.rate : Math.min(-1500 * this.rate, first - LEAD_IN_MS * this.rate);
-    this.endMs = range ? last + 600 * this.rate : Math.max(last + OUTRO_MS * this.rate, buffer ? Math.min(audio.songDurationMs, last + 6000) : 0);
+    // Keep rests in the comparison and let any freeze crossing the cut play to its tail.
+    if (p?.review) this.endMs = Math.max(p.to, last);
+    else this.endMs = range ? last + 600 * this.rate : Math.max(last + OUTRO_MS * this.rate, buffer ? Math.min(audio.songDurationMs, last + 6000) : 0);
 
     this.auto = opts.autoplay ? autoplayInputs(this.notes) : [];
     this.assistRows = [...new Set(this.notes.filter((n) => n.type !== 'mine').map((n) => n.time))].sort((a, b) => a - b);
@@ -491,7 +494,7 @@ export class GameController {
     if (combo <= prev || Math.floor(combo / 100) === Math.floor(prev / 100)) return;
     const VOICE: Record<number, SfxId> = { 100: 'vo-combo-100', 200: 'vo-combo-200', 500: 'vo-combo-500' };
     const vo = VOICE[Math.floor(combo / 100) * 100];
-    if (vo && !this.opts.jukebox) audio.play1(vo, { duck: true });
+    if (vo && !this.opts.jukebox && !this.opts.practice?.review) audio.play1(vo, { duck: true });
     this.stage.playfield.fireworks(THEME.accent.gold, 120);
     this.stage.background.hit(THEME.accent.gold, 1.2);
   }
@@ -513,10 +516,12 @@ export class GameController {
   /** Practice: when the section is over, report it and replay it */
   private checkLoop(songNow: number): void {
     if (songNow < this.endMs) return;
+    // A review can end on a tap. Give it its full judgment window before resetting the judge.
+    if (this.opts.practice?.review && !this.judge.isComplete()) return;
     const pct = calculatePercentage(this.score);
     const marv = this.hits.length ? (this.hits.filter((h) => Math.abs(h.offset) <= 22.5).length / Math.max(1, this.score.totalSteps)) * 100 : 0;
     this.hud.message(`${pct.toFixed(1)}% · ${marv.toFixed(0)}% MARV`, fullComboTier(this.score) ? 'fc-great' : 'hint', 1800);
-    if (fullComboTier(this.score)) audio.play1('milestone', { gain: 0.6 });
+    if (!this.opts.practice?.review && fullComboTier(this.score)) audio.play1('milestone', { gain: 0.6 });
     this.loop++;
     this.resetRun();
     this.cues = [{ at: this.startMs + 200 * this.rate, run: () => this.hud.message(`LOOP ${this.loop}`, 'ready', 900) }];
@@ -609,8 +614,9 @@ export class GameController {
       combo: this.score.combo,
       ...(this.opts.visibility ? { visibility: this.opts.visibility } : {}),
     });
-    const first = this.notes[0]?.time ?? 0;
-    const last = this.lastNoteEnd();
+    const review = this.opts.practice?.review ? this.opts.practice : undefined;
+    const first = review?.from ?? this.notes[0]?.time ?? 0;
+    const last = review?.to ?? this.lastNoteEnd();
     const pace =
       this.opts.paceTarget && !this.opts.practice && judgedFraction(this.score) > 0
         ? {

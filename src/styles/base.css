@@ -197,3 +197,19 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 .title-linked-artist b[data-diff='Easy'] { background: var(--diff-easy); }
 .title-linked-artist b[data-diff='Hard'] { background: var(--diff-hard); }
 .title-linked-artist b[data-diff='Challenge'] { background: var(--diff-challenge); }
+
+/* Review links open on a choice of short passages. */
+.review-picker { text-align: center; width: min(92vw, 50rem); color: var(--text-secondary); }
+.review-passages { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin: 0.5rem 0 1rem; }
+.review-passages button {
+  display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.65rem 0.95rem;
+  font: 600 1rem var(--font-ui); font-variant-numeric: tabular-nums; color: var(--text-primary);
+  background: var(--glass); border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer;
+}
+.review-passages kbd { color: var(--accent-cyan); }
+.review-passages button:is(:hover, :focus-visible) { border-color: var(--accent-cyan); background: rgba(0, 210, 255, 0.12); }
+.review-picker + .title-start { margin-top: 0.6rem; }
+@media (max-height: 540px) {
+  .title-screen:has(.review-picker) { gap: 0.6rem; overflow-y: auto; justify-content: safe center; }
+  .title-screen:has(.review-picker) .title-foot { display: none; }
+}

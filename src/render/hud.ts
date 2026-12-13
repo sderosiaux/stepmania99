@@ -154,7 +154,7 @@ export class Hud {
     this.root.classList.add('hidden');
   }
 
-  /** Controls of the current mode (jukebox), kept across songs; null clears them */
+  /** Jukebox or review controls, kept across songs. Null clears them. */
   setKeys(html: string | null): void {
     this.el.keys!.innerHTML = html ?? '';
     this.el.keys!.classList.toggle('hidden', !html);

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The arcade's basic GameController options: a section played once (failing allowed, unlike a
-// practice loop), the starting life, the rate, the HUD badge and the pause card's wording.
+// GameController sections: arcade play, practice loops and fixed passages for comparing edits.
 
 const audio = vi.hoisted(() => ({
   unlock: vi.fn(async () => {}),
@@ -36,9 +35,9 @@ const tap = (id: number, time: number, lane: number): Note => ({ id, time, beat:
 const chartOf = (notes: Note[]): Chart => ({ difficulty: 'Challenge', level: 1, notes, timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [], delays: [] } });
 const song = (chart: Chart): Song => ({ id: 's', title: 'S', artist: 'A', bpm: 120, musicFile: '', previewStart: 0, previewLength: 0, charts: [chart], timing: chart.timing, silent: true });
 
-describe('GameController arcade play options', () => {
+describe('GameController section and play options', () => {
   let frameCb: FrameRequestCallback | null;
-  let hud: { show: ReturnType<typeof vi.fn>; showPause: ReturnType<typeof vi.fn> };
+  let hud: Record<'show' | 'showPause' | 'update' | 'holdResult', ReturnType<typeof vi.fn>>;
   let game: GameController;
 
   const start = async (notes: Note[], opts: Partial<GameOptions> = {}, settings: Partial<Settings> = {}) => {
@@ -56,7 +55,7 @@ describe('GameController arcade play options', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     frameCb = null;
-    hud = { show: vi.fn(), showPause: vi.fn() };
+    hud = { show: vi.fn(), showPause: vi.fn(), update: vi.fn(), holdResult: vi.fn() };
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       frameCb = cb;
       return 1;
@@ -70,6 +69,63 @@ describe('GameController arcade play options', () => {
   });
 
   const notes = [tap(0, 1000, 0), tap(1, 5000, 1), tap(2, 6000, 2), tap(3, 9000, 3)];
+  const review = { from: 4000, to: 7000, review: true };
+
+  it.each([[5000, 6000], [4300, 5300]])('review keeps the same rests and progress with notes at %i and %i', async (first, last) => {
+    await start([tap(0, first, 1), tap(1, last, 2)], { practice: review, rate: 1.25 });
+    expect(audio.play).toHaveBeenCalledWith(1500); // two real seconds before the passage
+    frame(4750);
+    expect(hud.update).toHaveBeenLastCalledWith(expect.objectContaining({ progress: 0.25, elapsedMs: 4750, totalMs: 7000 }));
+    frame(6999);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    frame(7000);
+    expect(audio.play.mock.calls).toEqual([[1500], [1500]]);
+  });
+
+  it('normal practice still loops from two seconds before the first note to 600 ms after the last', async () => {
+    await start(notes, { practice: { from: 4000, to: 7000 } });
+    frame(6599);
+    expect(audio.play.mock.calls).toEqual([[3000]]);
+    frame(6600);
+    expect(audio.play.mock.calls).toEqual([[3000], [3000]]);
+  });
+
+  it('review waits for both freezes crossing the cut and ignores new notes after it', async () => {
+    const holds = [0, 3].map((lane): Note => ({ ...tap(lane, 6900, lane), type: 'hold', endTime: 7500 }));
+    await start([...holds, tap(4, 7200, 1)], { practice: review, autoplay: true });
+    frame(7000);
+    frame(7500);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(hud.update).toHaveBeenLastCalledWith(expect.objectContaining({ combo: 2 }));
+    frame(7530);
+    expect(hud.holdResult.mock.calls).toEqual([['ok'], ['ok']]);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(audio.play1).not.toHaveBeenCalled(); // no chime over the next lead-in
+  });
+
+  it('review allows a tap on the end boundary its full late window and input grace', async () => {
+    await start([tap(0, 7000, 0)], { practice: review });
+    frame(7205);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    frame(7206);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('review rejects a window with only mines or no notes before touching audio', async () => {
+    const outside = tap(0, 3950, 0);
+    await expect(start([outside], { practice: review })).rejects.toThrow('No playable notes');
+    await expect(start([outside, { ...tap(1, 4500, 1), type: 'mine' }], { practice: review })).rejects.toThrow('No playable notes');
+    expect(audio.unlock).not.toHaveBeenCalled();
+    expect(frameCb).toBeNull();
+  });
+
+  it('review lets the music play through the 100 combo milestone', async () => {
+    const stream = Array.from({ length: 100 }, (_, i) => tap(i, 4000 + i * 125, i % 4));
+    await start(stream, { practice: { ...review, to: 18000 }, autoplay: true });
+    frame(17000);
+    expect(hud.update).toHaveBeenLastCalledWith(expect.objectContaining({ combo: 100 }));
+    expect(audio.play1).not.toHaveBeenCalled();
+  });
 
   it('section: only its notes, and it can fail, where a practice loop of the same range cannot', async () => {
     expect((await start(notes, { section: { from: 4000, to: 7000 }, initialLife: 10 })).notes.map((n) => n.id)).toEqual([1, 2]);

@@ -14,10 +14,11 @@ import './styles/select.css';
 import './styles/results.css';
 import type { Difficulty, GameScreen, ResultsData, Settings } from './types';
 import { audio } from './audio';
-import { GameController } from './core/game';
+import { GameController, type GameOptions } from './core/game';
 import { loadManifest, loadSong } from './core/loader';
 import { closestChart, type SongEntry } from './core/manifest';
 import { Jukebox, jukeboxAction } from './core/jukebox';
+import { readReview, reviewKey, type Review } from './core/review';
 import { buildTimingData, type TimingData } from './core/timing-data';
 import { Stage } from './render/stage';
 import { Hud } from './render/hud';
@@ -31,6 +32,7 @@ import { loadKeyLabels } from './arcade/keys';
 import { ARCADE_GAME_IDS, type ArcadeGameId } from './arcade/types';
 import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
+import { reviewBadge, reviewKeys, reviewPicker } from './ui/review';
 import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
 import { myLevels } from './ui/my-levels';
 import { stepOption } from './ui/options';
@@ -61,7 +63,8 @@ class App {
   private screen: GameScreen | 'title' = 'loading';
   private settings: Settings = loadSettings();
   private songs: SongEntry[] = [];
-  private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: { from: number; to: number } } | null = null;
+  private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: GameOptions['practice'] } | null = null;
+  private review: Review | null = null;
   private multiplayer = false;
   private escArmedUntil = 0;
   /** Set while the jukebox runs: `dropped` is this session's ⌫ history, for U */
@@ -160,14 +163,17 @@ class App {
     // A shared song link lands on that song: the click is still needed to unlock audio, but no attract-mode intro
     const params = new URLSearchParams(window.location.search);
     const linked = this.songs.find((s) => s.id === params.get('song'));
+    const request = readReview(params, this.songs);
+    const review = typeof request === 'string' ? null : request;
     const diff = linked?.charts.find((c) => c.difficulty === params.get('diff')) ?? linked?.charts[linked.charts.length - 1];
     title.innerHTML = linked
       ? `
       <div class="title-linked">
-        <div class="title-linked-pack">${escapeHtml(linked.pack)}</div>
+        <div class="title-linked-pack">${review ? 'Chart review · ' : ''}${escapeHtml(linked.pack)}</div>
         <div class="title-linked-song">${escapeHtml(linked.title)}</div>
         <div class="title-linked-artist">${escapeHtml(linked.artist)}${diff ? ` · <b data-diff="${diff.difficulty}">${diff.difficulty.toUpperCase()} ${diff.level}</b>` : ''}</div>
       </div>
+      ${review ? reviewPicker(review) : ''}
       <button class="title-start">PRESS <kbd>ENTER</kbd></button>
       <p class="title-foot">STEPMANIA 99 · headphones recommended</p>`
       : `
@@ -177,7 +183,7 @@ class App {
       <p class="title-foot">${this.songs.length} songs · headphones recommended</p>`;
     this.ui.appendChild(title);
     let started = false;
-    const start = async () => {
+    const start = async (index = 0) => {
       if (started) return;
       started = true;
       window.removeEventListener('keydown', onKey);
@@ -195,17 +201,34 @@ class App {
       title.classList.add('leaving');
       setTimeout(() => {
         title.remove();
-        this.afterTitle();
+        if (typeof request === 'string') {
+          this.showSelect();
+          this.clearReviewLink();
+          toast(request, 5000);
+        } else if (review) {
+          this.playReview({ ...review, index });
+        } else this.afterTitle();
       }, 450);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (review && !e.metaKey && !e.ctrlKey && !e.altKey && e.code.startsWith('Digit')) {
+        const selected = reviewKey(review, e.code);
+        if (selected) {
+          e.preventDefault();
+          void start(selected.index);
+        }
+      }
       if (e.code === 'Enter' || e.code === 'Space') {
+        if (e.target instanceof HTMLElement && e.target.closest('[data-passage]')) return;
         e.preventDefault();
         void start();
       }
     };
     window.addEventListener('keydown', onKey);
     title.querySelector('.title-start')!.addEventListener('click', () => void start());
+    title.querySelectorAll<HTMLButtonElement>('[data-passage]').forEach((button) => {
+      button.addEventListener('click', () => void start(Number(button.dataset.passage)));
+    });
   }
 
   /** Deep links: ?room=CODE joins a battle, ?song=<id>&diff=<Difficulty>&autoplay=1 starts a chart, ?arcade[=<game>] opens the arcade, ?reflex its reflex drill */
@@ -235,6 +258,18 @@ class App {
     this.multiplayer = false;
     this.results.hide();
     this.select.show(this.songs, this.settings);
+    if (this.review) {
+      this.hud.setKeys(null);
+      this.select.focusSong(this.review.primary.id, this.review.difficulty);
+      this.review = null;
+      this.clearReviewLink();
+    }
+  }
+
+  private clearReviewLink(): void {
+    const url = new URL(window.location.href);
+    for (const key of ['review', 'compare', 'compareDiff', 'play', 'autoplay']) url.searchParams.delete(key);
+    window.history.replaceState(null, '', url);
   }
 
   private showCalibration(): void {
@@ -256,7 +291,13 @@ class App {
     this.arcade.show(game);
   }
 
-  private async play(entry: SongEntry, difficulty: Difficulty, autoplay: boolean, multiplayer = false, practice?: { from: number; to: number }): Promise<void> {
+  private playReview(review: Review): void {
+    this.review = review;
+    const b = review.comparing ? review.comparison : null;
+    void this.play(b?.entry ?? review.primary, b?.chart.difficulty ?? review.difficulty, false, false, { ...review.passages[review.index]!, review: true });
+  }
+
+  private async play(entry: SongEntry, difficulty: Difficulty, autoplay: boolean, multiplayer = false, practice?: GameOptions['practice']): Promise<void> {
     this.game?.stop();
     this.select.hide();
     this.results.hide();
@@ -264,20 +305,24 @@ class App {
     this.multiplayer = multiplayer;
     this.last = practice ? { entry, difficulty, autoplay, practice } : { entry, difficulty, autoplay };
     document.body.classList.add('in-game');
-    this.hud.setKeys(this.jukebox ? JUKEBOX_KEYS : null);
+    const review = this.review;
+    this.hud.setKeys(review ? reviewKeys(review) : this.jukebox ? JUKEBOX_KEYS : null);
     const game = new GameController(this.stage, this.hud, this.settings);
     this.game = game;
     game.onFinish = (r) => (this.jukebox ? this.jukeboxPlay(this.jukebox.box.next()) : this.showResults(r));
     try {
       const song = await loadSong(entry);
-      const chart = song.charts.find((c) => c.difficulty === difficulty) ?? song.charts[0]!;
       if (this.game !== game) return;
+      const matching = song.charts.find((c) => c.difficulty === difficulty);
+      if (review && !matching) throw new Error('Review chart unavailable.');
+      const chart = matching ?? song.charts[0]!;
       const best = getBest(song.id, chart.difficulty);
       await game.start(song, chart, {
         autoplay,
         multiplayer,
         jukebox: this.jukebox !== null,
         ...(practice ? { practice } : {}),
+        ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,
         paceTarget: best ? { label: 'PB', percentage: best.percentage } : { label: 'AA', percentage: 93 },
       });
@@ -286,6 +331,10 @@ class App {
       console.error('Failed to start', e);
       // Another song may have started meanwhile (a jukebox skip): it is not ours to tear down
       if (this.game !== game) return;
+      if (review) {
+        game.stop();
+        toast(e instanceof Error ? e.message : 'Could not start this passage.', 5000);
+      }
       this.game = null;
       document.body.classList.remove('in-game');
       if (this.jukebox && ++this.jukebox.failures < JUKEBOX_MAX_FAILURES) return this.jukeboxPlay(this.jukebox.box.next());
@@ -453,6 +502,17 @@ class App {
 
   private onKey = (e: KeyboardEvent) => {
     if (this.screen !== 'gameplay' || !this.game || e.repeat) return;
+    if (this.review && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        return this.quitGame();
+      }
+      const next = this.game.isPaused && e.code === 'Enter' ? null : reviewKey(this.review, e.code);
+      if (next) {
+        e.preventDefault();
+        return this.playReview(next);
+      }
+    }
     if (this.jukebox && this.onJukeboxKey(e)) {
       e.preventDefault();
       return;

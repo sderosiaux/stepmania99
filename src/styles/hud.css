@@ -119,6 +119,11 @@
 .hud-badge { position: absolute; left: 50%; bottom: 3.5vh; transform: translateX(-50%); font: 800 0.8rem var(--font-display); letter-spacing: 0.5em; color: var(--accent-gold); animation: blink 1.2s steps(2) infinite; }
 .hud-keys { position: absolute; left: 50%; bottom: 0.9vh; transform: translateX(-50%); display: flex; gap: 1.4rem; white-space: nowrap; font: 600 0.78rem var(--font-ui); color: var(--text-secondary); }
 .hud-keys kbd { margin-right: 0.35em; }
+.hud:has(.review-key) .hud-badge {
+  bottom: max(3.6vh, 1.8rem); letter-spacing: 0.1em; white-space: nowrap; animation: none;
+  font-size: clamp(0.62rem, 1.5vw, 0.8rem); text-shadow: 0 1px 5px #000;
+}
+.hud-keys:has(.review-key) { gap: min(2.2vw, 1.35rem); font-size: clamp(0.6rem, 2vw, 0.82rem); }
 
 /* Big messages */
 .hud-banner-msg { position: absolute; inset: 0; display: grid; place-items: center; }
