@@ -20,6 +20,8 @@ Every screenshot here comes from the game itself, on a real chart (*Music Of The
 
 ## Your songs
 
+[Astra Originals](public/songs/Astra%20Originals/) includes five original tracks and their Hard 11 keyboard charts. [Play Night Crossing](https://sderosiaux.github.io/stepmania99/?song=Astra%20Originals%2FNight%20Crossing&diff=Hard&play=1) or [download the pack for StepMania and OutFox](https://sderosiaux.github.io/stepmania99/astra-originals.zip). Extract the ZIP into your `Songs` folder.
+
 <img src="docs/media/select.webp" alt="Song select with density graph, last run's errors and a practice section">
 
 Point it at a StepMania or OutFox `Songs` folder and every pack shows up: 945 songs in 18 packs here. The desktop app rescans the folder in about 120 ms once it has a cache. `.sm` and `.ssc` files are read with the game's own parser, so a song in the list is a song you can play.
@@ -86,7 +88,7 @@ ln -s "/Applications/OutFox/Songs/Some Pack" public/songs/   # any StepMania pac
 npm run dev                                                   # http://localhost:3000/stepmania99/
 ```
 
-`npm run dev` rescans `public/songs` on every start. The [online build](https://sderosiaux.github.io/stepmania99/) ships with one song and a few drills. Packs: [StepMania Online](https://stepmaniaonline.net/), [Zenius-I-vanisher](https://zenius-i-vanisher.com/).
+`npm run dev` rescans `public/songs` on every start. The [online build](https://sderosiaux.github.io/stepmania99/) ships with Astra Originals, Arcade and the Virtual Test Lab drills. Find more packs on [StepMania Online](https://stepmaniaonline.net/) and [Zenius-I-vanisher](https://zenius-i-vanisher.com/).
 
 Try the [Astra keyboard charts and A/B passages](charts/README.md) with matching local recordings. The [StepMania Stepper skill](skills/stepmania-stepper/SKILL.md) includes the tools used to write and check them.
 

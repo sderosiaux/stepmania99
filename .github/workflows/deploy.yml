@@ -36,6 +36,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Package Astra Originals for StepMania and OutFox
+        run: git archive --format=zip --output=dist/astra-originals.zip HEAD:public/songs 'Astra Originals'
+
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
