@@ -55,13 +55,21 @@ it('ships Astra Originals with credits and a complete recording for each playabl
   }
 });
 
-it('ships the V2 arrangement of What Remains under its original song and chart identity', () => {
-  const path = `${pack}/What Remains`;
+it.each([
+  ['Night Crossing', 2805],
+  ['What Remains', 2341],
+] as const)('ships the V2 arrangement of %s under its original song and chart identity', (title, arrows) => {
+  const path = `${pack}/${title}`;
   const dir = join('public', 'songs', path);
   // Both arrangements have the same duration and chart. The Vorbis comment identifies the mix.
   const audio = readFileSync(join(dir, 'music.ogg'));
   const comments = audio.subarray(audio.indexOf('\x03vorbis'), audio.indexOf('\x05vorbis'));
-  expect(comments.toString('utf8')).toMatch(/version=V2/i);
+  const tags = comments.toString('utf8').toLowerCase();
+  expect(tags).toContain('version=v2');
+  expect(tags).toContain('album=astra originals');
+  expect(tags).toContain(`title=${title.toLowerCase()}`);
+  expect(tags).not.toContain('astra lab');
+  expect(tags).toContain('vs chamber orchestra');
   const { song } = parseSimfile(readFileSync(join(dir, 'song.sm'), 'utf8'), path);
-  expect(song!.charts[0]!.notes).toHaveLength(2341);
+  expect(song!.charts[0]!.notes).toHaveLength(arrows);
 });

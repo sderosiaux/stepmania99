@@ -10,6 +10,12 @@ Notes for coding agents, and for anyone opening a pull request.
 - `npx tsc --noEmit`: typecheck
 - `npm run build`: what GitHub Pages deploys on every push to `main`
 
+## Astra music and step charts
+
+- For composition, arrangement, charting or pack work, start with [the workshop guide](music/WORKSHOP.md). It records musical decisions, playable review passages and release checks for Codex and Claude.
+- [music/render.py](music/render.py) defines the released arrangements and the archive. Use a fresh output directory for experiments. The playable files in `public/songs/Astra Originals` ship on every push to main.
+- The [stepper skill](skills/stepmania-stepper/SKILL.md) and its scripts are in the repository. `python3 music/test_render.py` checks all charts without sound banks.
+
 ## Conventions
 
 - `docs/decisions.md`: why the clock, the judge and the renderer work the way they do. Read it before touching timing

@@ -12,18 +12,30 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE / "engine"
 SCORE = HERE.parent / "skills/stepmania-stepper/scripts/score.py"
-SONGS = {
-    "night-crossing": "Night Crossing",
-    "night-crossing-v2": "Night Crossing (V2)",
-    "what-remains": "What Remains",
-    "sunshower": "Sunshower",
-    "pocket-change": "Pocket Change",
-    "slipstream": "Slipstream",
+
+
+class Arrangement(NamedTuple):
+    title: str
+    # Later source directories replace individual files in earlier ones.
+    layers: tuple[str, ...]
+
+
+NIGHT_V2 = Arrangement("Night Crossing", ("night-crossing", "night-crossing-v2"))
+RELEASES = {
+    "night-crossing": NIGHT_V2,
+    "what-remains": Arrangement("What Remains", ("what-remains",)),
+    "sunshower": Arrangement("Sunshower", ("sunshower",)),
+    "pocket-change": Arrangement("Pocket Change", ("pocket-change",)),
+    "slipstream": Arrangement("Slipstream", ("slipstream",)),
 }
+ARCHIVE = {"night-crossing-v1": Arrangement("Night Crossing", ("night-crossing",))}
+# Keep explicit version commands working. "all" renders each arrangement once.
+SONGS = {**RELEASES, **ARCHIVE, "night-crossing-v2": NIGHT_V2}
 
 
 def stage(source, work):
@@ -87,20 +99,21 @@ def instruments(song, work, cache):
 
 
 def render(song, args):
-    print(f"Rendering {SONGS[song]}", flush=True)
+    title, layers = SONGS[song]
+    source = layers[-1]
+    print(f"Rendering {title} ({' + '.join(layers)})", flush=True)
     with TemporaryDirectory(prefix=f"astra-{song}-") as folder:
         work = Path(folder)
-        if song == "night-crossing-v2":
-            stage(HERE / "night-crossing", work)
-        stage(HERE / song, work)
+        for layer in layers:
+            stage(HERE / layer, work)
         shutil.copyfile(SCORE, work / "score.py")
         files = {"chart.sm": "song.sm"}
         if args.chart_only:
             command = [sys.executable, "-S", "render.py", "--chart-only"]
         else:
-            check_audio_requirements(song)
+            check_audio_requirements(source)
             command = [sys.executable, "render.py"]
-            instruments(song, work, args.cache.expanduser().resolve())
+            instruments(source, work, args.cache.expanduser().resolve())
             files["music.ogg"] = "music.ogg"
 
         env = dict(
@@ -112,7 +125,7 @@ def render(song, args):
         )
         subprocess.run(command, cwd=work, env=env, check=True)
         if not args.chart_only:
-            subprocess.run(["node", ENGINE / "jacket.mjs", SONGS[song]], cwd=work, check=True)
+            subprocess.run(["node", ENGINE / "jacket.mjs", source], cwd=work, check=True)
             files["jacket.png"] = "jacket.png"
             if args.master:
                 files["master.wav"] = "master.wav"
@@ -137,7 +150,7 @@ def main():
     mode.add_argument("--chart-only", action="store_true", help="Write just song.sm using standard Python")
     mode.add_argument("--master", action="store_true", help="Also keep the uncompressed master.wav")
     args = parser.parse_args()
-    for song in SONGS if args.song == "all" else [args.song]:
+    for song in [*RELEASES, *ARCHIVE] if args.song == "all" else [args.song]:
         render(song, args)
 
 

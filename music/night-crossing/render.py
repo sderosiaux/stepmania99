@@ -36,7 +36,7 @@ def main():
         run("master.py")
         if second:
             run("tests.py")
-    steps.write_chart("Night Crossing (V2)" if second else "Night Crossing", args.chart_only)
+    steps.write_chart("Night Crossing", args.chart_only)
 
 
 if __name__ == "__main__":

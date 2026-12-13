@@ -2,19 +2,20 @@
 import { execFileSync as run } from 'node:child_process';
 import { writeFileSync as save } from 'node:fs';
 const records = [
-  ['Night Crossing (V2)', 135, '070c20', '183075', '185ba9', '87d2ef', 'f0e0bf', 336, 1],
-  ['Night Crossing', 135, '090b23', '25278f', '2677fa', '54e5fa', 'd3fbfa', 300, 1],
-  ['What Remains', 140, '17091d', '72102c', 'e0483e', 'ff9665', 'fff2c0', 367, 2],
-  ['Sunshower', 140, '230e38', 'b91d60', 'ff6044', 'ffbb44', 'fff599', 358, 3],
-  ['Pocket Change', 125, '051738', '16409b', '4a89fb', 'ffb33c', 'fffab0', 270, 4],
-  ['Slipstream', 172, '080828', '153d67', '1186a6', '1aeab8', '93ffcf', 315, 5],
+  ['night-crossing-v2', 'Night Crossing', 135, '070c20', '183075', '185ba9', '87d2ef', 'f0e0bf', 336, 1],
+  ['night-crossing', 'Night Crossing', 135, '090b23', '25278f', '2677fa', '54e5fa', 'd3fbfa', 300, 1],
+  ['what-remains', 'What Remains', 140, '17091d', '72102c', 'e0483e', 'ff9665', 'fff2c0', 367, 2],
+  ['sunshower', 'Sunshower', 140, '230e38', 'b91d60', 'ff6044', 'ffbb44', 'fff599', 358, 3],
+  ['pocket-change', 'Pocket Change', 125, '051738', '16409b', '4a89fb', 'ffb33c', 'fffab0', 270, 4],
+  ['slipstream', 'Slipstream', 172, '080828', '153d67', '1186a6', '1aeab8', '93ffcf', 315, 5],
 ];
 const { sin, cos, exp, pow, PI, abs } = Math;
 const xy = (x, y) => x.toFixed(1) + ' ' + y.toFixed(1);
-for (const [record, bpm, ink, sky, tide, gold, hi, ox, num] of records) {
-  if (record !== process.argv[2]) continue;
-  const lab = record === 'Night Crossing (V2)';
-  const title = lab ? 'Night Crossing' : record;
+const record = records.find(([source]) => source === process.argv[2]);
+if (!record) throw new Error('Missing jacket palette for ' + process.argv[2]);
+draw(record);
+
+function draw([, title, bpm, ink, sky, tide, gold, hi, ox, num]) {
   const bytes = run(
     'ffmpeg',
     ['-v', 'error', '-i', 'music.ogg', '-ac', '1', '-ar', '4800', '-f', 'f32le', '-'],
@@ -158,11 +159,11 @@ for (const [record, bpm, ink, sky, tide, gold, hi, ox, num] of records) {
     line('M' + xy(48 - 13 * cos(a), 48 - 13 * sin(a)) + 'l' + xy(26 * cos(a), 26 * sin(a)), '#' + hi, 2);
   }
   text('ASTRA', 75, 55, 19, 700, 5, hi);
-  text(lab ? 'V2' : '0' + num + '   /   05', 678, 55, 16, 500, 2, hi, 'end');
+  text('0' + num + '   /   05', 678, 55, 16, 500, 2, hi, 'end');
   const size = title.length > 12 ? 65 : title.length > 10 ? 68 : 81;
   text(title.toUpperCase(), 36, 625, size, 800, -2, 'fffaf5');
   line('M40 649H680', '#' + hi, 1.2, 0.85);
-  text(lab ? 'A S T R A    L A B' : 'O R I G I N A L S', 41, 684, 17, 600, 1, hi);
+  text('O R I G I N A L S', 41, 684, 17, 600, 1, hi);
   text(bpm + ' BPM', 681, 684, 17, 600, 2, hi, 'end');
   q += '</svg>';
   save('cover.svg', q);

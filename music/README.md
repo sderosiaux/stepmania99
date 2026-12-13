@@ -2,6 +2,8 @@
 
 The instrumental scores, performances and Hard 11 keyboard charts for [Astra Originals](../public/songs/Astra%20Originals/). Each arrangement is a Python program. You can edit a phrase, render the instruments and play the result in StepMania99. The game and its web build use the finished pack directly.
 
+For a new session, start with the [workshop guide](WORKSHOP.md). It records what the player approved, which parts to edit and how to compare and release a mix.
+
 ## Rebuild the charts
 
 Run these commands from the repository root. Chart generation works offline with standard Python 3.12+ and requires no audio tools or sound banks.
@@ -26,8 +28,8 @@ A full render writes `song.sm`, `music.ogg` and `jacket.png`. The jacket ridges 
 The other arrangements need locally installed Apple sound libraries. See [instruments](#instruments) below. With those installed, try the two arrangements on the same chart.
 
 ```sh
-uv run music/render.py night-crossing
-uv run music/render.py night-crossing-v2 --master
+uv run music/render.py night-crossing-v1
+uv run music/render.py night-crossing --master
 ```
 
 For a local playtest, copy the three game files into a new song folder under `public/songs/<local pack>/`, then run `npm run scan-songs` and reload the game. Keep experiments outside `Astra Originals` so they stay out of its public ZIP.
@@ -36,14 +38,14 @@ For a local playtest, copy the three game files into a new song folder under `pu
 
 | Song argument | Instrumental score | Keyboard chart |
 | --- | --- | --- |
-| `night-crossing` | [Harmony and themes](night-crossing/piece.py), [piano](night-crossing/keys.py), [solo voice](night-crossing/vocals/score.py), [drums](night-crossing/drums/drumkit.py) | [Hard 11](night-crossing/steps.py) |
-| `night-crossing-v2` | [Piano](night-crossing-v2/keys.py), [vocal harmonies](night-crossing-v2/vocals/harmony.py), [chamber strings](night-crossing-v2/strings/strings.py), [synth performance](night-crossing-v2/performance.py) | Same notes and offset as the original |
+| `night-crossing-v1` (archive) | [Harmony and themes](night-crossing/piece.py), [piano](night-crossing/keys.py), [solo voice](night-crossing/vocals/score.py), [drums](night-crossing/drums/drumkit.py) | [Hard 11](night-crossing/steps.py) |
+| `night-crossing` (V2) | [Piano](night-crossing-v2/keys.py), [vocal harmonies](night-crossing-v2/vocals/harmony.py), [chamber strings](night-crossing-v2/strings/strings.py), [synth performance](night-crossing-v2/performance.py) | Same notes and offset as the original |
 | `what-remains` | [V2 harmony and melody](what-remains/strings/scoremap.py), [piano](what-remains/acoustic/part.py), [choir](what-remains/choir.py), [synth performance](what-remains/performance.py) | [Hard 11](what-remains/steps.py) |
 | `sunshower` | [Resonance Mix themes](sunshower/themes.py), [piano and cello interlude](sunshower/solo_score.py), [arrangement](sunshower/project/sun/song.py) | [Hard 11](sunshower/steps.py) |
 | `pocket-change` | [Live Mix instrumental parts](pocket-change/arrangement.py) | [Hard 11](pocket-change/render.py) |
 | `slipstream` | [Synthesis and arrangement](slipstream/song.py) | [Hard 11](slipstream/render.py) |
 
-The launcher copies the score to a clean working directory. For *Night Crossing V2* it starts with `night-crossing/` and replaces only the files present in `night-crossing-v2/`. The original remains the edition in the downloadable pack. The two versions share the harmony, timing, solo voice score and step chart.
+The launcher copies the score to a clean working directory. For *Night Crossing V2* it starts with `night-crossing/` and replaces only the files present in `night-crossing-v2/`. The pack ships V2. The original arrangement remains available as `night-crossing-v1`. Both editions have the same title, timing, solo voice score and step chart. The explicit `night-crossing-v2` command also works and writes to its own folder. `all` renders the five [release entries and one archive entry](render.py) once each.
 
 ### Follow a phrase through the renderer
 

@@ -58,11 +58,13 @@ def make(target=-12.85):
     write("master.wav", sr, y)
     tags = [
         "-metadata",
-        "title=Night Crossing (V2)",
+        "title=Night Crossing",
         "-metadata",
         "artist=Astra",
         "-metadata",
-        "album=Astra Lab",
+        "album=Astra Originals",
+        "-metadata",
+        "version=V2",
         "-metadata",
         "genre=Trance",
         "-metadata",

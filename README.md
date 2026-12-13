@@ -22,7 +22,7 @@ Every screenshot here comes from the game itself, on a real chart (*Music Of The
 
 [Astra Originals](public/songs/Astra%20Originals/) includes five original tracks and their Hard 11 keyboard charts. [Play Night Crossing](https://sderosiaux.github.io/stepmania99/?song=Astra%20Originals%2FNight%20Crossing&diff=Hard&play=1) or [download the pack for StepMania and OutFox](https://sderosiaux.github.io/stepmania99/astra-originals.zip). Extract the ZIP into your `Songs` folder.
 
-The [music generator and scores](music/README.md) include both arrangements of *Night Crossing*. Rebuild all six charts with `python3 music/render.py all --chart-only`.
+The [music generator and scores](music/README.md) include both arrangements of *Night Crossing*. The pack plays V2. The [workshop guide](music/WORKSHOP.md) explains how to develop and review a mix with Codex or Claude. Rebuild all six charts with `python3 music/render.py all --chart-only`.
 
 <img src="docs/media/select.webp" alt="Song select with density graph, last run's errors and a practice section">
 
