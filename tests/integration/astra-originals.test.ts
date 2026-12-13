@@ -38,6 +38,7 @@ it('ships Astra Originals with credits and a complete recording for each playabl
   const credits = readFileSync(join(root, pack, 'README.md'), 'utf8');
   expect(credits).toContain('Alexander Holm');
   expect(credits).toContain('https://creativecommons.org/licenses/by/3.0/');
+  expect(credits).toContain('https://github.com/sgossner/VSCO-2-CE');
 
   const { library } = await scanSongLibrary([root]);
   expect(library.manifest.songs.map((s) => s.path).sort()).toEqual(titles.map((title) => `${pack}/${title}`));
@@ -52,4 +53,15 @@ it('ships Astra Originals with credits and a complete recording for each playabl
     const end = Math.max(...song!.charts[0]!.notes.map((note) => note.endTime ?? note.time));
     expect(vorbisDurationMs(join(dir, 'music.ogg')), path).toBeGreaterThanOrEqual(end);
   }
+});
+
+it('ships the V2 arrangement of What Remains under its original song and chart identity', () => {
+  const path = `${pack}/What Remains`;
+  const dir = join('public', 'songs', path);
+  // Both arrangements have the same duration and chart. The Vorbis comment identifies the mix.
+  const audio = readFileSync(join(dir, 'music.ogg'));
+  const comments = audio.subarray(audio.indexOf('\x03vorbis'), audio.indexOf('\x05vorbis'));
+  expect(comments.toString('utf8')).toMatch(/version=V2/i);
+  const { song } = parseSimfile(readFileSync(join(dir, 'song.sm'), 'utf8'), path);
+  expect(song!.charts[0]!.notes).toHaveLength(2341);
 });
