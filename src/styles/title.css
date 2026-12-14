@@ -1,0 +1,226 @@
+/* Arcade title. The lockup follows the open sky between the two dancers.
+   On a phone a separate composition leaves room above their heads. */
+.title-arcade {
+  isolation: isolate;
+  overflow: hidden;
+  --ink: #0c0929;
+  --lemon: #ffe731;
+}
+.title-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(transparent 72%, rgb(5 4 26 / .64)),
+    url('../assets/title/rooftop.webp') center 30% / cover no-repeat #121344;
+}
+.title-scene i {
+  position: absolute;
+  left: 66%;
+  top: 3%;
+  width: 10vmin;
+  height: 2px;
+  transform-origin: left;
+  background: linear-gradient(90deg, #fff, #90d9ff 8%, transparent);
+  box-shadow: 0 0 6px #448aff;
+  opacity: 0;
+  animation: shooting-star 6s cubic-bezier(.24,.47,.64,.92) infinite;
+}
+.title-scene i:nth-child(2) { left: 45%; top: 6%; animation-delay: 2.4s; }
+.title-scene i:nth-child(3) { left: 75%; top: 17%; animation-delay: 4s; }
+@keyframes shooting-star {
+  0% { transform: rotate(-29deg) scaleX(.05); opacity: 0; }
+  5% { opacity: .95; }
+  14%, 100% { transform: translate(-30vmin, 16vmin) rotate(-29deg); opacity: 0; }
+}
+
+.title-identity {
+  position: absolute;
+  top: 30.5%;
+  left: 50%;
+  translate: -50% -50%;
+  width: min(48vw, 84vh);
+  container-type: inline-size;
+  display: grid;
+  justify-items: center;
+  animation: title-land .68s cubic-bezier(.2,.84,.24,1.16);
+}
+@keyframes title-land {
+  from { transform: translateY(-5vh) scale(1.35) rotate(-4deg); opacity: 0; }
+  58% { transform: translateY(.5vh) scale(.97); opacity: 1; }
+}
+.title-arrows {
+  display: flex;
+  justify-content: center;
+  gap: 1.45cqw;
+  rotate: -6deg;
+  margin: 0 8cqw -3.1cqw 0;
+}
+.title-arrows span {
+  width: 7.4cqw;
+  color: var(--lane);
+  filter: drop-shadow(0 .5cqw 0 var(--ink)) drop-shadow(0 0 .9cqw currentColor);
+  animation: arrow-step 2s calc(.5s * var(--step)) cubic-bezier(.16,.9,.31,1) infinite;
+}
+.title-arrows svg { display: block; width: 100%; overflow: visible; }
+.title-arrows path {
+  stroke: white;
+  fill: currentColor;
+  stroke-width: 2.6;
+  stroke-linejoin: round;
+}
+@keyframes arrow-step {
+  0%, 24%, 100% { transform: none; }
+  5% { transform: translateY(-13%) scale(1.11); }
+}
+.title-identity h1 {
+  width: 100%;
+  position: relative;
+  filter: drop-shadow(0 1.1cqw 1.6cqw rgb(14 1 59 / .46));
+}
+.title-identity img { display: block; width: 100%; aspect-ratio: 1000/390; }
+.title-identity h1 span {
+  position: absolute;
+  inset: 0;
+  mask: url('../assets/title/wordmark.svg') center / contain no-repeat;
+}
+.title-identity h1 span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 43%, #fff9 48%, transparent 49% 50%, #fff9 50% 52%, transparent 53%);
+  transform: translateX(-70%);
+  animation: title-sheen 5s 1s cubic-bezier(.33,.62,.55,.96) infinite;
+}
+@keyframes title-sheen {
+  22%, 100% { transform: translateX(70%); }
+}
+.title-identity p {
+  margin: -2.8cqw 0 0 -2cqw;
+  padding: 1.05cqw 4.5cqw 1.1cqw 4.92cqw;
+  transform: rotate(-6deg) skewX(-12deg);
+  color: #fff;
+  background: var(--ink);
+  font: 900 clamp(2.28cqw, .65rem, 2.78cqw)/1.15 var(--font-display);
+  letter-spacing: .29em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 .35cqw 0 #6527ca;
+}
+.title-identity p::before, .title-identity p::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -5.6cqw;
+  width: 7cqw;
+  background: repeating-linear-gradient(90deg, currentColor 0 1.35cqw, transparent 1.35cqw 2.5cqw);
+  color: #3af5ff;
+}
+.title-identity p::after { left: auto; right: -6.3cqw; color: var(--lemon); }
+
+/* Keep the start prompt readable throughout the pulse. */
+.title-arcade .title-start {
+  position: absolute;
+  top: 83%;
+  translate: 0 -50%;
+  margin: 0;
+  font: 900 min(4.32vw, clamp(1rem, 2.15vmin, 1.75rem))/1 var(--font-display);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--ink);
+  border-radius: 3em;
+  padding: .23em;
+  background: var(--ink);
+  box-shadow: 0 .22em 0 #080725, 0 0 0 .09em #ffec71, 0 0 2em #ffb81666;
+  animation: none;
+  transition: transform .22s cubic-bezier(.16,.82,.36,1.5), box-shadow .22s var(--ease-out);
+}
+.title-arcade .title-start span {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding: .41em .49em .45em 1.6em;
+  border-radius: inherit;
+  background: linear-gradient(#fff679, var(--lemon) 50%, #ffca21);
+  box-shadow: inset 0 .1em #fff9b8, inset 0 -.18em #ff9916;
+}
+.title-arcade .title-start svg {
+  padding: .36em;
+  width: 1.95em;
+  border-radius: 50%;
+  background: var(--ink);
+  stroke: var(--lemon);
+  stroke-width: 3;
+  fill: none;
+}
+.title-arcade .title-start::before, .title-arcade .title-start::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - .65em);
+  right: calc(100% + 1em);
+  height: 1.3em;
+  width: 1.8em;
+  background: var(--lemon);
+  clip-path: polygon(0 0, 26% 0, 54% 50%, 26% 100%, 0 100%, 28% 50%, 0 0, 46% 0, 72% 0, 100% 50%, 72% 100%, 46% 100%, 74% 50%, 46% 0);
+  animation: prompt-beat 1s cubic-bezier(.22,.8,.24,1) infinite;
+}
+.title-arcade .title-start::after { right: auto; left: calc(100% + 1em); scale: -1 1; }
+@keyframes prompt-beat {
+  0%, 100% { opacity: .52; transform: translateX(-15%); }
+  25%, 55% { opacity: 1; transform: translateX(13%); }
+}
+.title-arcade .title-start:hover { transform: scale(1.06); box-shadow: 0 .22em 0 #080725, 0 0 0 .11em white, 0 0 2.7em #ffc61899; }
+.title-arcade .title-start:focus-visible { outline: 3px solid white; outline-offset: .4em; }
+.title-arcade .title-start:active, .title-arcade[aria-busy] .title-start { transform: scale(.95); }
+.title-arcade[aria-busy] .title-start span { background: #fff; }
+
+.title-arcade .title-foot {
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  bottom: max(3.8vh, env(safe-area-inset-bottom));
+  font: 600 clamp(.72rem, 1.52vmin, 1.05rem)/1 var(--font-ui);
+  color: #e8e6ff;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 4px #06051d;
+}
+.title-arcade .title-foot svg {
+  width: 1.23em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.title-arcade .title-foot svg + svg { margin-left: 1.3em; }
+.title-arcade.leaving .title-identity { animation: title-takeoff .45s cubic-bezier(.52,.03,.68,.37) forwards; }
+@keyframes title-takeoff {
+  15% { transform: scale(.94); }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+
+@media (max-aspect-ratio: 6/5) {
+  .title-scene {
+    background-image: linear-gradient(transparent 69%, rgb(5 4 26 / .7)), url('../assets/title/rooftop-tall.webp');
+    background-position: 50% 48%;
+  }
+  .title-identity { top: 21%; width: min(91vw, 72vh); }
+  .title-arcade .title-start { top: 84%; }
+  .title-arcade .title-foot { font-size: clamp(.52rem, 2.52vw, .8rem); }
+}
+@media (max-height: 490px) and (orientation: landscape) {
+  .title-arcade .title-start { top: 81%; font-size: .85rem; }
+  .title-arcade .title-foot { bottom: 2.6%; font-size: .57rem; }
+}
+body.night .title-scene { display: none; }
+body.night .title-arcade { filter: grayscale(.65) brightness(.7); }
+body.night .title-arcade, body.night .title-arcade *, body.night .title-arcade *::before, body.night .title-arcade *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .title-arcade, .title-arcade *, .title-arcade *::before, .title-arcade *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

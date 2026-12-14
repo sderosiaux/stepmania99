@@ -119,29 +119,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   transition: opacity 0.45s, transform 0.45s var(--ease-out);
 }
 .title-screen.leaving { opacity: 0; transform: scale(1.08); }
-.title-logo { display: flex; align-items: baseline; gap: 0.25em; transform: skewX(-8deg); }
-.title-step {
-  font: 900 clamp(2.6rem, 7vw, 6.5rem) var(--font-display);
-  letter-spacing: 0.06em;
-  background: linear-gradient(180deg, #fff 0%, #c9c2ff 45%, var(--accent-violet) 52%, #fff 100%);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 0 24px rgba(139, 92, 255, 0.6));
-}
-.title-99 {
-  position: relative;
-  font: 900 clamp(3.6rem, 10vw, 9rem) var(--font-display);
-  color: var(--accent-magenta);
-  text-shadow: 0 0 18px var(--accent-magenta), 0 0 60px var(--accent-magenta);
-  animation: flicker 4s infinite;
-}
-.title-99::after {
-  content: attr(data-text); position: absolute; inset: 0;
-  color: var(--accent-cyan); mix-blend-mode: screen; transform: translate(4px, -2px); opacity: 0.7;
-  animation: glitch 2.6s infinite steps(1);
-}
-@keyframes glitch { 0%, 92% { transform: translate(4px, -2px); } 94% { transform: translate(-6px, 3px); } 96% { transform: translate(8px, 0); } }
-@keyframes flicker { 0%, 96%, 100% { opacity: 1; } 97% { opacity: 0.6; } 98% { opacity: 1; } 99% { opacity: 0.75; } }
-.title-tag { font: 600 1rem var(--font-ui); letter-spacing: 0.6em; text-transform: uppercase; color: var(--text-secondary); }
 .title-start {
   margin-top: 2.4rem;
   font: 800 1.3rem var(--font-display); letter-spacing: 0.3em;

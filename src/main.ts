@@ -32,6 +32,7 @@ import { loadKeyLabels } from './arcade/keys';
 import { ARCADE_GAME_IDS, type ArcadeGameId } from './arcade/types';
 import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
+import { lightTitleLane, titlePoster } from './ui/title';
 import { reviewBadge, reviewKeys, reviewPicker } from './ui/review';
 import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
 import { myLevels } from './ui/my-levels';
@@ -60,7 +61,7 @@ class App {
   private readonly arcade: ArcadeScreen;
   private game: GameController | null = null;
 
-  private screen: GameScreen | 'title' = 'loading';
+  private screen: GameScreen | 'title' | 'poster' = 'loading';
   private settings: Settings = loadSettings();
   private songs: SongEntry[] = [];
   private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: GameOptions['practice'] } | null = null;
@@ -157,7 +158,6 @@ class App {
   // --------------------------------------------------------------------------
 
   private showTitle(): void {
-    this.screen = 'title';
     const title = document.createElement('div');
     title.className = 'title-screen';
     // A shared song link lands on that song: the click is still needed to unlock audio, but no attract-mode intro
@@ -166,6 +166,7 @@ class App {
     const request = readReview(params, this.songs);
     const review = typeof request === 'string' ? null : request;
     const diff = linked?.charts.find((c) => c.difficulty === params.get('diff')) ?? linked?.charts[linked.charts.length - 1];
+    this.screen = linked ? 'title' : 'poster';
     title.innerHTML = linked
       ? `
       <div class="title-linked">
@@ -176,16 +177,16 @@ class App {
       ${review ? reviewPicker(review) : ''}
       <button class="title-start">PRESS <kbd>ENTER</kbd></button>
       <p class="title-foot">STEPMANIA 99 · headphones recommended</p>`
-      : `
-      <div class="title-logo"><span class="title-step">STEPMANIA</span><span class="title-99" data-text="99">99</span></div>
-      <p class="title-tag">Rhythm battle royale</p>
-      <button class="title-start">PRESS <kbd>ENTER</kbd></button>
-      <p class="title-foot">${this.songs.length} songs · headphones recommended</p>`;
+      : titlePoster(this.songs.length);
+    if (!linked) title.classList.add('title-arcade');
     this.ui.appendChild(title);
     let started = false;
     const start = async (index = 0) => {
       if (started) return;
       started = true;
+      // Start drawing the menu behind the poster while the audio unlocks.
+      this.screen = 'title';
+      title.setAttribute('aria-busy', 'true');
       window.removeEventListener('keydown', onKey);
       await audio.unlock();
       audio.setVolumes({ music: this.settings.musicVolume, sfx: this.settings.sfxVolume, voice: this.settings.voiceVolume });
@@ -205,6 +206,7 @@ class App {
       }, 450);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (!linked && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) lightTitleLane(title, e.code);
       if (review && !e.metaKey && !e.ctrlKey && !e.altKey && e.code.startsWith('Digit')) {
         const selected = reviewKey(review, e.code);
         if (selected) {
@@ -594,6 +596,8 @@ class App {
       // CSS animations and transitions too, including ones that started since the last frame
       for (const a of document.getAnimations()) a.playbackRate = w.scale;
     }
+    // The poster fills the screen. Tab still accelerates its CSS animations.
+    if (this.screen === 'poster') return;
     this.stage.renderMenu({ time: now / 1000 + w.time, beat: beat + w.beats, dt: dt * w.scale, energy: this.screen === 'results' ? 0.6 : 0.25 });
   };
 

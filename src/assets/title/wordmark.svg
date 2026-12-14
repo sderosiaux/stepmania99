@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 390">
+  <title>StepMania 99</title>
+  <defs>
+    <!-- A different horizon on each line of the lettering. -->
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".43" stop-color="#f7fcff"/>
+      <stop offset=".51" stop-color="#dff8ff"/>
+      <stop offset=".515" stop-color="#91dcff"/>
+      <stop offset=".82" stop-color="#e1ffff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="cherry" x2=".12" y2="1">
+      <stop stop-color="#ffb355"/>
+      <stop offset=".2" stop-color="#ff6865"/>
+      <stop offset=".49" stop-color="#ff3975"/>
+      <stop offset=".495" stop-color="#f5006b"/>
+      <stop offset=".85" stop-color="#ff149c"/>
+      <stop offset="1" stop-color="#ff62bd"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#2ffaff"/>
+      <stop offset=".34" stop-color="#648fff"/>
+      <stop offset=".76" stop-color="#ab47ff"/>
+      <stop offset="1" stop-color="#ff1bae"/>
+    </linearGradient>
+
+    <path id="a" d="M0 114 27 0H87L110 114H74L71 95H41L37 114ZM46 69H66L58 28H54Z"/>
+    <path id="step" d="M106 0 99 29H39V42H88L104 58V95L85 114H-3L4 84H69V71H20L4 55V19L23 0Z
+      M114 0H208L202 31H178V114H142V31H107Z
+      M216 0H302L296 28H250V43H294L288 70H250V86H302L296 114H216Z
+      M310 0H398L414 16V62L394 82H345V114H310ZM345 28V55H374L379 50V28Z"/>
+    <g id="mania">
+      <path d="M0 114V0H44L64 53 85 0H126V114H94V49L72 104H54L32 49V114Z"/>
+      <use xlink:href="#a" x="130"/>
+      <path d="M244 114V0H279L315 59V0H348V114H312L277 57V114Z M357 0H393V114H357Z"/>
+      <use xlink:href="#a" x="397"/>
+    </g>
+    <path id="nine" d="M0 34 34 0H142L168 26V196L128 236H-3L10 180H93L102 171V149H24L0 125ZM60 57V96H106V50H67Z"/>
+    <g id="digits">
+      <use xlink:href="#nine"/>
+      <use xlink:href="#nine" x="182"/>
+    </g>
+    <g id="word">
+      <use xlink:href="#step" transform="translate(6 0) scale(1.21 1)"/>
+      <use xlink:href="#mania" y="122"/>
+    </g>
+    <g id="mark">
+      <use xlink:href="#word"/>
+      <use xlink:href="#digits" x="521"/>
+    </g>
+  </defs>
+
+  <g transform="translate(118 112) rotate(-6) skewX(-15)" fill-rule="evenodd" stroke-linejoin="round">
+    <!-- Speed lines tucked into the slant of the S and M. -->
+    <path fill="#10102d" d="M-98 6H131L50 60ZM-85 128H115L8 197Z"/>
+    <path fill="#36f8ff" d="M-99 4H67L10 21ZM-55 33H33L5 47ZM-85 126H52L5 143Z"/>
+    <path fill="#ff3187" d="M-70 153H42L-2 170ZM-42 182H26L1 196Z"/>
+    <use xlink:href="#mark" y="14" fill="#0b0727" stroke="#100932" stroke-width="33"/>
+    <use xlink:href="#mark" y="9" stroke="url(#edge)" stroke-width="28"/>
+    <use xlink:href="#mark" fill="#0b0928" stroke="#0b0928" stroke-width="30"/>
+    <path fill="#0b0928" d="M541 25h110v78H541zM723 25h110v78H723zM116 28h182v46H116z"/>
+    <use xlink:href="#word" y="6" fill="#3262db" stroke="#3262db" stroke-width="2"/>
+    <use xlink:href="#word" fill="url(#ice)" stroke="white" stroke-width="2"/>
+    <use xlink:href="#digits" x="521" y="7" fill="#96145e" stroke="#d71474" stroke-width="5"/>
+    <use xlink:href="#digits" x="521" fill="url(#cherry)" stroke="#fff0d8" stroke-width="4"/>
+    <path fill="#fff7d7" d="M519 35 554 -2H639L555 5ZM701 35 736 -2H821L737 5Z"/>
+  </g>
+</svg>
