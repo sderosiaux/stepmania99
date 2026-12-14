@@ -16,7 +16,7 @@ function engine() {
       sources.push(node);
       return node;
     },
-    createGain: () => ({ gain: { value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() }, connect }),
+    createGain: () => ({ gain: { value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn() }, connect }),
   };
   const duck = { cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() };
   const buses = { music: ctx.createGain(), sfx: ctx.createGain(), voice: ctx.createGain(), duck: { gain: duck } };
@@ -29,6 +29,90 @@ function engine() {
   Object.assign(audio, { ctx, sfx, buses });
   return { audio, ctx, sources, duck, sfx };
 }
+
+it('prepares the theme even while suspended and reuses it for the welcome and the rest of the bank', async () => {
+  const { audio, ctx, sources } = engine();
+  const resume = vi.fn(async () => { ctx.state = 'running'; });
+  const decodeAudioData = vi.fn(async () => ({ duration: 64, numberOfChannels: 0, length: 0 }));
+  Object.assign(ctx, { state: 'suspended', resume, decodeAudioData });
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    requests.push(url.split('/').at(-1)!);
+    if (!url.endsWith('manifest.json')) return new Response(new ArrayBuffer(1));
+    return Response.json({ assets: {
+      'music-menu': { file: 'theme.mp3', kind: 'music' },
+      'vo-ready': { file: 'ready.mp3', kind: 'voice' },
+    } });
+  });
+  try {
+    await audio.loadTitle();
+    expect(requests).toEqual(['manifest.json', 'theme.mp3']);
+    expect(resume).not.toHaveBeenCalled();
+    expect(audio.playMenuMusic()).toBe(false);
+    await audio.unlock();
+    expect(audio.playMenuMusic()).toBe(true);
+    await Promise.all([audio.loadSfx(), audio.loadSfx()]);
+    audio.playIntro();
+    expect(requests).toEqual(['manifest.json', 'theme.mp3', 'ready.mp3']);
+    expect(sources).toHaveLength(3); // one loop, the title sting and welcome
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+describe('song previews', () => {
+  function player() {
+    const { audio, sources } = engine();
+    Object.assign(audio, { menuTrack: { buffer: { id: 'menu' }, loopStart: 0, loopEnd: 64 } });
+    const load = vi.spyOn(audio, 'loadMusic').mockImplementation(async (id) => Object.assign({} as AudioBuffer, { id, duration: 15 }));
+    return { audio, sources, load };
+  }
+
+  it('keeps the menu and then the previous preview playing until the next buffer arrives', async () => {
+    const { audio, sources } = player();
+    audio.playMenuMusic();
+    for (const url of ['A', 'B']) {
+      const previous = sources.at(-1)!;
+      const pending = audio.playPreview(url, 3, 5);
+      expect(previous.stop).not.toHaveBeenCalled();
+      await pending;
+      const next = sources.at(-1)!;
+      expect(next.buffer.id).toBe(url);
+      expect(previous.stop.mock.calls[0]![0]).toBeGreaterThan(next.start.mock.calls[0]![0]);
+    }
+  });
+
+  it('keeps A at the same position when B loads after the cursor returns to A', async () => {
+    const { audio, sources, load } = player();
+    await audio.playPreview('A', 0, 5);
+    await Promise.all([audio.playPreview('B', 0, 5), audio.playPreview('A', 0, 5)]);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(sources).toHaveLength(1);
+    expect(sources[0]!.stop).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the menu only if the failed preview is still selected', async () => {
+    const { audio, sources, load } = player();
+    await audio.playPreview('A', 0, 5);
+    load.mockRejectedValue(new Error('decode failed'));
+    const stale = audio.playPreview('B', 0, 5);
+    audio.cancelPreviewLoad();
+    await stale;
+    expect(sources[0]!.stop).not.toHaveBeenCalled();
+    await audio.playPreview('C', 0, 5);
+    expect(sources[0]!.stop).toHaveBeenCalledOnce();
+    expect(sources.map((s) => s.buffer.id)).toEqual(['A', 'menu']);
+  });
+
+  it.each([true, false])('cannot start audio after leaving song select (decoded: %s)', async (decoded) => {
+    const { audio, sources, load } = player();
+    if (!decoded) load.mockRejectedValue(new Error('decode failed'));
+    const pending = audio.playPreview('B', 0, 5);
+    audio.stopPreview();
+    await pending;
+    expect(sources).toHaveLength(0);
+  });
+});
 
 describe('announcer', () => {
   it('cancels the scheduled welcome, its music dip and the title sting on a quick start', () => {

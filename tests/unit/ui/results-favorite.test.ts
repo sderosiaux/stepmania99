@@ -57,6 +57,7 @@ describe('results', () => {
 
   afterEach(() => {
     screen.hide();
+    document.body.classList.remove('night');
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -85,6 +86,27 @@ describe('results', () => {
     vi.advanceTimersByTime(4000);
     expect(audio.play1).toHaveBeenCalledWith('grade-slam');
     expect(vi.mocked(audio.play1).mock.calls.some(([id]) => id.startsWith('vo-'))).toBe(false);
+  });
+
+  it.each(['night', 'reduced motion'])('reveals every result in place with the announcer in %s', (mode) => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    vi.stubGlobal('matchMedia', () => ({ matches: mode === 'reduced motion' }));
+    document.body.classList.toggle('night', mode === 'night');
+    screen.show({ ...run, grade: 'AAAA', isFullCombo: true }, true, false);
+    const animate = vi.fn();
+    document.querySelectorAll<HTMLElement>('.results, .results *').forEach((el) => { el.animate = animate; });
+    const grade = document.querySelector<HTMLElement>('.res-grade')!;
+    expect(grade.style.opacity).toBe('0');
+    vi.advanceTimersByTime(4500);
+    expect(grade.textContent).toBe('AAAA');
+    for (const el of document.querySelectorAll<HTMLElement>('.res-grade, .res-fc, .res-record, .res-judgments li')) {
+      expect(el.style.opacity).toBe('1');
+    }
+    expect(animate).not.toHaveBeenCalled();
+    expect(audio.play1).toHaveBeenCalledWith('vo-grade-aaaa');
+    expect(audio.play1).toHaveBeenCalledWith('vo-new-record');
   });
 
   it('F marks, F again unmarks; the button follows and the screen stays', () => {

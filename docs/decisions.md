@@ -37,6 +37,8 @@ Text (judgment, combo, score, menus) is DOM over the canvas: crisp at any DPI, a
 
 Dark theme on purpose: additive neon bloom only reads on a dark background.
 
+The skyline uses a single sRGB texture shared by the menus, gameplay and results. The shader works in linear color. Rail lights move on the beat, while the buildings brighten with combo energy. The note lanes stay darker in play. Reduced motion keeps the harbor still, Focus uses a plain gradient, and Night skips the background pass entirely.
+
 ## Simfiles: .sm and .ssc only
 
 The custom `.stp` format was dropped; nothing loaded it. `.ssc` is preferred when a folder has both, because it carries per-chart timing and delays.
@@ -52,6 +54,10 @@ One arrow per 15 combo, enforced by the server with a per-player milestone that 
 The English announcer uses Gemini TTS. We keep the dry voice centered, with a quiet detuned double and short stereo reflections. Each combo threshold alternates two performances across runs. One ElevenLabs crowd recording underlies the title, 500 combo and clear fanfare. All processing runs offline. The runtime only needs the bundled MP3s and the manifest.
 
 The manifest records the reverb tail separately so the music can come back when the last word ends. Combo calls dip the song less than an outro, and muted speech leaves music alone. A new line fades the previous one out, for example when the final arrow also earns a combo. The welcome runs on the audio clock, survives scrolling into a preview and yields to gameplay.
+
+The title preloads just the theme, sting, welcome and select cue. Browsers can decode the tracks while the audio context is suspended. In that case Play music, a lane key or Enter resumes the context on a user gesture. Enter keeps any running loop and adds the welcome once. Shared chart links still skip the announcement.
+
+The wheel keeps the previous track and its beat until the next preview has decoded. Moving the cursor cancels the pending handover immediately, including during the preview delay. A failed preview returns to the menu music. A chart marked `#MUSIC:virtual` is an intentional silent drill. A failed download during play is labeled separately.
 
 ## Still true from the first version
 

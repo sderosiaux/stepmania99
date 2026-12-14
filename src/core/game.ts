@@ -159,8 +159,6 @@ export class GameController {
 
     await audio.unlock();
     if (this.stopped) return;
-    audio.stopPreview(150);
-    audio.stopMenuMusic(300);
     audio.setVolumes({ music: this.settings.musicVolume, sfx: this.settings.sfxVolume, voice: this.settings.voiceVolume });
     void audio.loadSfx();
 
@@ -174,6 +172,9 @@ export class GameController {
       }
       if (this.stopped) return;
     }
+    // Keep the menu audible on a cold download, then give the countdown the stage.
+    audio.stopPreview(150);
+    audio.stopMenuMusic(300);
     audio.setSong(buffer, this.rate);
 
     const first = p?.review ? p.from : (this.notes[0]?.time ?? 0);
@@ -193,7 +194,13 @@ export class GameController {
     this.stage.setFocus(this.settings.effects !== 'full');
     this.hud.setFocus(this.settings.effects !== 'full');
     this.stage.background.setImage(assetUrl(song.basePath, song.background));
-    const badge = [opts.badge ?? (p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : ''), this.rate !== 1 ? `${this.rate}×` : '', this.handsRemoved ? 'NO HANDS' : '', this.minesRemoved ? 'NO MINES' : '']
+    const badge = [
+      opts.badge ?? (p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : ''),
+      this.rate !== 1 ? `${this.rate}×` : '',
+      this.handsRemoved ? 'NO HANDS' : '',
+      this.minesRemoved ? 'NO MINES' : '',
+      musicUrl && !buffer ? 'MUSIC UNAVAILABLE' : '',
+    ]
       .filter(Boolean)
       .join(' · ');
     this.hud.show(song, chart, badge);

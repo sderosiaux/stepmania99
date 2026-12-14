@@ -4,6 +4,7 @@ import { closestChart, DIFFICULTY_ORDER, type SongEntry, type ChartMeta } from '
 import { buildRows, findRow, groupOf, listsSong, nextSort, parseQuery, rowAfterSortChange, usableSort, type Plays, type WheelRow, type WheelSort } from '../core/wheel';
 import { loadSong, songDir, assetUrl } from '../core/loader';
 import { audio } from '../audio';
+import { buildTimingData, type TimingData } from '../core/timing-data';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
 import { chartStats, type ChartStats } from './chart-stats';
 import { getBest, getFavorites, getLastRunErrors, getPlays, getWheelSort, setWheelSort, toggleFavorite } from './storage';
@@ -15,6 +16,7 @@ import { openMultiplayerModal, roomBarHtml, bindRoomBar } from './multiplayer-ui
 import { BAR_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
 import { openOptionsPanel } from './options-panel';
 import { keyLabel } from '../arcade/keys';
+import wordmark from '../assets/title/wordmark.svg';
 
 // ============================================================================
 // Song select: music wheel (left), song + chart detail (right), options bar.
@@ -87,6 +89,7 @@ export class SongSelectScreen {
   private diff: Difficulty = 'Medium';
   private wheelItems = new Map<string, HTMLElement>();
   private previewTimer = 0;
+  private previewTiming: TimingData | null = null;
   private visible = false;
   /** Previews start at the first navigation: arriving on the screen keeps the menu music */
   private previewArmed = false;
@@ -104,7 +107,7 @@ export class SongSelectScreen {
     this.root.className = 'select hidden';
     this.root.innerHTML = `
       <header class="select-top">
-        <div class="logo" aria-label="Stepmania 99"><span>STEPMANIA</span><b>99</b></div>
+        <img class="logo" src="${wordmark}" alt="Stepmania 99" />
         <label class="search"><kbd>/</kbd><input type="search" placeholder="Search · lv:12 · my:12" aria-label="Search songs" /><span class="search-count"></span></label>
         <button class="sort-toggle" data-act="sort" title="Order the wheel by pack, level, my level, plays or favorites (Shift+G goes back)"><kbd>G</kbd><span>By</span><b></b></button>
         <div class="select-room"></div>
@@ -221,6 +224,7 @@ export class SongSelectScreen {
     this.root.classList.add('hidden');
     window.removeEventListener('keydown', this.onKey);
     clearTimeout(this.previewTimer);
+    audio.stopPreview(150);
   }
 
   get current(): { entry: SongEntry; meta: ChartMeta } | null {
@@ -557,7 +561,6 @@ export class SongSelectScreen {
   focusSong(id: string, difficulty?: string | null): boolean {
     if (!this.locate(id, DIFFICULTY_ORDER.find((x) => x === difficulty) ?? this.diff)) return false;
     this.previewArmed = true;
-    audio.stopMenuMusic(300);
     if (this.visible) {
       this.renderWheel();
       this.renderDetail();
@@ -758,10 +761,14 @@ export class SongSelectScreen {
     el.innerHTML = `
       <div class="jacket" style="${art ? `--art: url(&quot;${art}&quot;)` : ''}">
         <div class="jacket-art"></div>
-        ${entry.silent ? '<span class="jacket-tag">NO AUDIO · DRILL</span>' : ''}
       </div>
       <div class="detail-head">
-        <div class="detail-pack">${escapeHtml(entry.pack)}</div>
+        <div class="detail-pack">${escapeHtml(entry.pack)}
+          ${entry.silent ? `<span class="detail-silent">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9H6L12 4V20L6 15H2ZM16 9L22 15M22 9L16 15"/></svg>
+            Silent drill
+          </span>` : ''}
+        </div>
         <h1 class="detail-title">${escapeHtml(entry.title)}</h1>
         ${entry.subtitle ? `<div class="detail-sub">${escapeHtml(entry.subtitle)}</div>` : ''}
         <div class="detail-artist">${escapeHtml(entry.artist)}</div>
@@ -997,18 +1004,29 @@ export class SongSelectScreen {
     el.querySelector('[data-act="options"]')!.addEventListener('click', () => void this.openOptions());
   }
 
+  /** While the next track loads, the lights still follow the one we hear. */
+  previewBeatAt(now: number): number | null {
+    if (!this.previewTiming) return null;
+    const ms = audio.previewTimeAt(now);
+    return ms === null ? null : this.previewTiming.timeToBeat(ms);
+  }
+
   private queuePreview(): void {
     clearTimeout(this.previewTimer);
+    // Do not let an old download take over during the debounce interval.
+    audio.cancelPreviewLoad();
     const cur = this.current;
-    if (!cur || !this.previewArmed) return;
-    this.previewTimer = window.setTimeout(() => {
+    if (!this.previewArmed) return;
+    this.previewTimer = window.setTimeout(async () => {
       if (!this.visible) return;
-      if (cur.entry.silent) {
+      if (!cur || cur.entry.silent) {
         audio.stopPreview();
         audio.playMenuMusic(600);
         return;
       }
-      void audio.playPreview(assetUrl(songDir(cur.entry), cur.entry.musicFile)!, cur.entry.previewStart, cur.entry.previewLength);
+      const { entry } = cur;
+      const playing = await audio.playPreview(assetUrl(songDir(entry), entry.musicFile)!, entry.previewStart, entry.previewLength);
+      if (playing) this.previewTiming = buildTimingData(entry.timing);
     }, PREVIEW_DELAY_MS);
   }
 }

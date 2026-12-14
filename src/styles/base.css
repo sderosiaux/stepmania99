@@ -8,6 +8,9 @@
   --line-strong: rgba(160, 140, 255, 0.38);
   --radius: 14px;
   --ease-out: cubic-bezier(0.2, 0.9, 0.2, 1);
+  --lemon: #ffe731;
+  --chrome: linear-gradient(180deg, #fff 12%, #daf7ff 48%, #7ad4ff 49%, #f2fdff 85%);
+  --score-edge: drop-shadow(0 .055em 0 #3564d8) drop-shadow(0 .09em 0 #080721);
   --diff-beginner: #3fe0ff;
   --diff-easy: #5dff8f;
   --diff-medium: #ffd23f;
@@ -31,7 +34,7 @@ html, body {
 #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 /* Night: the palette is theme.ts's NIGHT (notes, HUD, text). What is left bright is what no token reaches:
    gradients, jacket art. Over the black page opacity is brightness, so the interface is dimmed as a whole */
-body.night { --night-ui: 0.75; background: #000; }
+body.night { --night-ui: 0.75; --lemon: var(--accent-gold); background: #000; }
 body.night { --diff-beginner: #2f7f8a; --diff-easy: #2f7f58; --diff-medium: #8a6a1a; --diff-hard: #a03446; --diff-challenge: #7a4f9c; --line: rgba(120, 115, 140, 0.16); --line-strong: rgba(120, 115, 140, 0.3); }
 /* Everything but the stage: screens, and the panels and toasts that sit on the body */
 body.night > :not(#stage) { opacity: var(--night-ui); }
@@ -88,6 +91,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 .btn-primary:hover:not(:disabled) { box-shadow: 0 8px 32px -4px var(--accent-magenta); background: linear-gradient(135deg, var(--accent-magenta), var(--accent-violet)); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
 .btn-ghost:hover:not(:disabled) { color: var(--text-primary); background: rgba(255, 255, 255, 0.06); border-color: transparent; }
+/* Play and Continue echo Enter on the title screen. */
+.btn-play {
+  color: #0c0929;
+  background: linear-gradient(#fff679, var(--lemon) 50%, #ffca21);
+  border: 2px solid #0c0929;
+  border-radius: 3em;
+  font-weight: 900;
+  box-shadow: inset 0 -3px #ff9916, 0 3px #0c0929, 0 0 0 1px #ffec71;
+}
+.btn-play kbd {
+  background: #0c0929;
+  color: var(--lemon);
+  border: none;
+  padding-inline: .6em;
+  border-radius: 3em;
+}
+.btn-play:hover:not(:disabled) {
+  background: #fff679;
+  border-color: #0c0929;
+  box-shadow: inset 0 -3px #ffb816, 0 3px #0c0929, 0 0 0 1px white, 0 0 20px #ffc61866;
+}
+body.night .btn-play:enabled { background: var(--lemon); box-shadow: none; }
 /* Song select and results: the song is a favorite */
 .fav-toggle.on, .fav-toggle.on .fav-star { color: var(--accent-gold); }
 .chip {
@@ -103,11 +128,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
 /* Loading */
 #loading {
   position: fixed; inset: 0; z-index: 50;
-  display: grid; place-content: center; gap: 1.4rem;
+  display: grid; place-content: center; justify-items: center; gap: 1.4rem;
   background: var(--bg-void);
 }
-.loading-logo { font: 900 2.2rem var(--font-display); letter-spacing: 0.12em; }
-.loading-logo b { color: var(--accent-magenta); }
+.loading-logo { width: min(76vw, 390px); }
+/* Cached tracks go straight to Ready. Only slower loads reveal this layer. */
+#loading[data-song] { animation: fadein .2s .32s backwards; background: #060521cc; }
+#loading[data-song]::after {
+  content: attr(data-song); max-width: 82vw; overflow-wrap: anywhere;
+  font: italic 700 1.3rem var(--font-ui); text-align: center;
+}
+body.night #loading { background: black; }
+body.night .loading-logo { filter: grayscale(.65) brightness(.7); }
 .loading-bar { width: 260px; height: 3px; background: var(--line); overflow: hidden; border-radius: 3px; }
 .loading-bar i { display: block; width: 40%; height: 100%; background: var(--accent-cyan); animation: loadslide 1s ease-in-out infinite alternate; }
 @keyframes loadslide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
@@ -119,12 +151,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(-
   transition: opacity 0.45s, transform 0.45s var(--ease-out);
 }
 .title-screen.leaving { opacity: 0; transform: scale(1.08); }
-.title-start {
-  margin-top: 2.4rem;
-  font: 800 1.3rem var(--font-display); letter-spacing: 0.3em;
-  color: var(--text-primary); background: none; border: none; cursor: pointer;
-  animation: blink 1.1s steps(2) infinite;
-}
+.title-screen:not(.title-arcade) { background: radial-gradient(ellipse, #060420bb, #06042022 72%); }
+.title-start.btn-play { margin-top: 1.8rem; padding: .65em 1.35em; font: 900 1.1rem var(--font-display); letter-spacing: .1em; }
 .title-start kbd { font-size: 0.6em; vertical-align: 0.3em; }
 @keyframes blink { 50% { opacity: 0.25; } }
 .title-foot { position: absolute; bottom: 2rem; color: var(--text-muted); font-size: 0.85rem; letter-spacing: 0.1em; }

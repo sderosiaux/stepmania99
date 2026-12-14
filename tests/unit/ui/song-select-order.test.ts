@@ -12,7 +12,10 @@ const mp = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/audio', () => ({
-  audio: { play1: vi.fn(), playMenuMusic: vi.fn(), stopMenuMusic: vi.fn(), playPreview: vi.fn(async () => {}), stopPreview: vi.fn() },
+  audio: {
+    play1: vi.fn(), playMenuMusic: vi.fn(), stopMenuMusic: vi.fn(), playPreview: vi.fn(async () => true),
+    stopPreview: vi.fn(), cancelPreviewLoad: vi.fn(), previewTimeAt: vi.fn(() => 1000),
+  },
 }));
 vi.mock('../../../src/multiplayer', () => ({
   multiplayerClient: {
@@ -31,6 +34,7 @@ vi.mock('../../../src/core/loader', () => ({
 }));
 vi.mock('../../../src/ui/multiplayer-ui', () => ({ openMultiplayerModal: vi.fn(), roomBarHtml: () => '', bindRoomBar: vi.fn() }));
 
+import { audio } from '../../../src/audio';
 import { SongSelectScreen } from '../../../src/ui/song-select';
 import { resetKeyLabels } from '../../../src/arcade/keys';
 import { DEFAULT_SETTINGS, type Difficulty } from '../../../src/types';
@@ -49,7 +53,7 @@ const song = (id: string, pack: string, charts: ChartMeta[]): SongEntry => ({
   previewLength: 12,
   bpmMin: 120,
   bpmMax: 120,
-  timing: { offset: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [] } as unknown as SongEntry['timing'],
+  timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [], delays: [] },
   charts,
 });
 
@@ -63,11 +67,11 @@ const SORT_KEY = 'sm99.wheel.sort.v1';
 const played = (plays: Record<string, number>) =>
   localStorage.setItem('sm99.plays.v1', JSON.stringify(Object.fromEntries(Object.entries(plays).map(([id, count]) => [id, { count, last: count }]))));
 
-function open(): SongSelectScreen {
+function open(songs = library): SongSelectScreen {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
   const screen = new SongSelectScreen(parent, { ...DEFAULT_SETTINGS }, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn() });
-  screen.show(library, { ...DEFAULT_SETTINGS });
+  screen.show(songs, { ...DEFAULT_SETTINGS });
   return screen;
 }
 const press = (code: string, times = 1) => {
@@ -91,6 +95,51 @@ describe('song select: the wheel order', () => {
   afterEach(() => {
     screen?.hide();
     screen = null;
+    vi.useRealTimers();
+  });
+
+  it('keeps music under a shared link, cancels stale decodes at once and cancels queued previews on exit', () => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    screen = open();
+    screen.focusSong('Bravo');
+    expect(audio.playMenuMusic).toHaveBeenCalledOnce();
+    expect(audio.stopMenuMusic).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300);
+    expect(audio.playPreview).toHaveBeenCalledOnce();
+    vi.mocked(audio.cancelPreviewLoad).mockClear();
+    press('ArrowDown');
+    expect(audio.cancelPreviewLoad).toHaveBeenCalledOnce();
+    screen.hide();
+    expect(audio.stopPreview).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(300);
+    expect(audio.playPreview).toHaveBeenCalledOnce();
+  });
+
+  it('changes the skyline beat when the new track is audible, not while it is loading', async () => {
+    vi.useFakeTimers();
+    const fast = { ...library[1]!, timing: { ...library[1]!.timing, bpms: [{ beat: 0, bpm: 180 }] } };
+    screen = open([library[0]!, fast]);
+    screen.focusSong('Alpha');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(screen.previewBeatAt(0)).toBe(2);
+    let ready!: (ok: boolean) => void;
+    vi.mocked(audio.playPreview).mockReturnValueOnce(new Promise((r) => { ready = r; }));
+    press('ArrowDown');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(screen.previewBeatAt(0)).toBe(2);
+    ready(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.previewBeatAt(0)).toBe(3);
+  });
+
+  it('identifies a silent drill next to the title only while that song is selected', () => {
+    screen = open([{ ...library[0]!, silent: true }, library[1]!]);
+    const heading = () => document.querySelector('.detail-head')!.textContent;
+    expect(heading()).toContain('Silent drill');
+    press('ArrowDown');
+    expect(heading()).toContain('Bravo');
+    expect(heading()).not.toContain('Silent drill');
   });
 
   it('G to Level and My level keeps the song; to Most played, the cursor goes to the most played', () => {

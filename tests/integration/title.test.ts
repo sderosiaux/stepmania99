@@ -3,6 +3,7 @@ import { audio } from '../../src/audio';
 import { loadManifest, loadPatterns, loadSong } from '../../src/core/loader';
 import type { SongEntry } from '../../src/core/manifest';
 import { Stage } from '../../src/render/stage';
+import { GameController } from '../../src/core/game';
 
 // Run the ordinary title through the real keyboard and click handlers, with a slow sound bank.
 vi.mock('../../src/audio');
@@ -36,12 +37,14 @@ it('lights the playable lanes and starts the intro only once while audio loads',
   vi.mocked(loadPatterns).mockResolvedValue(new Map());
   vi.mocked(loadSong).mockImplementation(async (e) => ({ ...e, bpm: 120, charts: e.charts.map((c) => ({ ...c, timing: e.timing, notes: [] })) }));
   let ready!: () => void;
-  vi.mocked(audio.loadSfx).mockReturnValue(new Promise<void>((resolve) => { ready = resolve; }));
+  vi.mocked(audio.loadTitle).mockReturnValue(new Promise<void>((resolve) => { ready = resolve; }));
   await import('../../src/main');
   await vi.advanceTimersByTimeAsync(32);
 
   const title = document.querySelector('.title-screen')!;
   expect(title.textContent).toMatch(/\b3 songs\b/i);
+  expect(audio.loadTitle).toHaveBeenCalledOnce();
+  expect(audio.unlock).not.toHaveBeenCalled();
   expect(Stage.prototype.renderMenu).not.toHaveBeenCalled();
   const hits: string[] = [];
   for (const lane of title.querySelectorAll<HTMLElement>('[data-lane]')) {
@@ -62,18 +65,39 @@ it('lights the playable lanes and starts the intro only once while audio loads',
   press('ArrowRight');
   document.body.classList.remove('night');
   expect(hits).toEqual(['left', 'up']);
-  expect(audio.unlock).not.toHaveBeenCalled();
+  expect(audio.unlock).toHaveBeenCalledOnce();
 
   press('Enter');
   await vi.advanceTimersByTimeAsync(32);
   title.querySelector<HTMLButtonElement>('.title-start')!.click();
   expect(title.getAttribute('aria-busy')).toBe('true');
   expect(Stage.prototype.renderMenu).toHaveBeenCalled();
-  expect(audio.unlock).toHaveBeenCalledOnce();
+  expect(audio.unlock).toHaveBeenCalledTimes(2);
   expect(audio.playIntro).not.toHaveBeenCalled();
   ready();
   await vi.advanceTimersByTimeAsync(500);
+  expect(audio.loadSfx).toHaveBeenCalledOnce();
   expect(audio.playIntro).toHaveBeenCalledOnce();
+  // A pending title gesture must not restart the theme after handing off to song select.
+  expect(audio.playMenuMusic).toHaveBeenCalledOnce();
   expect(title.isConnected).toBe(false);
+  expect(document.querySelector('.select:not(.hidden)')).not.toBeNull();
+
+  // A slow download can be dismissed without starting the track when it eventually resolves.
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const [entry] = library;
+  vi.mocked(loadSong).mockImplementationOnce(async () => {
+    await pending;
+    return { ...entry!, bpm: 120, charts: [] };
+  });
+  press('Enter');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(document.querySelector('#loading:not(.hidden)')?.getAttribute('data-song')).toBeTruthy();
+  press('Escape');
+  finish();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(document.querySelector('#loading:not(.hidden)')).toBeNull();
+  expect(GameController.prototype.start).not.toHaveBeenCalled();
   expect(document.querySelector('.select:not(.hidden)')).not.toBeNull();
 });

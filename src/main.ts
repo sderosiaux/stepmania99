@@ -19,7 +19,6 @@ import { loadManifest, loadSong } from './core/loader';
 import { closestChart, type SongEntry } from './core/manifest';
 import { Jukebox, jukeboxAction } from './core/jukebox';
 import { readReview, reviewKey, type Review } from './core/review';
-import { buildTimingData, type TimingData } from './core/timing-data';
 import { Stage } from './render/stage';
 import { Hud } from './render/hud';
 import { applyThemeVars, NIGHT, THEME } from './render/theme';
@@ -32,7 +31,7 @@ import { loadKeyLabels } from './arcade/keys';
 import { ARCADE_GAME_IDS, type ArcadeGameId } from './arcade/types';
 import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
-import { lightTitleLane, titlePoster } from './ui/title';
+import { bindTitle, titlePoster } from './ui/title';
 import { reviewBadge, reviewKeys, reviewPicker } from './ui/review';
 import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
 import { myLevels } from './ui/my-levels';
@@ -61,6 +60,7 @@ class App {
   private readonly arcade: ArcadeScreen;
   private game: GameController | null = null;
 
+  private readonly loading = document.getElementById('loading')!;
   private screen: GameScreen | 'title' | 'poster' = 'loading';
   private settings: Settings = loadSettings();
   private songs: SongEntry[] = [];
@@ -75,7 +75,6 @@ class App {
   private menuLast = performance.now();
   /** Tab warp: time and beats gained on top of the music's clock while Tab is held */
   private warp = { scale: 1, time: 0, beats: 0, lastBeat: null as number | null };
-  private previewTiming: { songId: string; timing: TimingData } | null = null;
 
   constructor() {
     applyThemeVars();
@@ -137,7 +136,6 @@ class App {
   }
 
   async init(): Promise<void> {
-    const loading = document.getElementById('loading')!;
     // Key labels follow the layout (KeyQ reads A on AZERTY); read alongside the manifest, and never worth more than a second's wait
     const labels = Promise.race([loadKeyLabels(), new Promise<void>((r) => setTimeout(r, 1000))]);
     try {
@@ -148,7 +146,7 @@ class App {
       console.error(e);
     }
     await labels;
-    loading.classList.add('hidden');
+    this.loading.classList.add('hidden');
     this.showTitle();
     this.menuLoop();
   }
@@ -175,11 +173,14 @@ class App {
         <div class="title-linked-artist">${escapeHtml(linked.artist)}${diff ? ` · <b data-diff="${diff.difficulty}">${diff.difficulty.toUpperCase()} ${diff.level}</b>` : ''}</div>
       </div>
       ${review ? reviewPicker(review) : ''}
-      <button class="title-start">PRESS <kbd>ENTER</kbd></button>
+      <button class="title-start btn btn-play">PRESS <kbd>ENTER</kbd></button>
       <p class="title-foot">STEPMANIA 99 · headphones recommended</p>`
       : titlePoster(this.songs.length);
     if (!linked) title.classList.add('title-arcade');
     this.ui.appendChild(title);
+    const intro = audio.loadTitle();
+    audio.setVolumes({ music: this.settings.musicVolume, sfx: this.settings.sfxVolume, voice: this.settings.voiceVolume });
+    const posterKey = linked ? null : bindTitle(title, intro, this.settings.musicVolume > 0);
     let started = false;
     const start = async (index = 0) => {
       if (started) return;
@@ -188,9 +189,8 @@ class App {
       this.screen = 'title';
       title.setAttribute('aria-busy', 'true');
       window.removeEventListener('keydown', onKey);
-      await audio.unlock();
-      audio.setVolumes({ music: this.settings.musicVolume, sfx: this.settings.sfxVolume, voice: this.settings.voiceVolume });
-      await audio.loadSfx();
+      await Promise.all([audio.unlock(), intro]);
+      void audio.loadSfx();
       if (linked) audio.play1('ui-select');
       else audio.playIntro();
       title.classList.add('leaving');
@@ -206,7 +206,7 @@ class App {
       }, 450);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (!linked && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) lightTitleLane(title, e.code);
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) posterKey?.(e.code);
       if (review && !e.metaKey && !e.ctrlKey && !e.altKey && e.code.startsWith('Digit')) {
         const selected = reviewKey(review, e.code);
         if (selected) {
@@ -251,6 +251,7 @@ class App {
 
   private showSelect(): void {
     this.screen = 'song-select';
+    this.loading.classList.add('hidden');
     this.multiplayer = false;
     this.results.hide();
     this.select.show(this.songs, this.settings);
@@ -305,6 +306,8 @@ class App {
     this.hud.setKeys(review ? reviewKeys(review) : this.jukebox ? JUKEBOX_KEYS : null);
     const game = new GameController(this.stage, this.hud, this.settings);
     this.game = game;
+    this.loading.dataset.song = entry.title;
+    this.loading.classList.remove('hidden');
     game.onFinish = (r) => (this.jukebox ? this.jukeboxPlay(this.jukebox.box.next()) : this.showResults(r));
     try {
       const song = await loadSong(entry);
@@ -322,7 +325,9 @@ class App {
         paceCurve: best?.lossCurve ?? null,
         paceTarget: best ? { label: 'PB', percentage: best.percentage } : { label: 'AA', percentage: 93 },
       });
-      if (this.jukebox && this.game === game) this.jukebox.failures = 0;
+      if (this.game !== game) return;
+      this.loading.classList.add('hidden');
+      if (this.jukebox) this.jukebox.failures = 0;
     } catch (e) {
       console.error('Failed to start', e);
       // Another song may have started meanwhile (a jukebox skip): it is not ours to tear down
@@ -520,7 +525,7 @@ class App {
     }
     if (e.code === 'Escape') {
       e.preventDefault();
-      if (this.game.isPaused) return this.quitGame();
+      if (this.game.isPaused || (!this.multiplayer && !this.loading.classList.contains('hidden'))) return this.quitGame();
       if (this.game.isResuming) return this.game.pause();
       if (this.game.canPause) return this.game.pause();
       if (this.multiplayer || this.last?.autoplay) {
@@ -579,13 +584,8 @@ class App {
     const dt = Math.min(0.1, (now - this.menuLast) / 1000);
     this.menuLast = now;
     audio.sync();
-    let beat = audio.menuBeatAt(now) ?? (now / 1000) * (96 / 60);
-    const cur = this.screen === 'song-select' ? this.select.current : null;
-    const previewMs = audio.previewTimeAt(now);
-    if (cur && previewMs !== null) {
-      if (this.previewTiming?.songId !== cur.entry.id) this.previewTiming = { songId: cur.entry.id, timing: buildTimingData(cur.entry.timing) };
-      beat = this.previewTiming.timing.timeToBeat(previewMs);
-    }
+    const previewBeat = this.screen === 'song-select' ? this.select.previewBeatAt(now) : null;
+    const beat = previewBeat ?? audio.menuBeatAt(now) ?? (now / 1000) * (96 / 60);
     const w = this.warp;
     const dBeat = w.lastBeat === null ? 0 : beat - w.lastBeat;
     w.lastBeat = beat;

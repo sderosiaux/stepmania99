@@ -1,11 +1,10 @@
 import * as THREE from 'three';
+import harbor from '../assets/harbor.webp';
 import { THEME } from './theme';
 
-// ============================================================================
-// Fullscreen beat-synced background: synthwave sky + grid floor that advances
-// one cell per beat (so it freezes during stops), horizon sun, combo energy,
-// low-life danger tint, and the simfile background art blended underneath.
-// ============================================================================
+// A single sunset rooftop across the menus and every stage. The rail lights,
+// skyline and reflections follow the audio beat and the player's combo.
+// The background pass runs in linear color before the stage's bloom.
 
 const vertex = /* glsl */ `
 varying vec2 vUv;
@@ -30,77 +29,79 @@ uniform vec3 uDeep;
 uniform vec3 uHorizon;
 uniform vec3 uCyan;
 uniform vec3 uMagenta;
+uniform sampler2D uHarbor;
 uniform sampler2D uImage;
 uniform float uImageMix;
 uniform float uImageAspect;
-uniform float uFocus;
+uniform bool uFocus;
+uniform bool uMenu;
+uniform bool uStill;
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec2 cover(float ratio) {
+  return (vUv - 0.5) * min(vec2(1.0), vec2(ratio, 1.0 / ratio)) + 0.5;
+}
+
+// The two strips of LEDs sit on the handrail in the illustration. The wave
+// travels from the stage out to both ends. Its reflection falls on the tiles.
+float equalizer(vec2 uv) {
+  float x = abs(uv.x - 0.5) * 152.0;
+  float bar = floor(x);
+  float step = uBeat - bar * 0.035;
+  float wave = 0.5 + 0.5 * sin(step * 3.14159 + sin(bar * 1.4));
+  float amplitude = 0.004 + (0.014 + 0.026 * uEnergy) * wave + 0.006 * uPulse;
+  float height = uv.y - 0.272;
+  float level = abs(height) * (height > 0.0 ? 1.0 : 0.58);
+  float mask = 1.0 - smoothstep(amplitude, amplitude + 0.002, level);
+  float led = 1.0 - smoothstep(0.21, 0.41, abs(fract(x) - 0.5));
+  return mask * led * (height > 0.0 ? 1.0 : 0.18) * smoothstep(8.0, 48.0, x);
+}
 
 void main() {
   float aspect = uRes.x / uRes.y;
   vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
-  float horizon = -0.06;
-
-  // Sky
-  vec3 col = mix(uHorizon, uDeep, smoothstep(horizon, 0.55, p.y));
-
-  // Song art, cover-fit, darkened
-  if (uImageMix > 0.0) {
-    vec2 iuv = vUv - 0.5;
-    if (aspect > uImageAspect) iuv.y *= uImageAspect / aspect; else iuv.x *= aspect / uImageAspect;
-    vec3 art = texture2D(uImage, iuv + 0.5, 4.0).rgb;
-    col = mix(col, art * 0.45 + col * 0.4, uImageMix * smoothstep(horizon - 0.05, horizon + 0.2, p.y));
+  float edge = smoothstep(0.0, 0.5, abs(vUv.x - 0.5));
+  vec3 sky = mix(uDeep, uHorizon, 1.0 - vUv.y);
+  if (uFocus) {
+    gl_FragColor = vec4(sky * (0.34 - edge * 0.16), 1.0);
+    return;
   }
 
-  // Stars, slowly drifting, twinkling on the beat
-  vec2 sp0 = (p + vec2(uTime * 0.004, 0.0)) * 70.0;
-  vec2 cell = floor(sp0);
-  float h = hash(cell);
-  vec2 jitter = vec2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5;
-  float d = length(fract(sp0) - 0.5 - jitter * 0.6);
-  float star = step(0.985, h) * smoothstep(0.09, 0.0, d) * smoothstep(horizon, horizon + 0.25, p.y);
-  col += star * (0.4 + 0.6 * uPulse * step(0.995, h)) * vec3(0.85, 0.9, 1.0);
+  vec2 uv = cover(aspect / (16.0 / 9.0));
+  vec3 city = texture2D(uHarbor, uv).rgb;
+  vec3 neon = mix(uCyan, uMagenta, smoothstep(0.35, 0.65, uv.x));
+  // Shade the note highway in play and the top corners under the HUD.
+  float lanes = smoothstep(0.26, 0.48, abs(p.x));
+  float light = uMenu ? mix(0.26, 0.54, edge) : mix(0.036, 0.52, lanes);
+  light *= 1.0 - smoothstep(0.62, 0.97, vUv.y) * (uMenu ? 0.44 : 0.76);
+  vec3 col = sky * 0.2 + city * light;
 
-  // Sun on the horizon with scanline cuts
-  vec2 sp = p - vec2(0.0, horizon + 0.17);
-  float r = length(sp);
-  float sun = smoothstep(0.205, 0.195, r);
-  float cuts = step(0.0, sin((sp.y + uTime * 0.02) * 120.0) + 0.6 + sp.y * 9.0);
-  vec3 sunCol = mix(uMagenta, vec3(1.0, 0.82, 0.3), smoothstep(-0.2, 0.2, sp.y));
-  col = mix(col, sunCol * (0.75 + 0.5 * uPulse), sun * cuts * (sp.y > -0.03 ? 1.0 : 0.0));
-  col += sunCol * 0.35 * exp(-r * 6.0) * (0.6 + 0.4 * uPulse);
-
-  // Perspective grid floor, one cell per beat
-  if (p.y < horizon) {
-    float depth = 0.32 / (horizon - p.y);
-    float gz = depth + uBeat;
-    float gx = p.x * depth * 1.6;
-    float dz = abs(fract(gz + 0.5) - 0.5);
-    float dx = abs(fract(gx + 0.5) - 0.5);
-    float lineZ = 1.0 - smoothstep(0.0, fwidth(gz) * 1.4, dz);
-    float lineX = 1.0 - smoothstep(0.0, fwidth(gx) * 1.4, dx);
-    float fade = exp(-depth * 0.12) * smoothstep(horizon, horizon - 0.02, p.y);
-    vec3 gridCol = mix(uMagenta, uCyan, smoothstep(-0.5, horizon, p.y));
-    float g = max(lineZ, lineX) * fade * (0.35 + 0.8 * uPulse + 0.5 * uEnergy);
-    col = uDeep * 0.6 + gridCol * g * 0.9;
-    // floor reflection of the sun
-    col += sunCol * 0.12 * exp(-abs(p.x) * 5.0) * fade;
+  // A simfile jacket colors the sky only during its own run.
+  if (!uMenu && uImageMix > 0.0) {
+    vec3 art = texture2D(uImage, cover(aspect / uImageAspect), 4.0).rgb;
+    col = mix(col, art * 0.32, lanes * smoothstep(0.4, 0.7, uv.y) * uImageMix);
   }
 
-  // Horizon glow line
-  col += mix(uMagenta, uCyan, 0.5) * exp(-abs(p.y - horizon) * 60.0) * (0.5 + uPulse * 0.8);
+  if (!uStill) {
+    // Light up windows and their reflections, leaving the darks alone.
+    float glow = smoothstep(0.12, 0.82, max(city.r, city.b));
+    col += city * glow * light * (0.17 * uPulse + 0.2 * uEnergy);
+    if (abs(uv.y - 0.272) < 0.09) {
+      col += neon * equalizer(uv) * light * (0.58 + 0.52 * uEnergy);
+    }
+    // A pair of soft stage lights sweep the sky from the opposite shores.
+    float h = uv.y - 0.36;
+    if (h > 0.0) {
+      float x = abs(uv.x - 0.5) - 0.32;
+      float swing = 0.24 * sin(uTime * 0.48 + sign(p.x)) - 0.16;
+      float beam = abs(x - h * swing) / (0.007 + 0.064 * h);
+      col += neon * (1.0 - smoothstep(0.0, 1.0, beam)) * exp(-h * 6.0)
+             * (0.05 + 0.14 * uEnergy) * (uMenu ? 0.6 : lanes);
+    }
+    col += uFlashColor * uFlash * 0.075 * edge;
+  }
 
-
-  // Hit flash and danger vignette
-  col += uFlashColor * uFlash * 0.07;
-  float vig = smoothstep(0.35, 1.05, length(p * vec2(0.8, 1.2)));
-  col *= 1.0 - vig * 0.65;
-  col = mix(col, vec3(0.9, 0.05, 0.15), vig * uDanger * (0.55 + 0.45 * sin(uTime * 6.0)));
-
-  // Focus: a still, dark backdrop so only the playfield moves
-  vec3 calm = mix(uDeep * 0.55, uHorizon * 0.35, smoothstep(0.6, -0.4, p.y)) * (1.0 - vig * 0.5);
-  col = mix(col, calm, uFocus);
+  float danger = uDanger * edge * edge * (uStill ? 0.28 : 0.34 + 0.15 * sin(uTime * 6.0));
+  col = mix(col, vec3(0.9, 0.012, 0.058), danger);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -110,12 +111,15 @@ export class Background {
   readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly material: THREE.ShaderMaterial;
   private readonly placeholder: THREE.Texture;
+  private readonly reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   private flash = 0;
   private flashColor = new THREE.Color();
 
   constructor() {
     this.placeholder = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
     this.placeholder.needsUpdate = true;
+    const city = new THREE.TextureLoader().load(harbor);
+    city.colorSpace = THREE.SRGBColorSpace;
     this.material = new THREE.ShaderMaterial({
       vertexShader: vertex,
       fragmentShader: fragment,
@@ -134,15 +138,26 @@ export class Background {
         uHorizon: { value: new THREE.Color(THEME.bg.horizon) },
         uCyan: { value: new THREE.Color(THEME.accent.cyan) },
         uMagenta: { value: new THREE.Color(THEME.accent.magenta) },
+        uHarbor: { value: city },
         uImage: { value: this.placeholder },
         uImageMix: { value: 0 },
         uImageAspect: { value: 16 / 9 },
-        uFocus: { value: 0 },
+        uFocus: { value: false },
+        uMenu: { value: false },
+        uStill: { value: false },
       },
     });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
     quad.frustumCulled = false;
     this.scene.add(quad);
+  }
+
+  dispose(): void {
+    this.setImage(null);
+    this.placeholder.dispose();
+    (this.material.uniforms.uHarbor!.value as THREE.Texture).dispose();
+    this.material.dispose();
+    (this.scene.children[0] as THREE.Mesh).geometry.dispose();
   }
 
   private imageToken = 0;
@@ -177,7 +192,7 @@ export class Background {
   }
 
   setFocus(on: boolean): void {
-    this.material.uniforms.uFocus!.value = on ? 1 : 0;
+    this.material.uniforms.uFocus!.value = on;
   }
 
   hit(color: THREE.ColorRepresentation, amount = 1): void {
@@ -185,9 +200,11 @@ export class Background {
     this.flashColor.set(color);
   }
 
-  update(p: { width: number; height: number; time: number; beat: number; energy: number; danger: number; dt: number }): void {
+  update(p: { width: number; height: number; time: number; beat: number; energy: number; danger: number; dt: number; menu?: boolean }): void {
     const u = this.material.uniforms;
     const frac = p.beat - Math.floor(p.beat);
+    u.uMenu!.value = p.menu ?? false;
+    u.uStill!.value = this.reducedMotion?.matches ?? false;
     u.uRes!.value.set(p.width, p.height);
     u.uTime!.value = p.time;
     u.uBeat!.value = p.beat;

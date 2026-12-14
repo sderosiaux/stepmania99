@@ -8,6 +8,8 @@ const audio = vi.hoisted(() => ({
   stopMenuMusic: vi.fn(),
   setVolumes: vi.fn(),
   loadSfx: vi.fn(async () => {}),
+  loadMusic: vi.fn(),
+  songDurationMs: 10000,
   setSong: vi.fn(),
   play: vi.fn(),
   sync: vi.fn(),
@@ -41,11 +43,11 @@ describe('GameController section and play options', () => {
   let hud: Record<'show' | 'showPause' | 'update' | 'holdResult', ReturnType<typeof vi.fn>>;
   let game: GameController;
 
-  const start = async (notes: Note[], opts: Partial<GameOptions> = {}, settings: Partial<Settings> = {}) => {
+  const start = async (notes: Note[], opts: Partial<GameOptions> = {}, settings: Partial<Settings> = {}, track: Partial<Song> = {}) => {
     const stage = fake<Stage>({ laneScreenSpan: () => [0.3, 0.7], receptorScreenY: () => 0.2, size: { width: 800, height: 600 } });
     game = new GameController(stage, fake<Hud>(hud), { ...DEFAULT_SETTINGS, ...settings });
     const chart = chartOf(notes);
-    await game.start(song(chart), chart, { autoplay: false, multiplayer: false, ...opts });
+    await game.start({ ...song(chart), ...track }, chart, { autoplay: false, multiplayer: false, ...opts });
     return game as unknown as { notes: readonly Note[] };
   };
   const frame = (songMs: number) => {
@@ -71,6 +73,32 @@ describe('GameController section and play options', () => {
 
   const notes = [tap(0, 1000, 0), tap(1, 5000, 1), tap(2, 6000, 2), tap(3, 9000, 3)];
   const review = { from: 4000, to: 7000, review: true };
+
+  it('flags missing music alongside the gameplay badge and keeps the silent clock running', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    audio.loadMusic.mockRejectedValueOnce(new Error('decode failed'));
+    try {
+      await start(notes, { autoplay: true }, {}, { basePath: '/songs', musicFile: 'track.ogg', silent: false });
+      expect(audio.loadMusic).toHaveBeenCalledWith('/songs/track.ogg');
+      expect(audio.setSong).toHaveBeenCalledWith(null, 1);
+      expect(game.isPlaying).toBe(true);
+      expect(hud.show.mock.calls[0]![2]).toBe('AUTOPLAY · MUSIC UNAVAILABLE');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('shows no warning for a silent drill or a successfully decoded song', async () => {
+    await start(notes);
+    expect(audio.loadMusic).not.toHaveBeenCalled();
+    expect(hud.show.mock.calls[0]![2]).toBe('');
+    game.stop();
+    const buffer = { duration: 10 };
+    audio.loadMusic.mockResolvedValueOnce(buffer);
+    await start(notes, {}, {}, { basePath: '/songs', musicFile: 'track.ogg', silent: false });
+    expect(audio.setSong).toHaveBeenLastCalledWith(buffer, 1);
+    expect(hud.show.mock.calls[1]![2]).toBe('');
+  });
 
   it.each([[5000, 6000], [4300, 5300]])('review keeps the same rests and progress with notes at %i and %i', async (first, last) => {
     await start([tap(0, first, 1), tap(1, last, 2)], { practice: review, rate: 1.25 });

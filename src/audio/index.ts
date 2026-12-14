@@ -42,6 +42,7 @@ interface Cue {
 
 /** Menu loop: title, song select (until a preview takes over) and results */
 const MENU_MUSIC = 'music-menu';
+const TITLE_SAMPLES = new Set([MENU_MUSIC, 'ui-title', 'vo-welcome', 'ui-select']);
 
 const SCHEDULE_MARGIN_S = 0.03;
 /**
@@ -83,6 +84,8 @@ export class AudioEngine {
   private title: Cue | null = null;
   private menuTrack: { buffer: AudioBuffer; bpm: number; loopStart: number; loopEnd: number; beatOffset: number } | null = null;
   private menu: { source: AudioBufferSourceNode; gain: GainNode; startCtx: number } | null = null;
+  private manifest: Promise<SfxManifest> | null = null;
+  private titleLoading: Promise<void> | null = null;
   private sfxLoading: Promise<void> | null = null;
 
   // Song timeline
@@ -99,8 +102,8 @@ export class AudioEngine {
   private preview: { source: AudioBufferSourceNode; gain: GainNode; url: string; startCtx: number; start: number; end: number } | null = null;
   private previewToken = 0;
 
-  /** Create/resume the context. Call from a user gesture at least once. */
-  async unlock(): Promise<void> {
+  /** Decoding is allowed even when playback must wait for a user gesture. */
+  private prepareContext(): AudioContext {
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
       this.clock = new OutputClock(this.ctx);
@@ -115,7 +118,13 @@ export class AudioEngine {
       master.connect(this.ctx.destination);
       this.buses = { master, music, duck, sfx, voice };
     }
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    return this.ctx;
+  }
+
+  /** Call resume synchronously from the gesture, before waiting on any downloads. */
+  async unlock(): Promise<void> {
+    const ctx = this.prepareContext();
+    if (ctx.state !== 'running') await ctx.resume();
   }
 
   get context(): AudioContext {
@@ -159,44 +168,50 @@ export class AudioEngine {
     return p;
   }
 
+  /** The poster can play the theme without waiting for every combo and grade. */
+  loadTitle(): Promise<void> {
+    return this.titleLoading ??= this.loadBank(true);
+  }
+
   loadSfx(): Promise<void> {
-    if (!this.sfxLoading) {
-      this.sfxLoading = (async () => {
-        await this.unlock();
-        const res = await fetch(`${BASE}sfx/manifest.json`);
-        if (!res.ok) {
-          console.warn('No SFX manifest — playing without sound effects');
-          return;
+    return this.sfxLoading ??= Promise.all([this.loadTitle(), this.loadBank(false)]).then(() => {});
+  }
+
+  private async loadBank(title: boolean): Promise<void> {
+    const ctx = this.prepareContext();
+    this.manifest ??= fetch(`${BASE}sfx/manifest.json`).then(async (res): Promise<SfxManifest> => {
+      if (!res.ok) throw new Error(`SFX manifest: ${res.status}`);
+      return res.json();
+    }).catch((error) => {
+      console.warn('Sound bank unavailable', error);
+      return { assets: {} };
+    });
+    const { assets } = await this.manifest;
+    const entries = Object.entries(assets).filter(([id]) => TITLE_SAMPLES.has(id) === title);
+    await Promise.all(entries.map(async ([id, a]) => {
+      try {
+        const r = await fetch(`${BASE}sfx/${a.file}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const buffer = await ctx.decodeAudioData(await r.arrayBuffer());
+        if (a.kind === 'music') {
+          if (id === MENU_MUSIC) {
+            this.menuTrack = {
+              buffer,
+              bpm: a.bpm ?? 120,
+              loopStart: (a.loopStartMs ?? 0) / 1000,
+              loopEnd: (a.loopEndMs ?? buffer.duration * 1000) / 1000,
+              beatOffset: (a.beatOffsetMs ?? 0) / 1000,
+            };
+          }
+        } else {
+          const onset = onsetSeconds(buffer);
+          const speech = Math.max(0, buffer.duration - onset - (a.tailMs ?? 0) / 1000);
+          this.sfx.set(id, { buffer, kind: a.kind, onset, speech });
         }
-        const manifest = (await res.json()) as SfxManifest;
-        await Promise.all(
-          Object.entries(manifest.assets).map(async ([id, a]) => {
-            try {
-              const r = await fetch(`${BASE}sfx/${a.file}`);
-              const buffer = await this.context.decodeAudioData(await r.arrayBuffer());
-              if (a.kind === 'music') {
-                if (id === MENU_MUSIC) {
-                  this.menuTrack = {
-                    buffer,
-                    bpm: a.bpm ?? 120,
-                    loopStart: (a.loopStartMs ?? 0) / 1000,
-                    loopEnd: (a.loopEndMs ?? buffer.duration * 1000) / 1000,
-                    beatOffset: (a.beatOffsetMs ?? 0) / 1000,
-                  };
-                }
-              } else {
-                const onset = onsetSeconds(buffer);
-                const speech = Math.max(0, buffer.duration - onset - (a.tailMs ?? 0) / 1000);
-                this.sfx.set(id, { buffer, kind: a.kind, onset, speech });
-              }
-            } catch (e) {
-              console.warn(`SFX ${id} failed to load`, e);
-            }
-          })
-        );
-      })();
-    }
-    return this.sfxLoading;
+      } catch (e) {
+        console.warn(`SFX ${id} failed to load`, e);
+      }
+    }));
   }
 
   // --------------------------------------------------------------------------
@@ -479,10 +494,11 @@ export class AudioEngine {
     this.play1('vo-welcome', { delay: 0.5, duck: true });
   }
 
-  playMenuMusic(fadeInMs = 1200): void {
+  playMenuMusic(fadeInMs = 1200): boolean {
     const ctx = this.ctx;
     const track = this.menuTrack;
-    if (!ctx || ctx.state !== 'running' || !track || this.menu || this.preview) return;
+    if (!ctx || ctx.state !== 'running' || !track || this.preview) return false;
+    if (this.menu) return true;
     const source = ctx.createBufferSource();
     source.buffer = track.buffer;
     source.loop = true;
@@ -496,6 +512,7 @@ export class AudioEngine {
     const startCtx = now + SCHEDULE_MARGIN_S;
     source.start(startCtx, track.loopStart);
     this.menu = { source, gain, startCtx };
+    return true;
   }
 
   stopMenuMusic(fadeMs = 400): void {
@@ -529,20 +546,28 @@ export class AudioEngine {
     return ((pos - t.beatOffset) * t.bpm) / 60;
   }
 
-  async playPreview(url: string, startSec: number, lengthSec: number): Promise<void> {
-    if (this.preview?.url === url) return;
-    this.stopPreview();
-    // After stopPreview(), which bumps the token itself: taking it before made every load look stale
+  /** The wheel moved. Ignore pending decodes without cutting the music under the next row. */
+  cancelPreviewLoad(): void {
+    this.previewToken++;
+  }
+
+  async playPreview(url: string, startSec: number, lengthSec: number): Promise<boolean> {
+    // Going A → B → A while B loads must invalidate B without restarting A.
     const token = ++this.previewToken;
+    if (this.preview?.url === url) return true;
     let buffer: AudioBuffer;
     try {
       buffer = await this.loadMusic(url);
     } catch {
-      return;
+      if (token !== this.previewToken || !this.menuTrack) return false;
+      this.stopPreview(500);
+      this.playMenuMusic(500);
+      return false;
     }
-    if (token !== this.previewToken || !this.ctx) return;
-    // Handover only once the preview can actually play: no silent gap while a long file decodes
-    // Scrolling straight away should still let the welcome finish.
+    if (token !== this.previewToken || !this.ctx) return false;
+    // Crossfade from either the menu or the previous preview only once the
+    // new buffer is ready. Scrolling should still let the welcome finish.
+    this.stopPreview(500);
     this.fadeMenu(500);
     const ctx = this.ctx;
     const start = Math.min(Math.max(0, startSec), Math.max(0, buffer.duration - 1));
@@ -559,6 +584,7 @@ export class AudioEngine {
     const startCtx = ctx.currentTime + SCHEDULE_MARGIN_S;
     source.start(startCtx, start);
     this.preview = { source, gain, url, startCtx, start, end };
+    return true;
   }
 
   /** Position (ms, audio-file timeline) of the preview heard at `perfMs`, or null */
@@ -572,7 +598,7 @@ export class AudioEngine {
   }
 
   stopPreview(fadeMs = 250): void {
-    this.previewToken++;
+    this.cancelPreviewLoad();
     const p = this.preview;
     if (!p || !this.ctx) return;
     this.preview = null;

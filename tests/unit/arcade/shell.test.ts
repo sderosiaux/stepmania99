@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), stopPreview: vi.fn() } }));
+vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), stopPreview: vi.fn(), playMenuMusic: vi.fn() } }));
 
+import { audio } from '../../../src/audio';
 import { ArcadeScreen } from '../../../src/arcade/shell';
 import { ARCADE_GAMES } from '../../../src/arcade/registry';
 import { ARCADE_GAME_IDS, type ArcadeContext, type ArcadeGameDef, type ArcadeGameId } from '../../../src/arcade/types';
@@ -51,6 +52,7 @@ describe('arcade shell', () => {
   const selected = () => tiles().findIndex((t) => t.classList.contains('on'));
 
   beforeEach(() => {
+    vi.clearAllMocks();
     parent = document.createElement('div');
     document.body.appendChild(parent);
     onExit = vi.fn();
@@ -74,6 +76,8 @@ describe('arcade shell', () => {
 
   it('shows eight tiles with their status, New when never played', () => {
     shell.show();
+    expect(audio.stopPreview).toHaveBeenCalledOnce();
+    expect(audio.playMenuMusic).toHaveBeenCalledOnce();
     expect(tiles().map((t) => t.dataset.id)).toEqual([...ARCADE_GAME_IDS]);
     expect(tiles()[2]!.querySelector('.arc-tile-status')!.textContent).toBe('Best 12');
     expect(tiles()[0]!.querySelector('.arc-tile-status')!.textContent).toBe('New');
@@ -100,6 +104,7 @@ describe('arcade shell', () => {
     shell.show();
     key('ArrowRight');
     key('Enter');
+    expect(audio.playMenuMusic).toHaveBeenCalledOnce();
     const vision = games[1]!;
     expect(vision.calls.open).toBe(1);
     expect(shell.ownsStage).toBe(true);
@@ -111,6 +116,7 @@ describe('arcade shell', () => {
     key('Escape');
     expect(onExit).not.toHaveBeenCalled();
     vision.calls.ctx!.exit();
+    expect(audio.playMenuMusic).toHaveBeenCalledTimes(2);
     expect(vision.calls.close).toBe(1);
     expect(shell.ownsStage).toBe(false);
     expect(parent.querySelector('.arc-game')).toBeNull();
@@ -142,6 +148,7 @@ describe('arcade shell', () => {
     shell.show('words');
     expect(games[7]!.calls.open).toBe(1);
     shell.hide();
+    expect(audio.playMenuMusic).not.toHaveBeenCalled();
     expect(games[7]!.calls.close).toBe(1);
     expect(shell.ownsStage).toBe(false);
   });

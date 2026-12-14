@@ -8,10 +8,17 @@
 
 .arc-mosaic {
   position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto; justify-items: center;
-  padding: 5vh 4vw 3vh; gap: 3vh; animation: fadein 0.3s;
+  padding: 5vh 4vw 3vh; gap: 3vh; overflow-y: auto; animation: fadein 0.3s;
 }
 .arc-head { text-align: center; display: grid; gap: 0.4rem; }
 .arc-head h1 { font: 900 clamp(2rem, 4vw, 3rem) var(--font-display); letter-spacing: 0.3em; text-transform: uppercase; text-shadow: 0 0 24px var(--accent-magenta); }
+body:not(.night) .arc-head h1 {
+  transform: skewX(-10deg); letter-spacing: .12em;
+  background: var(--chrome); background-clip: text; color: transparent; text-shadow: none; filter: var(--score-edge);
+}
+body:not(.night) .arc-mosaic { --text-secondary: #d6d6f2; --text-muted: #aaa6d7; }
+body:not(.night) .arc-tile { background: linear-gradient(128deg, #100d36ed, #060522ef); }
+body:not(.night) .arc-tile.on { border-color: var(--lemon); box-shadow: inset 4px 0 var(--lemon), 0 0 18px -7px var(--lemon); }
 .arc-head p { color: var(--text-secondary); letter-spacing: 0.2em; text-transform: uppercase; font-size: 0.8rem; }
 
 .arc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.2rem; width: min(1280px, 94vw); align-self: center; }
@@ -89,5 +96,10 @@
 
 @media (max-width: 720px) {
   .arc-card { grid-template-columns: 1fr; }
-  .arc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .arc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .48rem; }
+  .arc-tile { padding: .7rem; grid-template-rows: 2.5rem auto auto 1fr; min-height: 0; }
+  .arc-glyph { font-size: 1.4rem; }
+  .arc-tile-name { font-size: .88rem; }
+  .arc-tile-line { font-size: .76rem; }
+  .arc-foot { font-size: .75rem; gap: .8rem; }
 }

@@ -171,7 +171,7 @@ export class Stage {
   renderMenu(p: { time: number; beat: number; dt: number; energy?: number }): void {
     this.playfield.group.visible = false;
     this.overlay.visible = false;
-    this.background.update({ width: this.width, height: this.height, time: p.time, beat: p.beat, energy: p.energy ?? 0.25, danger: 0, dt: p.dt });
+    this.background.update({ menu: true, width: this.width, height: this.height, time: p.time, beat: p.beat, energy: p.energy ?? 0.25, danger: 0, dt: p.dt });
     this.render(p.dt);
     this.playfield.group.visible = true;
     this.overlay.visible = true;
@@ -190,6 +190,7 @@ export class Stage {
   }
 
   dispose(): void {
+    this.background.dispose();
     this.playfield.dispose();
     this.composer.dispose();
     this.renderer.dispose();

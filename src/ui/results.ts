@@ -97,7 +97,7 @@ export class ResultsScreen {
         </header>
         <section class="res-main">
           <div class="res-grade-wrap">
-            <div class="res-grade" data-grade="${r.grade}" data-text="${r.grade}">${r.grade}</div>
+            <div class="res-grade" data-grade="${r.grade}"><span>${r.grade}</span></div>
             <div class="res-fc">${fcLabel}</div>
             <div class="res-record ${newRecord ? '' : 'hidden'}">NEW RECORD</div>
           </div>
@@ -152,7 +152,7 @@ export class ResultsScreen {
         <footer class="res-actions">
           <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>F</kbd> <span class="fav-star"></span> Favorite</button>
           ${multiplayer ? '' : '<button class="btn" data-act="retry"><kbd>R</kbd> Retry</button>'}
-          <button class="btn btn-primary" data-act="continue"><kbd>Enter</kbd> Continue</button>
+          <button class="btn btn-play" data-act="continue"><kbd>Enter</kbd> Continue</button>
         </footer>
       </div>`;
     this.root.classList.remove('hidden');
@@ -231,11 +231,18 @@ export class ResultsScreen {
   /** Staged reveal, mirrored by sound */
   private stage(r: ResultsData, newRecord: boolean): void {
     const q = (s: string) => this.root.querySelector(s) as HTMLElement;
+    // CSS motion preferences don't reach Web Animations. Keep the cue order
+    // but let each mark appear in place without the zoom, flash or shake.
+    const still = document.body.classList.contains('night') || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const reveal = (el: HTMLElement, frames: Keyframe[], options: KeyframeAnimationOptions) => {
+      if (still) el.style.opacity = '1';
+      else el.animate(frames, { ...options, fill: 'forwards' });
+    };
     audio.play1('whoosh');
     this.root.querySelectorAll<HTMLElement>('.res-judgments li').forEach((li, i) => {
       li.style.opacity = '0';
       this.at(250 + i * 90, () => {
-        li.animate([{ transform: 'translateX(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.9,.2,1)', fill: 'forwards' });
+        reveal(li, [{ transform: 'translateX(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.9,.2,1)' });
         audio.play1('score-tick', { gain: 0.5, rate: 1 + i * 0.06 });
       });
     });
@@ -268,16 +275,17 @@ export class ResultsScreen {
     const grade = q('.res-grade');
     grade.style.opacity = '0';
     this.at(gradeAt, () => {
-      grade.animate(
+      reveal(
+        grade,
         [
           { transform: 'scale(3.2) rotate(-8deg)', opacity: 0, filter: 'blur(12px) brightness(3)' },
           { transform: 'scale(0.92) rotate(0deg)', opacity: 1, filter: 'blur(0) brightness(1.6)', offset: 0.55 },
           { transform: 'scale(1)', opacity: 1, filter: 'blur(0) brightness(1)' },
         ],
-        { duration: 520, easing: 'cubic-bezier(.3,1.4,.4,1)', fill: 'forwards' }
+        { duration: 520, easing: 'cubic-bezier(.3,1.4,.4,1)' }
       );
       audio.play1('grade-slam');
-      this.root.animate([{ transform: 'translate(6px,-4px)' }, { transform: 'translate(-5px,3px)' }, { transform: 'none' }], { duration: 220, delay: 280 });
+      if (!still) this.root.animate([{ transform: 'translate(6px,-4px)' }, { transform: 'translate(-5px,3px)' }, { transform: 'none' }], { duration: 220, delay: 280 });
     });
     if (vo) this.at(voiceAt, () => audio.play1(vo));
 
@@ -285,7 +293,7 @@ export class ResultsScreen {
     fc.style.opacity = '0';
     if (r.isFullCombo) {
       this.at(countStart + countMs + 1000, () => {
-        fc.animate([{ transform: 'scaleX(0)', opacity: 0 }, { transform: 'scaleX(1)', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.9,.2,1)', fill: 'forwards' });
+        reveal(fc, [{ transform: 'scaleX(0)', opacity: 0 }, { transform: 'scaleX(1)', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.9,.2,1)' });
         audio.play1('milestone');
       });
     }
@@ -295,7 +303,7 @@ export class ResultsScreen {
       const revealAt = countStart + countMs + (r.isFullCombo ? 2400 : 1500);
       const afterGrade = vo ? voiceAt + audio.speechMs(vo) + 160 : 0;
       this.at(Math.max(revealAt, afterGrade), () => {
-        rec.animate([{ transform: 'translateY(16px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, fill: 'forwards' });
+        reveal(rec, [{ transform: 'translateY(16px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300 });
         audio.play1('vo-new-record');
       });
     }

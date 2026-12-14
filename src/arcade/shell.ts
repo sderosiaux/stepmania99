@@ -85,6 +85,8 @@ export class ArcadeScreen {
   }
 
   private showMosaic(): void {
+    // A preview or a game may have taken over the menu loop.
+    audio.playMenuMusic(600);
     this.mosaic.classList.remove('hidden');
     const grid = this.mosaic.querySelector('.arc-grid') as HTMLElement;
     grid.innerHTML = this.games
