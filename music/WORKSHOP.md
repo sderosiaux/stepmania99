@@ -10,6 +10,12 @@ The five entries in [`RELEASES`](render.py) correspond to [Astra Originals](../p
 - **What Remains** ships V2. Its continuous synth and orchestral approach informed *Night Crossing* V2. Changes to [instrument.py](engine/instrument.py), [reeds.cpp](engine/reeds.cpp) or [the string library](engine/strings/) deserve a check on both songs.
 - **Sunshower** ships the Resonance Mix. Preserve the alignment of the piano and cello interlude. [solo_score.py](sunshower/solo_score.py) carries both music and gestures. **Pocket Change** is a short test of swing and live articulations. **Slipstream** is the quickest full render without Apple samples.
 
+## Menu theme
+
+*Night Shift* is the approved menu theme. The 32 bars in `v1.1.0` felt repetitive. The new cut opens with the bass riff, drops to keys at 0:32, brings back the drums at 0:48 and moves the filtered intro to 1:20 so its pickup leads back to the riff at 1:36.
+
+The Lyria take played at 126 BPM. Two extended breaks were cut by hand before stretching to 120 BPM and tuning C4 to 256 Hz for the welcome sting. The edited WAV stays in the local SFX cache. A fresh generation will produce a different arrangement. The decoded MP3 has 48 bars, 100 ms of padding on each side and its first beat at 128 ms. Check the beat in each section as well as the seam when changing takes.
+
 ## What the player responded to
 
 | Feedback | Musical decision to try | Listen or play here |

@@ -2,6 +2,7 @@
 // Usage: ELEVENLABS_API_KEY=... GEMINI_API_KEY=... node scripts/generate-sfx.mjs [--force] [--only id1,id2] [--reprocess]
 
 import { effects, mixCrowd, renderEffect, renderVoice } from './sound-design.mjs';
+import { beatPeriod, beatPhase, parabolic } from './music-grid.mjs';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -100,11 +101,20 @@ const ASSETS = [
   voice('failed', 1890, 380, 'Stage failed. Shake it off!',
     'Drop the volume and soften the voice. Regretful low register at first, then bounce back to encourage the player, like a coach. Quick and warm.'),
 
-  // Music. Lyria has no tempo parameter, so the real tempo is measured and the loop is varispeeded to `bpm`.
-  // The prompt asks for ~84 s so a 32-bar loop fits after MUSIC_SKIP_SEC and before the generation's ending.
-  { id: 'music-menu', kind: 'music', bpm: 120, bars: 32,
-    prompt: `Instrumental synthwave retro arcade menu music, 120 BPM, 4/4, constant tempo. Driving but not busy: warm analog pads, punchy drums with four-on-the-floor kick, pulsing synth bass, arpeggiated synth lead. Instrumental only, no vocals.
-[0:00 - 1:24] One continuous groove at full steady energy from the first second to the last. No intro build, no breakdown, no stops or silent breaks, no drop, no outro, no fade in, no fade out, no ending.` },
+  // Music. Render a full cycle between two statements of the main riff.
+  { id: 'music-menu', kind: 'music', bpm: 120, bars: 48,
+    prompt: `Original instrumental track, a punchy French electro-funk dance record played by a psychedelic disco band. Exactly 120 BPM, 4/4 on a steady dance grid all the way. Pure instrumental, no singing, no words or vocal chops. Real musicianship and a huge polished analog sound. Midnight on a seaside city rooftop, playful, effortlessly cool, a little dangerous, golden and bittersweet.
+
+The lead instrument is the BASS. A filthy syncopated, palm-muted picked funk bass with popping octave jumps, slides and sixteenth-note ghost notes. Its catchy two-bar riff answers short syncopated stabs from a snarling distorted analog synth through a cranked guitar amp. Funky live drums compressed to tape over a tight four-on-the-floor kick, punchy dry snare, handclaps, open hats on the offbeat, swinging shakers and short real tom fills. Wide phased rhythm guitar on the upbeats, warm detuned Rhodes minor ninth and major seventh chords, fluttering string machine, a dreamy falsetto-like high synth with pitch bends. Pumping sidechain, tactile and clean low end, brilliant stereo detail, gritty but very danceable. Leave pockets of space in the center for an arcade announcer. No stock synthwave arpeggios, no generic EDM risers or drops.
+
+[0:00 - 0:16] Start right on the irresistible signature bass riff with drums, dirty synth answer and choppy guitar. Establish the hook immediately.
+[0:16 - 0:32] A: repeat the infectious groove with bold stop-start distorted synth chords, bass and guitar trading licks. Four bars of question and four bars of answer.
+[0:32 - 0:48] B: lift into a euphoric, memorable high melodic refrain with lush shimmering string harmonies and a shimmering guitar counterline.
+[0:48 - 1:04] C: duck into psychedelic half-lit disco, liquid warm electric piano, phaser swirling, a playful bass solo over the steady kick, then a cascading live drum fill.
+[1:04 - 1:20] A': Slam back into the signature riff with tougher buzzing chords and new syncopated accents.
+[1:20 - 1:36] B': the high refrain returns harmonized in thirds, soaring guitar bends and orchestral disco flourishes.
+[1:36 - 1:52] D: strip back to bass, wah guitar and drums, build tension with a rising string line over a dominant chord to lead straight back to the groove.
+[1:52 - 2:08] Repeat A and sustain the pocket all the way through. Continuous, no pauses, no fade, no final chord.` },
 ];
 
 const loopMs = (asset) => (asset.bars * 4 * 60_000) / asset.bpm;
@@ -351,14 +361,6 @@ function spectralFeatures(samples, sr, hop = 128, size = 1024) {
   return { bands, nBands, flux, level, frames, hopSec: hop / sr, offsetSec: size / 2 / sr };
 }
 
-const interp = (arr, x) => {
-  const i = Math.floor(x);
-  return i < 0 || i + 1 >= arr.length ? 0 : arr[i] + (arr[i + 1] - arr[i]) * (x - i);
-};
-
-// Vertex of the parabola through (−1, a), (0, b), (1, c): sub-frame refinement of a discrete maximum.
-const parabolic = (a, b, c) => (a - 2 * b + c === 0 ? 0 : (0.5 * (a - c)) / (a - 2 * b + c));
-
 function pearson(x, y) {
   const n = x.length;
   let mx = 0;
@@ -397,25 +399,8 @@ function findLoop(feat, asset) {
   }
 
   const t0 = Math.round(MUSIC_SKIP_SEC / hopSec);
-  // Beat period from the flux autocorrelation, searched within 100–150 BPM.
-  const acf = (lag) => {
-    let s = 0;
-    for (let i = t0; i + lag < usableEnd; i++) s += flux[i] * flux[i + lag];
-    return s;
-  };
-  const lags = [];
-  for (let lag = Math.floor(0.4 / hopSec); lag <= Math.ceil(0.6 / hopSec); lag++) lags.push([lag, acf(lag)]);
-  const best = lags.reduce((a, b) => (b[1] > a[1] ? b : a));
-  const period = best[0] + parabolic(acf(best[0] - 1), best[1], acf(best[0] + 1));
-
-  // Beat phase: the grid offset that collects the most onset energy.
-  let phase = 0;
-  let phaseScore = -1;
-  for (let p = 0; p < period; p += 0.25) {
-    let s = 0;
-    for (let t = t0 + p; t < usableEnd; t += period) s += interp(flux, t);
-    if (s > phaseScore) [phase, phaseScore] = [p, s];
-  }
+  const period = beatPeriod(flux, t0, usableEnd, hopSec);
+  const phase = beatPhase(flux, t0, usableEnd, period);
   // Downbeat: chords change on bar lines, so pick the beat (mod 4) where the average spectrum of the
   // beat differs most from the previous beat. A four-on-the-floor kick carries no bar accent to use instead.
   const beatMean = (t) => {
@@ -540,7 +525,14 @@ function postProcessMusic(asset, rawPath, outPath) {
     gain -= overshoot + 0.1;
   }
   fs.rmSync(work, { force: true });
-  return { loop, lufs, target, gain, peak: peakDb(samples), checks: checkLoop(samples, pad, n) };
+  // Measure the final file on the exact playback grid. The cut and varispeed
+  // can move the attacks relative to the phase found on the full take.
+  const { flux, hopSec, offsetSec } = spectralFeatures(decode(outPath), outRate);
+  const period = 60 / asset.bpm / hopSec;
+  const start = (MUSIC_PAD_MS / 1000 - offsetSec) / hopSec;
+  const phase = beatPhase(flux, start, start + n / outRate / hopSec, period, period / 5);
+  const beatOffsetMs = MUSIC_PAD_MS + Math.round(phase * hopSec * 1000);
+  return { loop, beatOffsetMs, lufs, target, gain, peak: peakDb(samples), checks: checkLoop(samples, pad, n) };
 }
 
 // Seam diagnostics on the decoded MP3 (stereo interleaved): loop points must see identical audio,
@@ -597,6 +589,7 @@ async function main() {
   if (needsApi.some((a) => a.kind === 'sfx') && !process.env.ELEVENLABS_API_KEY) throw new Error('ELEVENLABS_API_KEY is not set');
   if (needsApi.some((a) => a.kind !== 'sfx') && !process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set');
 
+  const beatOffsets = new Map();
   for (const asset of targets) {
     const rawPath = rawFile(asset);
     const outPath = path.join(outDir, `${asset.id}.mp3`);
@@ -614,9 +607,10 @@ async function main() {
           fs.writeFileSync(rawPath, await generate(asset));
         }
       }
-      const { loop, lufs, gain, peak, checks } = result;
+      const { loop, lufs, gain, peak, checks, beatOffsetMs } = result;
+      beatOffsets.set(asset.id, beatOffsetMs);
       console.log(
-        `${asset.id}: ${durationMs(outPath)} ms, loop src ${loop.startSec.toFixed(3)}s +${loop.lengthSec.toFixed(4)}s ` +
+        `${asset.id}: ${durationMs(outPath)} ms, first beat ${beatOffsetMs} ms, loop src ${loop.startSec.toFixed(3)}s +${loop.lengthSec.toFixed(4)}s ` +
           `(measured ${loop.measuredBpm.toFixed(3)} BPM, grid ${loop.gridBpm.toFixed(2)}, seam match r=${loop.score.toFixed(3)}, ` +
           `spectral change by beat ${loop.changeByBeat.map((k) => k.toFixed(3)).join('/')}, usable until ${loop.usableEndSec.toFixed(1)}s), ` +
           `${lufs.toFixed(1)} LUFS → gain ${gain.toFixed(1)} dB, peak ${peak.toFixed(1)} dB\n  checks ${JSON.stringify(checks)}`,
@@ -638,8 +632,8 @@ async function main() {
       if (a.tailMs) entry.tailMs = a.tailMs;
       // Loop points are fixed by construction (periodic padding of MUSIC_PAD_MS around an exact loop).
       if (a.kind === 'music') Object.assign(entry, { bpm: a.bpm, loopStartMs: MUSIC_PAD_MS, loopEndMs: MUSIC_PAD_MS + loopMs(a) });
-      // Where the beat grid sits in the file is measured per generation (see report): keep the stored value
-      const beatOffsetMs = previousManifest?.assets?.[a.id]?.beatOffsetMs;
+      // Keep the existing beat only when rebuilding other cues.
+      const beatOffsetMs = beatOffsets.get(a.id) ?? previousManifest?.assets?.[a.id]?.beatOffsetMs;
       if (a.kind === 'music' && beatOffsetMs !== undefined) entry.beatOffsetMs = beatOffsetMs;
       return [a.id, entry];
     }),

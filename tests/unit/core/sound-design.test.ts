@@ -1,12 +1,43 @@
 // @vitest-environment node
 import { readFileSync, statSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { beatPeriod, beatPhase } from '../../../scripts/music-grid.mjs';
 import { effects, mixCrowd, renderEffect, renderVoice } from '../../../scripts/sound-design.mjs';
 
 // Exercise the offline mix and the shipped bank without an API key or an audio decoder.
-const assets: Record<string, { file: string; kind: string; durationMs: number }> =
-  JSON.parse(readFileSync('public/sfx/manifest.json', 'utf8')).assets;
+const bank = JSON.parse(readFileSync('public/sfx/manifest.json', 'utf8'));
+const assets: Record<string, { file: string; kind: string; durationMs: number }> = bank.assets;
 const frames = (ms: number) => Math.round(ms * 44100 / 1000);
+
+it('keeps the menu grid in time through 48 bars with a slightly early backbeat', () => {
+  const hopSec = 128 / 48000;
+  const beat = 60 / 126 / hopSec;
+  const flux = new Float32Array(Math.ceil(192 * beat));
+  for (let i = 0; i < 192; i++) {
+    flux[Math.round(10 + i * beat - (i % 2))] = 1;
+  }
+  const period = beatPeriod(flux, 0, flux.length, hopSec);
+  expect(Math.abs(period - beat) * 192 * hopSec).toBeLessThan(0.005);
+});
+
+it('finds the first beat of a new take even when the offbeat is louder', () => {
+  const flux = new Float32Array(8000);
+  for (let i = 0; i < flux.length; i += 500) {
+    flux[i + 28] = 1;
+    flux[i + 278] = 2;
+  }
+  expect(beatPhase(flux, 0, flux.length, 500, 100)).toBe(28);
+});
+
+it('ships the full Night Shift loop with decoder padding outside the beat grid', () => {
+  const { bpm, loopStartMs, loopEndMs, durationMs, beatOffsetMs } = bank.assets['music-menu'];
+  expect(bpm).toBe(120);
+  expect(loopEndMs - loopStartMs).toBe(48 * 4 * 60000 / bpm);
+  expect(loopStartMs).toBe(100);
+  expect(durationMs - loopEndMs).toBe(loopStartMs);
+  expect(beatOffsetMs - loopStartMs).toBeGreaterThan(0);
+  expect(beatOffsetMs - loopStartMs).toBeLessThan(50);
+});
 
 it.each(['ui-move', 'ui-change', 'ui-select', 'ui-back', 'ui-start', 'ui-title', 'score-tick'] as const)(
   '%s responds to input within 5 ms and leaves headroom',
