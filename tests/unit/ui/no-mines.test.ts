@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // No mines: X from song select or the options panel, saved with the settings.
 // A comfort option: runs with it (or No hands) on still set records.
 
-vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn() } }));
+vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), stopVoice: vi.fn() } }));
 vi.mock('../../../src/ui/chart-stats', () => ({ chartStats: () => ({ startMs: 0, endMs: 1000, density: [] }) }));
 vi.mock('../../../src/ui/dom', async (real) => {
   const noop: object = new Proxy(() => noop, { get: () => noop, apply: () => noop });

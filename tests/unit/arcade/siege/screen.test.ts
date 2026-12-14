@@ -31,6 +31,7 @@ vi.mock('../../../../src/audio', () => ({
     fadeOut: vi.fn(),
     tapeStop: vi.fn(),
     scheduleAt: vi.fn(),
+    scheduleCountdown: vi.fn(),
     scheduledSongTimeMs: vi.fn(() => 0),
     songTimeAt: (perf: number) => clock.paused ?? perf - clock.origin,
     songDurationMs: 0,

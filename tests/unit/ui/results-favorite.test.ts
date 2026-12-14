@@ -1,15 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // F on the results screen: the song just played turned out worth finding again.
-// Only the buttons and the keys are looked at: the canvases draw into nothing.
+// Exercise the controls and timed sound cues. The canvases draw into nothing.
 
-vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn() } }));
+vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), speechMs: vi.fn(() => 1400), stopVoice: vi.fn() } }));
 vi.mock('../../../src/ui/chart-stats', () => ({ chartStats: () => ({ startMs: 0, endMs: 1000, density: [] }) }));
 vi.mock('../../../src/ui/dom', async (real) => {
   const noop: object = new Proxy(() => noop, { get: () => noop, apply: () => noop });
   return { ...(await real<typeof import('../../../src/ui/dom')>()), fitCanvas: () => ({ ctx: noop, w: 100, h: 50 }) };
 });
 
+import { audio } from '../../../src/audio';
 import { ResultsScreen } from '../../../src/ui/results';
 import type { ResultsData } from '../../../src/types';
 
@@ -44,15 +45,46 @@ const marked = () => JSON.parse(localStorage.getItem('sm99.favorites.v1') ?? '[]
 const pressed = () => document.querySelector('[data-act="fav"]')!.getAttribute('aria-pressed');
 const key = (code: string, init: KeyboardEventInit = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { code, ...init }));
 
-describe('results: F marks the song a favorite', () => {
+describe('results', () => {
   let screen: ResultsScreen;
   const cb = { onContinue: vi.fn(), onRetry: vi.fn(), onApplyOffset: vi.fn() };
 
   beforeEach(() => {
     localStorage.clear();
     document.body.innerHTML = '';
-    screen?.hide();
     screen = new ResultsScreen(document.body, cb);
+  });
+
+  afterEach(() => {
+    screen.hide();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function stage(failed: boolean) {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    screen.show({ ...run, failed }, !failed, false);
+    document.body.querySelectorAll<HTMLElement>('*').forEach((el) => { el.animate = vi.fn(); });
+  }
+
+  it('waits for the spoken grade before the record and stops the announcer on exit', () => {
+    stage(false);
+    vi.advanceTimersByTime(3200);
+    expect(audio.play1).toHaveBeenCalledWith('vo-grade-a');
+    expect(audio.play1).not.toHaveBeenCalledWith('vo-new-record');
+    vi.advanceTimersByTime(600);
+    expect(audio.play1).toHaveBeenCalledWith('vo-new-record');
+    key('Enter');
+    expect(audio.stopVoice).toHaveBeenCalledOnce();
+  });
+
+  it('does not repeat the failure call over the grade', () => {
+    stage(true);
+    vi.advanceTimersByTime(4000);
+    expect(audio.play1).toHaveBeenCalledWith('grade-slam');
+    expect(vi.mocked(audio.play1).mock.calls.some(([id]) => id.startsWith('vo-'))).toBe(false);
   });
 
   it('F marks, F again unmarks; the button follows and the screen stays', () => {

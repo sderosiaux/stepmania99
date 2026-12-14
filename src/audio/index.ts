@@ -14,16 +14,30 @@ const LANE_TONE_HZ = [261.63, 329.63, 392.0, 493.88];
 // ============================================================================
 
 export type SfxId =
-  | 'ui-move' | 'ui-change' | 'ui-select' | 'ui-back' | 'ui-start'
-  | 'assist-clap' | 'mine-explode' | 'combo-break' | 'milestone' | 'fail' | 'clear-fanfare'
+  | 'ui-move' | 'ui-change' | 'ui-select' | 'ui-back' | 'ui-start' | 'ui-title'
+  | 'assist-clap' | 'go-sweep' | 'mine-explode' | 'combo-break' | 'milestone' | 'fail' | 'clear-fanfare'
   | 'grade-slam' | 'score-tick' | 'whoosh' | 'eliminated'
   | 'vo-ready' | 'vo-go' | 'vo-full-combo' | 'vo-perfect-full-combo' | 'vo-marvelous-full-combo'
   | 'vo-cleared' | 'vo-failed' | 'vo-new-record' | 'vo-combo-100' | 'vo-combo-200' | 'vo-combo-500'
+  | 'vo-combo-100-alt' | 'vo-combo-200-alt' | 'vo-combo-500-alt'
   | 'vo-grade-aaaa' | 'vo-grade-aaa' | 'vo-grade-aa' | 'vo-grade-a' | 'vo-grade-b' | 'vo-grade-c' | 'vo-grade-d'
   | 'vo-welcome';
 
 interface SfxManifest {
-  assets: Record<string, { file: string; kind: 'sfx' | 'voice' | 'music'; bpm?: number; loopStartMs?: number; loopEndMs?: number; beatOffsetMs?: number }>;
+  assets: Record<string, { file: string; kind: 'sfx' | 'voice' | 'music'; tailMs?: number; bpm?: number; loopStartMs?: number; loopEndMs?: number; beatOffsetMs?: number }>;
+}
+
+interface Sample {
+  buffer: AudioBuffer;
+  kind: 'sfx' | 'voice';
+  onset: number;
+  /** Seconds of speech before the reverb tail */
+  speech: number;
+}
+
+interface Cue {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
 }
 
 /** Menu loop: title, song select (until a preview takes over) and results */
@@ -37,7 +51,7 @@ const SCHEDULE_MARGIN_S = 0.03;
 const MUSIC_CACHE_SIZE = 4;
 /** -40 dBFS: first sample louder than this is the attack */
 const ONSET_THRESHOLD = 0.01;
-/** Only codec padding is skipped; longer quiet intros (the ui-start riser) are content */
+/** Only codec padding is skipped; longer quiet intros are content */
 const MAX_PADDING_S = 0.03;
 
 /** Leading silence to skip (≤ 30 ms), whatever the decoder did with MP3 encoder delay */
@@ -63,7 +77,10 @@ export class AudioEngine {
   private buses: { master: GainNode; music: GainNode; duck: GainNode; sfx: GainNode; voice: GainNode } | null = null;
 
   private musicCache = new Map<string, Promise<AudioBuffer>>();
-  private sfx = new Map<string, { buffer: AudioBuffer; kind: 'sfx' | 'voice'; onset: number }>();
+  private sfx = new Map<string, Sample>();
+  private alternateNext = new Set<SfxId>();
+  private voice: (Cue & { id: SfxId }) | null = null;
+  private title: Cue | null = null;
   private menuTrack: { buffer: AudioBuffer; bpm: number; loopStart: number; loopEnd: number; beatOffset: number } | null = null;
   private menu: { source: AudioBufferSourceNode; gain: GainNode; startCtx: number } | null = null;
   private sfxLoading: Promise<void> | null = null;
@@ -115,6 +132,7 @@ export class AudioEngine {
     this.buses.music.gain.value = v.music;
     this.buses.sfx.gain.value = v.sfx;
     this.buses.voice.gain.value = v.voice;
+    if (v.voice === 0) this.stopVoice();
   }
 
   // --------------------------------------------------------------------------
@@ -167,7 +185,9 @@ export class AudioEngine {
                   };
                 }
               } else {
-                this.sfx.set(id, { buffer, kind: a.kind, onset: onsetSeconds(buffer) });
+                const onset = onsetSeconds(buffer);
+                const speech = Math.max(0, buffer.duration - onset - (a.tailMs ?? 0) / 1000);
+                this.sfx.set(id, { buffer, kind: a.kind, onset, speech });
               }
             } catch (e) {
               console.warn(`SFX ${id} failed to load`, e);
@@ -247,6 +267,7 @@ export class AudioEngine {
   }
 
   private stopSource(): void {
+    this.stopVoice();
     for (const s of this.scheduled) {
       try {
         s.stop();
@@ -299,6 +320,14 @@ export class AudioEngine {
     return this.song ? this.song.duration * 1000 : 0;
   }
 
+  /** The sweep runs at its native speed. Its impact is 300 real ms in,
+   * so scale the lead by the song rate to land on GO at every speed. */
+  scheduleCountdown(readyMs: number, goMs: number): void {
+    this.scheduleAt('vo-ready', readyMs);
+    this.scheduleAt('go-sweep', goMs - 300 * this.rate, 0.88);
+    this.scheduleAt('vo-go', goMs);
+  }
+
   /** Schedule a sample exactly at a song time (assist clap, announcer cue). Cancelled by pause/stop. */
   scheduleAt(id: SfxId, songMs: number, gain = 1): void {
     const ctx = this.ctx;
@@ -306,7 +335,7 @@ export class AudioEngine {
     if (!ctx || !entry || this.pausedAtMs !== null) return;
     const when = this.songStartCtx + songMs / 1000 / this.rate;
     if (when < ctx.currentTime) return;
-    const src = this.makeSource(entry, gain);
+    const { source: src } = this.makeSource(entry, gain);
     // Start at the measured attack: decoders disagree on MP3 encoder delay (~25 ms)
     src.start(when, entry.onset);
     this.scheduled.push(src);
@@ -319,14 +348,71 @@ export class AudioEngine {
   // One-shots
   // --------------------------------------------------------------------------
 
-  play1(id: SfxId, opts: { gain?: number; rate?: number; duck?: boolean } = {}): void {
+  /** Speech only. The next line can start while the room is still ringing. */
+  speechMs(id: SfxId): number {
+    return (this.sfx.get(id)?.speech ?? 0) * 1000;
+  }
+
+  play1(id: SfxId, opts: { gain?: number; rate?: number; duck?: boolean; delay?: number } = {}): void {
     const ctx = this.ctx;
-    const entry = this.sfx.get(id);
-    if (!ctx || ctx.state !== 'running' || !entry) return;
-    const src = this.makeSource(entry, opts.gain ?? 1);
-    if (opts.rate) src.playbackRate.value = opts.rate;
-    src.start(0, entry.onset);
-    if (opts.duck) this.duck(entry.buffer.duration);
+    if (!ctx || ctx.state !== 'running' || !this.buses) return;
+    let entry = this.sfx.get(id);
+    const alt = id.startsWith('vo-combo-') ? this.sfx.get(`${id}-alt`) : undefined;
+    entry ??= alt;
+    if (!entry) return;
+    if (entry.kind === 'voice') {
+      if (!this.buses.voice.gain.value || opts.gain === 0) return;
+      this.stopVoice();
+      // Alternate independently per milestone, including across retries.
+      if (alt && alt !== entry) {
+        if (this.alternateNext.delete(id)) entry = alt;
+        else this.alternateNext.add(id);
+      }
+    }
+    const cue = this.makeSource(entry, opts.gain ?? 1);
+    const when = ctx.currentTime + (opts.delay ?? 0);
+    const rate = opts.rate ?? 1;
+    cue.source.playbackRate.value = rate;
+    cue.source.start(when, entry.onset);
+    if (entry.kind === 'voice') {
+      this.voice = { ...cue, id };
+      cue.source.onended = () => {
+        if (this.voice?.source === cue.source) this.voice = null;
+      };
+      if (opts.duck) {
+        // Let the beat breathe under a combo. Bring it back on the last
+        // syllable, without waiting for the printed reverb to fade out.
+        const depth = id.startsWith('vo-combo-') ? 0.23 : 0.36;
+        const level = Math.min(1, this.buses.voice.gain.value * cue.gain.gain.value);
+        const duck = this.buses.duck.gain;
+        duck.cancelScheduledValues(ctx.currentTime);
+        duck.setTargetAtTime(1 - depth * level, when, 0.025);
+        duck.setTargetAtTime(1, when + entry.speech / rate, 0.095);
+      }
+    } else if (id === 'ui-title') {
+      this.title = cue;
+      cue.source.onended = () => {
+        if (this.title === cue) this.title = null;
+      };
+    }
+  }
+
+  private fadeCue(cue: Cue): void {
+    const now = this.context.currentTime;
+    cue.gain.gain.setValueAtTime(cue.gain.gain.value, now);
+    cue.gain.gain.linearRampToValueAtTime(0, now + 0.04);
+    cue.source.stop(now + 0.05);
+  }
+
+  /** A new call, a paused song or a quick exit supersedes the current line. */
+  stopVoice(): void {
+    if (!this.voice) return;
+    this.fadeCue(this.voice);
+    this.voice = null;
+    const now = this.context.currentTime;
+    const duck = this.buses!.duck.gain;
+    duck.cancelScheduledValues(now);
+    duck.setTargetAtTime(1, now, 0.035);
   }
 
   /**
@@ -372,32 +458,26 @@ export class AudioEngine {
     return this.sfx.has(id);
   }
 
-  private makeSource(entry: { buffer: AudioBuffer; kind: 'sfx' | 'voice'; onset: number }, gain: number): AudioBufferSourceNode {
+  private makeSource(entry: Sample, gain: number): Cue {
     const ctx = this.context;
     const src = ctx.createBufferSource();
     src.buffer = entry.buffer;
     const g = ctx.createGain();
     g.gain.value = gain;
     src.connect(g).connect(entry.kind === 'voice' ? this.buses!.voice : this.buses!.sfx);
-    return src;
+    return { source: src, gain: g };
   }
-
-  /** Dip the music under an announcer line */
-  private duck(seconds: number): void {
-    const g = this.buses!.duck.gain;
-    const now = this.context.currentTime;
-    g.cancelScheduledValues(now);
-    g.setTargetAtTime(0.55, now, 0.03);
-    g.setTargetAtTime(1, now + seconds, 0.15);
-  }
-
-  // --------------------------------------------------------------------------
-  // Song-select preview: looped excerpt with fades, independent from the song timeline
-  // --------------------------------------------------------------------------
 
   // --------------------------------------------------------------------------
   // Menu music: a seamless loop that yields to song previews and gameplay
   // --------------------------------------------------------------------------
+
+  /** Schedule the welcome on the second beat of the 120 BPM title sting. */
+  playIntro(): void {
+    this.playMenuMusic(900);
+    this.play1('ui-title');
+    this.play1('vo-welcome', { delay: 0.5, duck: true });
+  }
 
   playMenuMusic(fadeInMs = 1200): void {
     const ctx = this.ctx;
@@ -419,6 +499,15 @@ export class AudioEngine {
   }
 
   stopMenuMusic(fadeMs = 400): void {
+    if (this.voice?.id === 'vo-welcome') this.stopVoice();
+    this.fadeMenu(fadeMs);
+  }
+
+  private fadeMenu(fadeMs: number): void {
+    if (this.title) {
+      this.fadeCue(this.title);
+      this.title = null;
+    }
     const m = this.menu;
     if (!m || !this.ctx) return;
     this.menu = null;
@@ -453,7 +542,8 @@ export class AudioEngine {
     }
     if (token !== this.previewToken || !this.ctx) return;
     // Handover only once the preview can actually play: no silent gap while a long file decodes
-    this.stopMenuMusic(500);
+    // Scrolling straight away should still let the welcome finish.
+    this.fadeMenu(500);
     const ctx = this.ctx;
     const start = Math.min(Math.max(0, startSec), Math.max(0, buffer.duration - 1));
     const end = Math.min(buffer.duration, start + Math.max(4, lengthSec));

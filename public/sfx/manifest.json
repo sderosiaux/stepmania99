@@ -1,176 +1,224 @@
 {
   "version": 1,
-  "voiceId": "pNInz6obpgDQGcFmaJgB",
+  "voiceId": "Algenib",
+  "voiceModel": "gemini-3.8-flash-tts",
   "assets": {
     "ui-move": {
       "file": "ui-move.mp3",
       "kind": "sfx",
-      "durationMs": 60
+      "durationMs": 68
     },
     "ui-change": {
       "file": "ui-change.mp3",
       "kind": "sfx",
-      "durationMs": 140
+      "durationMs": 136
     },
     "ui-select": {
       "file": "ui-select.mp3",
       "kind": "sfx",
-      "durationMs": 350
+      "durationMs": 341
     },
     "ui-back": {
       "file": "ui-back.mp3",
       "kind": "sfx",
-      "durationMs": 280
+      "durationMs": 264
     },
     "ui-start": {
       "file": "ui-start.mp3",
       "kind": "sfx",
-      "durationMs": 1500
+      "durationMs": 780
+    },
+    "ui-title": {
+      "file": "ui-title.mp3",
+      "kind": "sfx",
+      "durationMs": 3660
+    },
+    "go-sweep": {
+      "file": "go-sweep.mp3",
+      "kind": "sfx",
+      "durationMs": 1000
+    },
+    "mine-explode": {
+      "file": "mine-explode.mp3",
+      "kind": "sfx",
+      "durationMs": 458
+    },
+    "combo-break": {
+      "file": "combo-break.mp3",
+      "kind": "sfx",
+      "durationMs": 330
+    },
+    "milestone": {
+      "file": "milestone.mp3",
+      "kind": "sfx",
+      "durationMs": 750
+    },
+    "fail": {
+      "file": "fail.mp3",
+      "kind": "sfx",
+      "durationMs": 1780
+    },
+    "clear-fanfare": {
+      "file": "clear-fanfare.mp3",
+      "kind": "sfx",
+      "durationMs": 2380
+    },
+    "grade-slam": {
+      "file": "grade-slam.mp3",
+      "kind": "sfx",
+      "durationMs": 930
+    },
+    "score-tick": {
+      "file": "score-tick.mp3",
+      "kind": "sfx",
+      "durationMs": 42
+    },
+    "whoosh": {
+      "file": "whoosh.mp3",
+      "kind": "sfx",
+      "durationMs": 420
+    },
+    "eliminated": {
+      "file": "eliminated.mp3",
+      "kind": "sfx",
+      "durationMs": 565
     },
     "assist-clap": {
       "file": "assist-clap.mp3",
       "kind": "sfx",
       "durationMs": 80
     },
-    "mine-explode": {
-      "file": "mine-explode.mp3",
-      "kind": "sfx",
-      "durationMs": 450
-    },
-    "combo-break": {
-      "file": "combo-break.mp3",
-      "kind": "sfx",
-      "durationMs": 450
-    },
-    "milestone": {
-      "file": "milestone.mp3",
-      "kind": "sfx",
-      "durationMs": 800
-    },
-    "fail": {
-      "file": "fail.mp3",
-      "kind": "sfx",
-      "durationMs": 2000
-    },
-    "clear-fanfare": {
-      "file": "clear-fanfare.mp3",
-      "kind": "sfx",
-      "durationMs": 2480
-    },
-    "grade-slam": {
-      "file": "grade-slam.mp3",
-      "kind": "sfx",
-      "durationMs": 800
-    },
-    "score-tick": {
-      "file": "score-tick.mp3",
-      "kind": "sfx",
-      "durationMs": 50
-    },
-    "whoosh": {
-      "file": "whoosh.mp3",
-      "kind": "sfx",
-      "durationMs": 450
-    },
-    "eliminated": {
-      "file": "eliminated.mp3",
-      "kind": "sfx",
-      "durationMs": 680
-    },
-    "vo-ready": {
-      "file": "vo-ready.mp3",
+    "vo-welcome": {
+      "file": "vo-welcome.mp3",
       "kind": "voice",
-      "durationMs": 937
-    },
-    "vo-go": {
-      "file": "vo-go.mp3",
-      "kind": "voice",
-      "durationMs": 942
-    },
-    "vo-full-combo": {
-      "file": "vo-full-combo.mp3",
-      "kind": "voice",
-      "durationMs": 1338
-    },
-    "vo-perfect-full-combo": {
-      "file": "vo-perfect-full-combo.mp3",
-      "kind": "voice",
-      "durationMs": 1910
-    },
-    "vo-marvelous-full-combo": {
-      "file": "vo-marvelous-full-combo.mp3",
-      "kind": "voice",
-      "durationMs": 1883
-    },
-    "vo-cleared": {
-      "file": "vo-cleared.mp3",
-      "kind": "voice",
-      "durationMs": 1195
-    },
-    "vo-failed": {
-      "file": "vo-failed.mp3",
-      "kind": "voice",
-      "durationMs": 1269
-    },
-    "vo-new-record": {
-      "file": "vo-new-record.mp3",
-      "kind": "voice",
-      "durationMs": 968
+      "durationMs": 3137,
+      "tailMs": 680
     },
     "vo-combo-100": {
       "file": "vo-combo-100.mp3",
       "kind": "voice",
-      "durationMs": 1909
+      "durationMs": 1412,
+      "tailMs": 320
     },
     "vo-combo-200": {
       "file": "vo-combo-200.mp3",
       "kind": "voice",
-      "durationMs": 1436
+      "durationMs": 1904,
+      "tailMs": 360
     },
     "vo-combo-500": {
       "file": "vo-combo-500.mp3",
       "kind": "voice",
-      "durationMs": 1823
+      "durationMs": 2021,
+      "tailMs": 520
+    },
+    "vo-combo-100-alt": {
+      "file": "vo-combo-100-alt.mp3",
+      "kind": "voice",
+      "durationMs": 1387,
+      "tailMs": 320
+    },
+    "vo-combo-200-alt": {
+      "file": "vo-combo-200-alt.mp3",
+      "kind": "voice",
+      "durationMs": 1512,
+      "tailMs": 360
+    },
+    "vo-combo-500-alt": {
+      "file": "vo-combo-500-alt.mp3",
+      "kind": "voice",
+      "durationMs": 2469,
+      "tailMs": 480
+    },
+    "vo-ready": {
+      "file": "vo-ready.mp3",
+      "kind": "voice",
+      "durationMs": 849,
+      "tailMs": 285
+    },
+    "vo-go": {
+      "file": "vo-go.mp3",
+      "kind": "voice",
+      "durationMs": 1048,
+      "tailMs": 400
+    },
+    "vo-cleared": {
+      "file": "vo-cleared.mp3",
+      "kind": "voice",
+      "durationMs": 1602,
+      "tailMs": 500
+    },
+    "vo-full-combo": {
+      "file": "vo-full-combo.mp3",
+      "kind": "voice",
+      "durationMs": 1788,
+      "tailMs": 540
+    },
+    "vo-perfect-full-combo": {
+      "file": "vo-perfect-full-combo.mp3",
+      "kind": "voice",
+      "durationMs": 2141,
+      "tailMs": 550
+    },
+    "vo-marvelous-full-combo": {
+      "file": "vo-marvelous-full-combo.mp3",
+      "kind": "voice",
+      "durationMs": 2553,
+      "tailMs": 650
+    },
+    "vo-new-record": {
+      "file": "vo-new-record.mp3",
+      "kind": "voice",
+      "durationMs": 1533,
+      "tailMs": 500
     },
     "vo-grade-aaaa": {
       "file": "vo-grade-aaaa.mp3",
       "kind": "voice",
-      "durationMs": 1801
+      "durationMs": 2294,
+      "tailMs": 525
     },
     "vo-grade-aaa": {
       "file": "vo-grade-aaa.mp3",
       "kind": "voice",
-      "durationMs": 1760
+      "durationMs": 1478,
+      "tailMs": 440
     },
     "vo-grade-aa": {
       "file": "vo-grade-aa.mp3",
       "kind": "voice",
-      "durationMs": 1073
+      "durationMs": 1366,
+      "tailMs": 420
     },
     "vo-grade-a": {
       "file": "vo-grade-a.mp3",
       "kind": "voice",
-      "durationMs": 941
+      "durationMs": 1292,
+      "tailMs": 390
     },
     "vo-grade-b": {
       "file": "vo-grade-b.mp3",
       "kind": "voice",
-      "durationMs": 1467
+      "durationMs": 1256,
+      "tailMs": 375
     },
     "vo-grade-c": {
       "file": "vo-grade-c.mp3",
       "kind": "voice",
-      "durationMs": 643
+      "durationMs": 1252,
+      "tailMs": 375
     },
     "vo-grade-d": {
       "file": "vo-grade-d.mp3",
       "kind": "voice",
-      "durationMs": 1080
+      "durationMs": 1252,
+      "tailMs": 375
     },
-    "vo-welcome": {
-      "file": "vo-welcome.mp3",
+    "vo-failed": {
+      "file": "vo-failed.mp3",
       "kind": "voice",
-      "durationMs": 2133
+      "durationMs": 2286,
+      "tailMs": 380
     },
     "music-menu": {
       "file": "music-menu.mp3",

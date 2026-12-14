@@ -722,8 +722,7 @@ export class SiegeScreen {
     this.phase = 'play';
     audio.loadSfx().then(() => {
       if (this.attempt !== a || this.phase !== 'play') return;
-      audio.scheduleAt('vo-ready', startMs + 250);
-      audio.scheduleAt('vo-go', goAt);
+      audio.scheduleCountdown(startMs + 250, goAt);
     });
     audio.play(startMs);
   }

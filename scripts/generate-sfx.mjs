@@ -1,5 +1,7 @@
+// Build the MP3 bank offline with ffmpeg and ffprobe. Local synth cues need no keys.
 // Usage: ELEVENLABS_API_KEY=... GEMINI_API_KEY=... node scripts/generate-sfx.mjs [--force] [--only id1,id2] [--reprocess]
 
+import { effects, mixCrowd, renderEffect, renderVoice } from './sound-design.mjs';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -13,12 +15,21 @@ const manifestPath = path.join(outDir, 'manifest.json');
 // (trim thresholds, loudness targets) can be re-applied with --reprocess without spending credits.
 const rawDir = path.join(os.tmpdir(), 'stepmania99-sfx-raw');
 
-const API = 'https://api.elevenlabs.io/v1';
-const VOICE_ID = 'pNInz6obpgDQGcFmaJgB'; // Adam (premade): deep, dominant male
-const VOICE_MODEL = 'eleven_v3'; // honours [shouts]-style audio tags; multilingual_v2 reads them aloud
-const VOICE_SETTINGS = { stability: 0.0, similarity_boost: 0.8, style: 0.8, use_speaker_boost: true };
+// Shared ElevenLabs take (3.5 s stadium cheer, fast attack, no music or
+// whistles). Keep the source in the repo so every cue uses the same crowd.
+// [entrance in ms, level, tape speed] before the final loudness pass.
+const CROWD = {
+  'ui-title': [1520, 0.45, 1],
+  'clear-fanfare': [520, 0.55, 0.95],
+  'vo-combo-500': [120, 0.79, 1.11],
+  'vo-combo-500-alt': [625, 0.79, 1.11],
+};
 
-// ElevenLabs' Music API is paid-plan only, so music comes from Lyria via the Gemini Interactions API.
+const API = 'https://api.elevenlabs.io/v1';
+const VOICE_ID = 'Algenib';
+const VOICE_MODEL = 'gemini-3.8-flash-tts';
+const MC = 'Urban American live stadium MC. SHOUT at the very top of your lungs with a huge grin and a gritty soulful growl, like a pro wrestling announcer meets a party DJ hyping a sold out dance battle. Supercharged, syncopated, punchy and FAST. Great projection, musical pitch bends, big swagger. Dry studio voice only.';
+const COMBO = 'Super fast, tight rhythmic shouts at breakneck speed, sprint through each short phrase. American dance battle MC. Scream with a huge grin and a gritty soulful growl. Powerful baritone, pitch bends, great swagger. Crisp dry studio isolated voice.';
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
 const MUSIC_MODEL = 'lyria-3.5';
 // Each side of a music loop carries this much periodic extension (the loop's own tail before, its head after),
@@ -29,68 +40,65 @@ const MUSIC_SKIP_SEC = 10;
 const MUSIC_XFADE_SEC = 0.03;
 
 // Integrated-loudness targets (LUFS) per kind; gainDb is an offset from these.
-const TARGET_LUFS = { voice: -16, sfx: -18, music: -16 };
+const TARGET_LUFS = { voice: -14, sfx: -18, music: -16 };
 const PEAK_CEILING_DB = -1;
 
-// The API's minimum duration is 0.5 s, so sub-500 ms sounds are generated at 0.5 s and cut to maxMs.
-const ASSETS = [
-  // UI
-  // The model tends to emit a train of ticks; maxMs keeps only the first one.
-  { id: 'ui-move', kind: 'sfx', duration: 0.5, maxMs: 60, mono: true, gainDb: -4, influence: 0.9,
-    prompt: 'One single soft digital click, one short tick only, minimal futuristic menu cursor sound' },
-  { id: 'ui-change', kind: 'sfx', duration: 0.5, maxMs: 140, mono: true, gainDb: -4, influence: 0.8,
-    prompt: 'A single short bright digital blip, futuristic arcade menu option change, crisp, no music, no reverb' },
-  { id: 'ui-select', kind: 'sfx', duration: 0.5, maxMs: 350, influence: 0.7,
-    prompt: 'Confident short confirm chime, futuristic arcade game menu select sound, two bright synth notes rising, clean' },
-  { id: 'ui-back', kind: 'sfx', duration: 0.5, maxMs: 280, gainDb: -2, influence: 0.7,
-    prompt: 'Soft short descending cancel blip, futuristic arcade game menu back sound, two synth notes falling, gentle' },
-  // trimDb is lowered so the quiet start of the riser survives leading-silence removal.
-  { id: 'ui-start', kind: 'sfx', duration: 1.8, maxMs: 1500, trimDb: -55, influence: 0.85,
-    prompt: 'Quiet synth noise sweep rising in pitch and volume, crescendo build-up, ending in a huge boom impact at the very end' },
+// Fit the spoken part to its slot by adjusting the tempo. Shorter tails
+// on countdown and combo calls leave space for the next cue or beat.
+function voice(id, maxMs, tailMs, text, direction, style = MC) {
+  return { id: 'vo-' + id, kind: 'voice', maxMs, tailMs, text, style: style + ' ' + direction };
+}
 
-  // Gameplay
-  // Generated claps carry a ~100 ms room tail; an early exponential fade gates it into a tight tick.
+const ASSETS = [
+  ...Object.entries(effects).map(([id, props]) => ({ id, kind: 'sfx', ...props })),
+  // Calibration and assist share this single dry transient.
   { id: 'assist-clap', kind: 'sfx', duration: 0.5, maxMs: 80, fadeOutMs: 60, mono: true, gainDb: -2, influence: 0.7,
     prompt: 'Loud punchy hand clap, single clap, very short, dry' },
-  { id: 'mine-explode', kind: 'sfx', duration: 0.5, maxMs: 450, influence: 0.6,
-    prompt: 'Short electric zap explosion, sci-fi arcade mine detonation, crackling electricity burst' },
-  { id: 'combo-break', kind: 'sfx', duration: 0.5, maxMs: 450, gainDb: -4, influence: 0.6,
-    prompt: 'Subtle glassy crack with a short downward whoosh, soft digital shatter, arcade game combo lost' },
-  { id: 'milestone', kind: 'sfx', duration: 0.8, maxMs: 800, influence: 0.6,
-    prompt: 'Sparkly ascending magical shimmer whoosh, bright glittering rising chimes, arcade game achievement' },
-  { id: 'fail', kind: 'sfx', duration: 2.0, maxMs: 2200, influence: 0.6,
-    prompt: 'Dramatic electronic power down, machine system failure, pitch dropping synth whine shutting off, arcade game over' },
-  { id: 'clear-fanfare', kind: 'sfx', duration: 2.5, maxMs: 2800, influence: 0.5,
-    prompt: 'Short triumphant arcade victory jingle, bright synth brass fanfare, retro video game stage clear' },
-  { id: 'grade-slam', kind: 'sfx', duration: 0.8, maxMs: 900, influence: 0.6,
-    prompt: 'Heavy cinematic impact hit, deep boom with metallic slam, trailer hit, no music' },
-  { id: 'score-tick', kind: 'sfx', duration: 0.5, maxMs: 50, mono: true, gainDb: -6, influence: 0.9,
-    prompt: 'One tiny short digital counter tick, single click of a score counter, very short, no reverb' },
-  { id: 'whoosh', kind: 'sfx', duration: 0.5, maxMs: 450, gainDb: -2, influence: 0.7,
-    prompt: 'Fast clean air swoosh, quick transition whoosh passing by, no music' },
-  { id: 'eliminated', kind: 'sfx', duration: 0.7, maxMs: 700, influence: 0.6,
-    prompt: 'Sci-fi player eliminated zap, laser disintegration with descending electronic tone, arcade' },
 
-  // Announcer
-  { id: 'vo-ready', kind: 'voice', text: 'Ready?', tag: 'excited' },
-  { id: 'vo-go', kind: 'voice', text: 'Go!', tag: 'shouts' },
-  { id: 'vo-full-combo', kind: 'voice', text: 'Full combo!', tag: 'shouts' },
-  { id: 'vo-perfect-full-combo', kind: 'voice', text: 'Perfect full combo!', tag: 'shouts' },
-  { id: 'vo-marvelous-full-combo', kind: 'voice', text: 'Marvelous full combo!', tag: 'shouts' },
-  { id: 'vo-cleared', kind: 'voice', text: 'Stage cleared!', tag: 'shouts' },
-  { id: 'vo-failed', kind: 'voice', text: 'Stage failed...', tag: 'disappointed' },
-  { id: 'vo-new-record', kind: 'voice', text: 'New record!', tag: 'shouts' },
-  { id: 'vo-combo-100', kind: 'voice', text: 'One hundred combo!', tag: 'shouts' },
-  { id: 'vo-combo-200', kind: 'voice', text: 'Two hundred combo!', tag: 'shouts' },
-  { id: 'vo-combo-500', kind: 'voice', text: 'Five hundred combo!', tag: 'shouts' },
-  { id: 'vo-grade-aaaa', kind: 'voice', text: 'Quad A! Flawless!', tag: 'shouts' },
-  { id: 'vo-grade-aaa', kind: 'voice', text: 'Triple A!', tag: 'shouts' },
-  { id: 'vo-grade-aa', kind: 'voice', text: 'Double A!', tag: 'shouts' },
-  { id: 'vo-grade-a', kind: 'voice', text: 'A rank!', tag: 'excited' },
-  { id: 'vo-grade-b', kind: 'voice', text: 'B rank.', tag: 'confident' },
-  { id: 'vo-grade-c', kind: 'voice', text: 'C rank.' }, // [neutral] is read aloud by v3
-  { id: 'vo-grade-d', kind: 'voice', text: 'D rank...', tag: 'disappointed' },
-  { id: 'vo-welcome', kind: 'voice', text: 'Stepmania ninety-nine!', tag: 'shouts' },
+  voice('welcome', 2450, 680, '[shouts] Welcome to StepMania NINETY-NINE!',
+    'Smile and build anticipation on the first words, then belt out the title in one breath! Hit the last NINE hard.'),
+  voice('combo-100', 1080, 320, 'One hundred combo!',
+    'In one second. Rush the first three syllables with a smile then punch the COMBO.', COMBO),
+  voice('combo-200', 1540, 360, 'Two hundred! On FIRE!',
+    'Overjoyed and astonished. Fast and bouncy. Sprint through the whole line in a second, hit FIRE up high.'),
+  voice('combo-500', 1500, 520, '[shouts] FIVE HUNDRED COMBO!!',
+    'Lose your mind with excitement, a game-winning yell. Long gravelly start from deep down, then jump right up and scream the last syllable in triumph! Sprint through the line.'),
+  voice('combo-100-alt', 1050, 320, 'That\'s a HUNDRED!',
+    'Playful, impressed with the player. Fast, conversational at first then a big rising pitch bend and a grin on the last word.'),
+  voice('combo-200-alt', 1140, 360, '[excited] TWO hundred combo!',
+    'Just four speedy syllables, jump up in pitch on two.', COMBO),
+  voice('combo-500-alt', 1990, 480, 'FIVE hundred! [shouts] Unstoppable!',
+    'Explode with joy. Astonished, big pitch swoop up to a pitched roar. Quick, two big punchy shouts.'),
+  voice('ready', 670, 285, 'Ready?!',
+    'Incite the crowd, low conspiratorial to way up high. An exuberant upward pitch bend like a challenge. One sharp half-second question!'),
+  voice('go', 700, 400, 'GO!!',
+    'A big resounding shout, a bright, wide open oh, like a starting signal. Sing it out for half of a second!'),
+  voice('cleared', 1090, 500, 'Stage clear!',
+    'Satisfying, big victorious shout. Sharp upward swoop into clear.'),
+  voice('full-combo', 1230, 540, 'FULL combo!',
+    'Game winning moment. Triumphant, proud and loud. Up and over pitch arc.'),
+  voice('perfect-full-combo', 1590, 550, 'PERFECT full combo!',
+    'Joyful disbelief at their skill, announce a champion with a high note on perfect, then rapidly descend.'),
+  voice('marvelous-full-combo', 1890, 650, 'MARVELOUS full combo!',
+    'Once in a lifetime moment, ecstatic, smash out the first syllable, legendary victory roar.'),
+  voice('new-record', 1030, 500, 'NEW RECORD!',
+    'Explosive joy, huge leap in pitch on the first syllable of record, celebratory growl.'),
+  voice('grade-aaaa', 1760, 525, 'Quad A! Flawless!',
+    'Incredulous. The greatest achievement in the world. Two quick exclamations at the height of emotion.'),
+  voice('grade-aaa', 1020, 440, 'TRIPLE A!',
+    'Explode in joy, rapid triumph. Make the letter A soar!'),
+  voice('grade-aa', 960, 420, 'Double A!',
+    'A loud high five, rising up to punch the letter A!'),
+  voice('grade-a', 890, 390, 'A rank!',
+    'Proud and direct, short triumphant punch on the letter A.'),
+  voice('grade-b', 870, 375, 'B rank!',
+    'With a warm grin, upbeat and approving, a quick upbeat staccato shout.'),
+  voice('grade-c', 870, 375, 'C rank!',
+    'Friendly and playful, matter-of-fact, still room for improvement. Short, crisp.'),
+  voice('grade-d', 870, 375, 'D rank.',
+    'Say it gently and ruefully, sharp downward bend in pitch.'),
+  voice('failed', 1890, 380, 'Stage failed. Shake it off!',
+    'Drop the volume and soften the voice. Regretful low register at first, then bounce back to encourage the player, like a coach. Quick and warm.'),
 
   // Music. Lyria has no tempo parameter, so the real tempo is measured and the loop is varispeeded to `bpm`.
   // The prompt asks for ~84 s so a 32-bar loop fits after MUSIC_SKIP_SEC and before the generation's ending.
@@ -100,7 +108,7 @@ const ASSETS = [
 ];
 
 const loopMs = (asset) => (asset.bars * 4 * 60_000) / asset.bpm;
-const rawFile = (asset) => path.join(rawDir, `${asset.id}.${asset.kind === 'music' ? 'wav' : 'mp3'}`);
+const rawFile = (asset) => path.join(rawDir, `${asset.id}.${asset.kind === 'sfx' ? 'mp3' : 'wav'}`);
 
 function parseArgs(argv) {
   const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1]?.split(',').filter(Boolean) : null;
@@ -126,29 +134,31 @@ async function callApi(url, body) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-async function generateMusic(asset) {
+async function generateGemini(asset) {
+  const body = asset.kind === 'music'
+    ? { model: MUSIC_MODEL, input: asset.prompt, response_format: { type: 'audio', mime_type: 'audio/wav' } }
+    : {
+        model: VOICE_MODEL,
+        input: [{ type: 'user_input', content: [{
+          type: 'text', text: asset.text, annotations: [{ type: 'speech_metadata', style: asset.style }],
+        }] }],
+        response_format: { type: 'audio' },
+        generation_config: { speech_config: [{ voice: VOICE_ID }] },
+      };
   const res = await fetch(`${GEMINI_API}/interactions`, {
     method: 'POST',
     headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: MUSIC_MODEL, input: asset.prompt, response_format: { type: 'audio', mime_type: 'audio/wav' } }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   const json = await res.json();
   const audio = json.steps?.flatMap((step) => step.content ?? []).find((c) => c.type === 'audio');
-  if (!audio) throw new Error(`Lyria returned no audio (status ${json.status})`);
+  if (!audio) throw new Error(`${body.model} returned no audio (status ${json.status})`);
   return Buffer.from(audio.data, 'base64');
 }
 
 function generate(asset) {
-  if (asset.kind === 'music') return generateMusic(asset);
-  if (asset.kind === 'voice') {
-    const text = asset.tag ? `[${asset.tag}] ${asset.text}` : asset.text;
-    return callApi(`${API}/text-to-speech/${VOICE_ID}?output_format=mp3_44100_128`, {
-      text,
-      model_id: VOICE_MODEL,
-      voice_settings: VOICE_SETTINGS,
-    });
-  }
+  if (asset.kind !== 'sfx') return generateGemini(asset);
   return callApi(`${API}/sound-generation?output_format=mp3_44100_128`, {
     text: asset.prompt,
     duration_seconds: asset.duration ?? null,
@@ -156,9 +166,9 @@ function generate(asset) {
   });
 }
 
-function ffmpeg(args) {
+function ffmpeg(args, input) {
   try {
-    execFileSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+    execFileSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args], { input, stdio: 'pipe', maxBuffer: 64 << 20 });
   } catch (e) {
     throw new Error(`ffmpeg failed: ${e.stderr?.toString().slice(-500)}`);
   }
@@ -177,18 +187,18 @@ function durationMs(file) {
   return Math.round(Number(out) * 1000);
 }
 
-function decode(file, channels = 1) {
-  const raw = execFileSync('ffmpeg', ['-hide_banner', '-v', 'error', '-i', file, '-ac', String(channels), '-f', 'f32le', '-'], { maxBuffer: 1 << 30 });
+function decode(file, channels = 1, filters = 'anull') {
+  const raw = execFileSync('ffmpeg', ['-hide_banner', '-v', 'error', '-i', file, '-af', filters, '-ac', String(channels), '-f', 'f32le', '-'], { maxBuffer: 1 << 30 });
   return new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
 }
 
 const peakDb = (samples) => 20 * Math.log10(samples.reduce((m, s) => Math.max(m, Math.abs(s)), 1e-9));
 
 // First sample louder than -40 dBFS in the decoded mp3, i.e. what a player actually hears after encoder delay handling.
-function leadMs(samples) {
+function leadMs(samples, channels) {
   const threshold = 10 ** (-40 / 20);
   const idx = samples.findIndex((s) => Math.abs(s) > threshold);
-  return idx < 0 ? null : (idx / 44100) * 1000;
+  return idx < 0 ? null : (idx / channels / 44100) * 1000;
 }
 
 // Start of the first sustained sound, in seconds. A lone click (common at the head of TTS output)
@@ -210,27 +220,47 @@ function findOnset(samples, thresholdDb, sustainMs) {
   return (k * win + Math.max(0, first)) / 44100;
 }
 
+function announcer(asset, rawPath) {
+  // Gemini returns mono 24 kHz. Measure after resampling so the trimming
+  // thresholds and the hall delays use the same clock as the master.
+  const samples = decode(rawPath, 1, 'aresample=44100');
+  const start = findOnset(samples, -40, 20);
+  const end = samples.length / 44100 - findOnset(samples.reverse(), -44, 20);
+  const speed = Math.max(1, (end - start) * 1000 / asset.maxMs);
+  // Large atempo factors skip samples. Keep each pass at or below 2×.
+  const passes = Math.max(1, Math.ceil(Math.log2(speed)));
+  const filters = [
+    `atrim=start=${start}:end=${end}`, 'asetpts=PTS-STARTPTS', 'aresample=44100',
+    'highpass=f=85', 'equalizer=f=310:t=q:w=1:g=-1.8', 'equalizer=f=3200:t=q:w=1:g=1.5',
+    'acompressor=threshold=0.14:ratio=3:attack=5:release=75',
+    ...Array(passes).fill(`atempo=${speed ** (1 / passes)}`),
+    'afade=t=in:d=0.002', 'areverse', 'afade=t=in:d=0.008', 'areverse',
+  ];
+  return renderVoice(decode(rawPath, 1, filters.join(',')), asset.tailMs);
+}
+
 function postProcess(asset, rawPath, outPath) {
   const work = path.join(rawDir, `${asset.id}.work.wav`);
-  // Head threshold is tight for SFX so the transient lands at t=0; voices use a softer threshold so
-  // breathy consonants survive. The tail is trimmed by reversing and reusing silenceremove's start detector.
-  const isVoice = asset.kind === 'voice';
-  const onset = findOnset(decode(rawPath), asset.trimDb ?? (isVoice ? -45 : -40), isVoice ? 20 : 10);
-  const filters = [
-    `atrim=start=${onset.toFixed(5)}`,
-    'asetpts=PTS-STARTPTS',
-    'areverse',
-    'silenceremove=start_periods=1:start_threshold=-60dB:start_silence=0',
-    'areverse',
-  ];
-  if (asset.maxMs) {
+  const channels = asset.mono ? 1 : 2;
+  if (asset.id === 'assist-clap') {
+    const onset = findOnset(decode(rawPath), -40, 10);
     const end = asset.maxMs / 1000;
-    const fade = (asset.fadeOutMs ?? Math.min(30, asset.maxMs / 4)) / 1000;
-    filters.push(`atrim=end=${end}`, `afade=t=out:st=${(end - fade).toFixed(4)}:d=${fade.toFixed(4)}:curve=exp`);
+    const fade = asset.fadeOutMs / 1000;
+    const filters = [
+      `atrim=start=${onset}`, 'asetpts=PTS-STARTPTS', `atrim=end=${end}`,
+      `afade=t=out:st=${end - fade}:d=${fade}:curve=exp`, 'afade=t=in:d=0.001',
+    ];
+    ffmpeg(['-i', rawPath, '-af', filters.join(','), '-ar', '44100', '-ac', '1', work]);
+  } else {
+    const pcm = asset.kind === 'voice' ? announcer(asset, rawPath) : renderEffect(asset.id);
+    if (CROWD[asset.id]) {
+      const [start, level, speed] = CROWD[asset.id];
+      const crowd = decode(path.join(projectRoot, 'scripts/sfx/crowd.mp3'), 2,
+        `asetrate=${Math.round(44100 * speed)},aresample=44100,highpass=f=350,lowpass=f=4300`);
+      mixCrowd(pcm, crowd, start, level);
+    }
+    ffmpeg(['-f', 'f32le', '-ar', '44100', '-ac', '2', '-i', '-', '-ac', String(channels), '-c:a', 'pcm_f32le', work], pcm);
   }
-  // 1 ms fade-in removes the click from cutting mid-waveform without moving the transient.
-  filters.push('afade=t=in:st=0:d=0.001');
-  ffmpeg(['-i', rawPath, '-af', filters.join(','), '-ar', '44100', ...(asset.mono ? ['-ac', '1'] : []), work]);
 
   const { lufs, rms } = measureLoudness(work);
   // ebur128 integrates over 400 ms blocks; shorter clips report -70 LUFS, so fall back to RMS for ticks.
@@ -238,17 +268,17 @@ function postProcess(asset, rawPath, outPath) {
   const target = TARGET_LUFS[asset.kind] + (asset.gainDb ?? 0);
   // Linear gain capped by peak headroom instead of a limiter: limiters add lookahead latency,
   // which would push transients off t=0. MP3 encoding overshoots, so the cap is re-checked on the decoded output.
-  let gain = Math.min(target - level, PEAK_CEILING_DB - peakDb(decode(work)));
+  let gain = Math.min(target - level, PEAK_CEILING_DB - peakDb(decode(work, channels)));
   let samples;
   for (let attempt = 0; attempt < 4; attempt++) {
-    ffmpeg(['-i', work, '-af', `volume=${gain.toFixed(2)}dB`, '-c:a', 'libmp3lame', '-b:a', asset.mono ? '96k' : '128k', '-ar', '44100', outPath]);
-    samples = decode(outPath);
+    ffmpeg(['-i', work, '-af', `volume=${gain.toFixed(2)}dB`, '-c:a', 'libmp3lame', '-b:a', asset.mono ? '96k' : '160k', '-ar', '44100', outPath]);
+    samples = decode(outPath, channels);
     const overshoot = peakDb(samples) - PEAK_CEILING_DB;
     if (overshoot <= 0) break;
     gain -= overshoot + 0.1;
   }
   fs.rmSync(work, { force: true });
-  return { level, target, gain, peak: peakDb(samples), lead: leadMs(samples), peakCapped: gain < target - level - 0.05 };
+  return { level, target, gain, peak: peakDb(samples), lead: leadMs(samples, channels), peakCapped: gain < target - level - 0.05 };
 }
 
 function sampleRate(file) {
@@ -554,8 +584,7 @@ async function main() {
   const unknown = (only ?? []).filter((id) => !known.has(id));
   if (unknown.length) throw new Error(`Unknown ids: ${unknown.join(', ')}`);
 
-  const canProcess = hasBinary('ffmpeg') && hasBinary('ffprobe');
-  if (!canProcess) console.warn('WARN: ffmpeg/ffprobe not found — skipping post-processing; durationMs will be null');
+  if (!hasBinary('ffmpeg') || !hasBinary('ffprobe')) throw new Error('ffmpeg and ffprobe are required');
 
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(rawDir, { recursive: true });
@@ -564,20 +593,15 @@ async function main() {
     if (only) return only.includes(a.id);
     return force || reprocess || !fs.existsSync(path.join(outDir, `${a.id}.mp3`));
   });
-  const needsApi = targets.filter((a) => !reprocess || !fs.existsSync(rawFile(a)));
-  if (needsApi.some((a) => a.kind !== 'music') && !process.env.ELEVENLABS_API_KEY) throw new Error('ELEVENLABS_API_KEY is not set');
-  if (needsApi.some((a) => a.kind === 'music') && !process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set');
+  const needsApi = targets.filter((a) => (a.prompt || a.text) && !(reprocess && fs.existsSync(rawFile(a))));
+  if (needsApi.some((a) => a.kind === 'sfx') && !process.env.ELEVENLABS_API_KEY) throw new Error('ELEVENLABS_API_KEY is not set');
+  if (needsApi.some((a) => a.kind !== 'sfx') && !process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set');
 
   for (const asset of targets) {
     const rawPath = rawFile(asset);
     const outPath = path.join(outDir, `${asset.id}.mp3`);
-    const fresh = !(reprocess && fs.existsSync(rawPath));
+    const fresh = needsApi.includes(asset);
     if (fresh) fs.writeFileSync(rawPath, await generate(asset));
-    if (!canProcess) {
-      fs.copyFileSync(rawPath, outPath);
-      console.log(`${asset.id}: raw (unprocessed)`);
-      continue;
-    }
     if (asset.kind === 'music') {
       // Generations are not always loopable (see findLoop); retry fresh ones a few times before giving up.
       let result;
@@ -610,7 +634,8 @@ async function main() {
   const assets = Object.fromEntries(
     ASSETS.filter((a) => fs.existsSync(path.join(outDir, `${a.id}.mp3`))).map((a) => {
       const file = `${a.id}.mp3`;
-      const entry = { file, kind: a.kind, durationMs: canProcess ? durationMs(path.join(outDir, file)) : null };
+      const entry = { file, kind: a.kind, durationMs: durationMs(path.join(outDir, file)) };
+      if (a.tailMs) entry.tailMs = a.tailMs;
       // Loop points are fixed by construction (periodic padding of MUSIC_PAD_MS around an exact loop).
       if (a.kind === 'music') Object.assign(entry, { bpm: a.bpm, loopStartMs: MUSIC_PAD_MS, loopEndMs: MUSIC_PAD_MS + loopMs(a) });
       // Where the beat grid sits in the file is measured per generation (see report): keep the stored value
@@ -619,7 +644,7 @@ async function main() {
       return [a.id, entry];
     }),
   );
-  fs.writeFileSync(manifestPath, JSON.stringify({ version: 1, voiceId: VOICE_ID, assets }, null, 2) + '\n');
+  fs.writeFileSync(manifestPath, JSON.stringify({ version: 1, voiceId: VOICE_ID, voiceModel: VOICE_MODEL, assets }, null, 2) + '\n');
   console.log(`manifest: ${Object.keys(assets).length}/${ASSETS.length} assets`);
 }
 

@@ -171,6 +171,7 @@ export class ResultsScreen {
   }
 
   hide(): void {
+    if (this.visible) audio.stopVoice();
     this.visible = false;
     this.clearTimers();
     window.removeEventListener('keydown', this.onKey);
@@ -259,9 +260,14 @@ export class ResultsScreen {
       requestAnimationFrame(step);
     });
 
+    // Failure was announced over the tape stop. Leave room for the grade
+    // before calling a new record, even on a fast non-FC reveal.
+    const vo = r.failed ? null : GRADE_VO[r.grade];
+    const gradeAt = countStart + countMs + 150;
+    const voiceAt = gradeAt + 450;
     const grade = q('.res-grade');
     grade.style.opacity = '0';
-    this.at(countStart + countMs + 150, () => {
+    this.at(gradeAt, () => {
       grade.animate(
         [
           { transform: 'scale(3.2) rotate(-8deg)', opacity: 0, filter: 'blur(12px) brightness(3)' },
@@ -272,9 +278,8 @@ export class ResultsScreen {
       );
       audio.play1('grade-slam');
       this.root.animate([{ transform: 'translate(6px,-4px)' }, { transform: 'translate(-5px,3px)' }, { transform: 'none' }], { duration: 220, delay: 280 });
-      const vo = r.failed ? 'vo-failed' : GRADE_VO[r.grade];
-      if (vo) this.at(450, () => audio.play1(vo));
     });
+    if (vo) this.at(voiceAt, () => audio.play1(vo));
 
     const fc = q('.res-fc');
     fc.style.opacity = '0';
@@ -287,7 +292,9 @@ export class ResultsScreen {
     if (newRecord) {
       const rec = q('.res-record');
       rec.style.opacity = '0';
-      this.at(countStart + countMs + (r.isFullCombo ? 2400 : 1500), () => {
+      const revealAt = countStart + countMs + (r.isFullCombo ? 2400 : 1500);
+      const afterGrade = vo ? voiceAt + audio.speechMs(vo) + 160 : 0;
+      this.at(Math.max(revealAt, afterGrade), () => {
         rec.animate([{ transform: 'translateY(16px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, fill: 'forwards' });
         audio.play1('vo-new-record');
       });

@@ -213,8 +213,7 @@ export class GameController {
     if (!p && !opts.jukebox) {
       audio.loadSfx().then(() => {
         if (this.phase !== 'playing') return;
-        audio.scheduleAt('vo-ready', this.startMs + 250 * this.rate);
-        audio.scheduleAt('vo-go', goAt);
+        audio.scheduleCountdown(this.startMs + 250 * this.rate, goAt);
       });
     }
 

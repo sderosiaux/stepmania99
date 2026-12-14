@@ -190,14 +190,8 @@ class App {
       await audio.unlock();
       audio.setVolumes({ music: this.settings.musicVolume, sfx: this.settings.sfxVolume, voice: this.settings.voiceVolume });
       await audio.loadSfx();
-      if (linked) {
-        audio.play1('ui-select');
-      } else {
-        audio.play1('ui-start');
-        audio.playMenuMusic(1500);
-        // The announcer lands on the music, not on silence
-        setTimeout(() => audio.play1('vo-welcome', { duck: true, gain: 0.85 }), 900);
-      }
+      if (linked) audio.play1('ui-select');
+      else audio.playIntro();
       title.classList.add('leaving');
       setTimeout(() => {
         title.remove();

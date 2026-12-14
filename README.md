@@ -131,7 +131,7 @@ npm run dev:all      # game + multiplayer server on ws://localhost:3001
 npm test
 ```
 
-Sound effects and announcer lines live in `public/sfx/`. Regenerating them needs an ElevenLabs key: `ELEVENLABS_API_KEY=... node scripts/generate-sfx.mjs`.
+Sound effects and announcer lines ship in `public/sfx/`. The game plays them offline. To rebuild individual cues, install FFmpeg and run `node scripts/generate-sfx.mjs --only ui-move,ui-select`. Synth effects use no API. Fresh voice takes and menu music use `GEMINI_API_KEY`, and regenerating the assist clap uses `ELEVENLABS_API_KEY`. The shared crowd sample lives in `scripts/sfx/`. Add `--reprocess` to reuse cached takes when available. Missing takes are generated and may use API credits.
 
 Why the clock, the judge and the renderer are built the way they are: [docs/decisions.md](docs/decisions.md).
 

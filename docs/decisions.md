@@ -45,9 +45,13 @@ The custom `.stp` format was dropped; nothing loaded it. `.ssc` is preferred whe
 
 One arrow per 15 combo, enforced by the server with a per-player milestone that resets when the combo breaks. Before this, the client attacked every 10 combo while the server wanted 50 and subtracted it, so no attack ever arrived. The client now sends its combo right before an attack, so the server judges the current value. `ATTACK_CONFIG.comboThreshold` and `ATTACK_COMBO_STEP` are pinned together by a test.
 
-## Sound: ElevenLabs, generated offline
+## Sound and announcer
 
-`scripts/generate-sfx.mjs` builds every SFX and announcer line into `public/sfx/` with a manifest. Assets are committed, so the API key is only needed to regenerate. Short cues have their leading silence trimmed, because a click that starts 30 ms late feels like input lag.
+`scripts/generate-sfx.mjs` masters the cues into `public/sfx/` and writes the manifest. `scripts/sound-design.mjs` synthesizes the UI, transition and gameplay sounds at 44.1 kHz. The title and menu share a 120 BPM pulse. Starting a chart gets a much shorter flourish so the first notes have died back when Ready lands. The calibration clap and the menu loop are independent of these cues.
+
+The English announcer uses Gemini TTS. We keep the dry voice centered, with a quiet detuned double and short stereo reflections. Each combo threshold alternates two performances across runs. One ElevenLabs crowd recording underlies the title, 500 combo and clear fanfare. All processing runs offline. The runtime only needs the bundled MP3s and the manifest.
+
+The manifest records the reverb tail separately so the music can come back when the last word ends. Combo calls dip the song less than an outro, and muted speech leaves music alone. A new line fades the previous one out, for example when the final arrow also earns a combo. The welcome runs on the audio clock, survives scrolling into a preview and yields to gameplay.
 
 ## Still true from the first version
 
