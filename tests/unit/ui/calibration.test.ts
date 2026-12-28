@@ -68,21 +68,29 @@ describe('CalibrationScreen', () => {
       key('Space');
     }
 
-    // Chimes once, switches to verify without stopping the metronome
+    // Chimes once, restarts cleanly onto the 1.2 s visual sync check
     expect(audio.play1).toHaveBeenCalledWith('ui-select');
-    expect(audio.stopSong).not.toHaveBeenCalled();
+    expect(audio.setSong).toHaveBeenCalledTimes(2);
     expect(document.querySelector('.calib-verify')!.classList.contains('hidden')).toBe(false);
     expect(document.querySelector('.calib-scale')!.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.calib-nudge-val b')!.textContent).toBe('-110 ms');
 
-    // Preview frame runs on the visual check canvas
-    audio.songTimeAt.mockReturnValue(20000);
-    rafCb!(20000);
+    // Preview frame runs on the single-lane visual check canvas
+    audio.songTimeAt.mockReturnValue(2400);
+    rafCb!(2400);
 
-    // Nudge +5 ms with ], +1 ms with Shift+], then apply with Enter
+    // Live test tap shows hit ms and grade without altering the candidate offset
+    audio.songTimeAt.mockReturnValueOnce(2400 - 110 + 6);
+    key('Space');
+    expect(document.querySelector('.calib-tap-ms')!.textContent).toBe('+6 ms');
+    expect(document.querySelector('.calib-tap-grade')!.textContent).toBe('MARVELOUS');
+    expect(document.querySelector('.calib-nudge-val b')!.textContent).toBe('-110 ms');
+
+    // Nudge +5 ms with ], +1 ms with Shift+] (clears live test taps), then apply with Enter
     key('BracketRight');
     key('BracketRight', { shiftKey: true });
     expect(document.querySelector('.calib-nudge-val b')!.textContent).toBe('-104 ms');
+    expect(document.querySelector('.calib-tap-ms')!.textContent).toBe('—');
     key('Enter');
 
     expect(onDone).toHaveBeenCalledWith(-104);

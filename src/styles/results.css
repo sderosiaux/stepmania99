@@ -103,7 +103,13 @@ body.night .res-fc { box-shadow: none; }
 .calib-progress { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .calib-progress-fill { height: 100%; background: linear-gradient(90deg, var(--accent-magenta), var(--accent-cyan)); transform-origin: left; transform: scaleX(0); transition: transform 0.2s; }
 .calib-verify { display: grid; gap: 0.9rem; justify-items: center; }
-.calib-preview { width: 100%; height: clamp(170px, 26vh, 220px); border-radius: 10px; display: block; }
+.calib-stage { width: 100%; display: grid; grid-template-columns: 1fr minmax(150px, 190px); gap: 1rem; align-items: center; }
+.calib-preview { width: 100%; height: clamp(200px, 28vh, 250px); border-radius: 10px; display: block; }
+.calib-test-tap { display: grid; justify-items: center; gap: 0.3rem; padding: 0.9rem 0.7rem; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); text-align: center; }
+.calib-tap-label { font: 600 0.62rem var(--font-ui); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-muted); }
+.calib-tap-ms { font: 800 1.45rem var(--font-display); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.calib-tap-grade { font: 700 0.75rem var(--font-display); letter-spacing: 0.12em; color: var(--text-secondary); min-height: 1.2em; }
+.calib-tap-avg { font-size: 0.78rem; color: var(--text-muted); min-height: 1.1em; font-variant-numeric: tabular-nums; }
 .calib-nudge { display: flex; align-items: center; gap: 1rem; }
 .calib-nudge-val { display: grid; justify-items: center; min-width: 7.5rem; }
 .calib-nudge-val span { font: 600 0.62rem var(--font-ui); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-muted); }
