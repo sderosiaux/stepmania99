@@ -227,6 +227,15 @@ export class AudioEngine {
     this.clock?.reset();
   }
 
+  /**
+   * How far ahead of the scheduling clock play() starts the music, in song ms. A loop that restarts
+   * this early, read on scheduledSongTimeMs(), lands its first sample where the old pass would have
+   * reached the loop end: the pulse carries across the seam instead of slipping by the margin.
+   */
+  get scheduleLeadMs(): number {
+    return SCHEDULE_MARGIN_S * 1000 * this.rate;
+  }
+
   /** Start the timeline so that song time `fromMs` is heard ~now. Negative = lead-in before the music. */
   play(fromMs: number, fadeInMs = 0): void {
     const ctx = this.context;

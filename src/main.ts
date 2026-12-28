@@ -292,7 +292,7 @@ class App {
     this.syncSongId = entry.id;
     this.select.hide();
     audio.stopMenuMusic(300);
-    void this.songSync.show(entry, difficulty, getSongOffset(entry.id));
+    void this.songSync.show(entry, difficulty, getSongOffset(entry.id), this.settings.offsetMs, this.settings.cmod);
   }
 
   private showPadSetup(): void {

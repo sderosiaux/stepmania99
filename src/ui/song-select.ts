@@ -859,7 +859,7 @@ export class SongSelectScreen {
           : `<button class="btn btn-play" data-act="play"><kbd>Enter</kbd> Play</button>
              <button class="btn btn-ghost" data-act="practice"><kbd>${keyLabel('KeyS')}</kbd> Practice</button>
              <button class="btn btn-ghost" data-act="demo"><kbd>${keyLabel('KeyA')}</kbd> Autoplay</button>
-             ${entry.silent ? '' : `<button class="btn btn-ghost" data-act="sync" title="Loop any section with quarter-note claps to align this song’s offset by ear"><kbd>${keyLabel('KeyU')}</kbd> Sync</button>`}`}
+             ${entry.silent ? '' : `<button class="btn btn-ghost" data-act="sync" title="Loop a section, tap its beat to measure this song’s offset, then check it with arrows"><kbd>${keyLabel('KeyU')}</kbd> Sync</button>`}`}
         <button class="btn btn-ghost" data-act="link" title="Copy a link that opens this chart"><kbd>${keyLabel('KeyL')}</kbd> Share</button>
         <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>${keyLabel('KeyF')}</kbd> <span class="fav-star"></span> Favorite</button>
       </div>`;

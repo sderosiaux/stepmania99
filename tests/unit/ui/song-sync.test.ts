@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Per-song ear sync screen (loop + quarter-note claps + waveform) and live
-// manual gameplay nudging (T for Assist Tick, Shift+[ / ] for song offset).
+// Per-song sync screen: the Listen step (loop + quarter-note claps + waveform),
+// the blind Tap step that measures the offset, the Check step that confirms it
+// with arrows, and live manual gameplay nudging (T for Assist Tick,
+// Shift+[ / ] for song offset).
 
 const audio = vi.hoisted(() => ({
   unlock: vi.fn(async () => {}),
@@ -23,6 +25,7 @@ const audio = vi.hoisted(() => ({
   play1: vi.fn(),
   songTimeAt: vi.fn(() => 0),
   scheduledSongTimeMs: vi.fn(() => 0),
+  scheduleLeadMs: 30,
   songDurationMs: 30000,
   tapeStop: vi.fn(),
   fadeOut: vi.fn(),
@@ -39,7 +42,7 @@ vi.mock('../../../src/ui/dom', async (real) => {
   return { ...(await real<typeof import('../../../src/ui/dom')>()), fitCanvas: () => ({ ctx: noop, w: 400, h: 74 }), toast: vi.fn() };
 });
 
-import { SongSyncScreen, waveformEnvelope } from '../../../src/ui/song-sync';
+import { PASS_TAPS, SongSyncScreen, measureLoopMs, nearestBeat, passVerdict, waveformEnvelope } from '../../../src/ui/song-sync';
 import { SongSelectScreen } from '../../../src/ui/song-select';
 import { GameController } from '../../../src/core/game';
 import { OPTIONS, PANEL_GROUPS, optionForKey } from '../../../src/ui/options';
@@ -85,6 +88,34 @@ describe('waveformEnvelope', () => {
   it('handles empty buffers cleanly', () => {
     const empty = { length: 0, getChannelData: () => new Float32Array(0) } as unknown as AudioBuffer;
     expect(waveformEnvelope(empty, 8)).toEqual([]);
+  });
+});
+
+describe('beat grid helpers', () => {
+  const grid = (bpm: number, n = 100) => Array.from({ length: n }, (_, i) => ({ time: (i * 60000) / bpm }));
+
+  it('nearestBeat gives the closest beat and the signed distance to it', () => {
+    const beats = grid(120);
+    expect(nearestBeat(beats, 970)).toEqual({ index: 2, dev: -30 });
+    expect(nearestBeat(beats, 1040)).toEqual({ index: 2, dev: 40 });
+    expect(nearestBeat(beats, -80)).toEqual({ index: 0, dev: -80 });
+    expect(nearestBeat(beats, 49_500 + 120)).toEqual({ index: 99, dev: 120 });
+    expect(nearestBeat([], 500)).toBeNull();
+  });
+
+  it('measureLoopMs keeps the loop to whole measures, as close to the target as the grid allows', () => {
+    // 120 BPM: 4 measures are exactly 8 s
+    expect(measureLoopMs(grid(120), 10_000, 8000)).toBe(8000);
+    // 140 BPM: 5 measures (8571 ms) are closer to 8 s than 4 (6857 ms)
+    expect(measureLoopMs(grid(140), 10_000, 8000)).toBeCloseTo((20 * 60000) / 140, 6);
+    // Past the end of the grid there is nothing to snap to
+    expect(measureLoopMs(grid(120, 10), 4000, 8000)).toBe(8000);
+  });
+
+  it('passVerdict: scattered taps are not trusted, a median within 5 ms is in sync', () => {
+    expect(passVerdict({ median: -30, spread: 9 })).toBe('off');
+    expect(passVerdict({ median: 5, spread: 9 })).toBe('centered');
+    expect(passVerdict({ median: 1, spread: 25 })).toBe('noisy');
   });
 });
 
@@ -159,8 +190,136 @@ describe('SongSyncScreen', () => {
     await screen.show(entry, 'Hard', -56);
     key('Digit0');
     expect(document.querySelector('.calib-nudge-val b')!.textContent).toBe('0 ms');
+    expect(document.querySelector('.sync-was')!.textContent).toBe('was -56 ms');
     key('Escape');
     expect(onDone).toHaveBeenCalledWith(null);
+  });
+
+  it('loops whole measures and restarts one play() lead before the end, on the scheduling clock', async () => {
+    const bpm = 140;
+    await screen.show({ ...entry, bpmMin: bpm, bpmMax: bpm, timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm }], stops: [], delays: [] } }, 'Hard', 0);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    const loopEnd = 10_000 + (20 * 60000) / bpm;
+
+    audio.scheduledSongTimeMs.mockReturnValue(loopEnd - 31);
+    rafCb!(0);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+
+    audio.scheduledSongTimeMs.mockReturnValue(loopEnd - 30);
+    rafCb!(16);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(audio.play).toHaveBeenLastCalledWith(10_000, 40);
+  });
+
+  describe('Tap and Check steps', () => {
+    const GLOBAL = 20;
+    const keys = ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'KeyS', 'KeyL'];
+    const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
+    const progress = () => $('.calib-progress-fill').style.transform;
+    /** A press heard at this song time, through the gameplay input queue */
+    const tap = (heardMs: number, i = 0) => {
+      const code = keys[i % keys.length]!;
+      audio.songTimeAt.mockReturnValue(heardMs);
+      key(code);
+      window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+      rafCb!(0);
+    };
+    /** One pass of taps `ms` off the grid on average. The grid is at 120 BPM, heard at chart time + global + song offset */
+    const pass = (ms: number, songOffset: number, scatter = 6) => {
+      for (let i = 0; i < PASS_TAPS; i++) tap(11_000 + i * 500 + GLOBAL + songOffset + ms + ((i % 3) - 1) * scatter, i);
+    };
+
+    it('Tap measures blind: no claps, no arrows, no tap shown until the pass ends, then one key applies the correction', async () => {
+      await screen.show(entry, 'Hard', -50, GLOBAL);
+      key('Digit2');
+      expect($('.sync-step.on').dataset.mode).toBe('tap');
+      expect($('.sync-tap').classList.contains('hidden')).toBe(false);
+      expect($('.calib-preview').classList.contains('hidden')).toBe(true);
+      expect($('.sync-clap-state').textContent).toBe('CLAPS OFF');
+
+      // Nothing follows the grid: no clap is scheduled, and the arrows are taps instead of loop moves
+      audio.scheduleAt.mockClear();
+      audio.play.mockClear();
+      audio.scheduledSongTimeMs.mockReturnValue(10_200);
+      rafCb!(0);
+      expect(audio.scheduleAt).not.toHaveBeenCalled();
+
+      // A press in the first 600 ms of a lap (the seam) stays out of the pass
+      tap(10_300);
+      expect(progress()).toBe('scaleX(0)');
+
+      // 23 taps, 30 ms early: counted, but nowhere on screen
+      for (let i = 0; i < PASS_TAPS - 1; i++) tap(11_000 + i * 500 + GLOBAL - 50 - 30 + ((i % 3) - 1) * 6, i);
+      expect(progress()).toBe(`scaleX(${(PASS_TAPS - 1) / PASS_TAPS})`);
+      expect(document.querySelectorAll('.sync-dot')).toHaveLength(0);
+      expect($('.sync-track-note').textContent).toContain('hidden until the pass ends');
+      expect(document.querySelector('[data-act="propose"]')).toBeNull();
+      expect(audio.play).not.toHaveBeenCalled();
+
+      // The 24th ends the pass on a chime, shows the taps and proposes -30 ms
+      audio.play1.mockClear();
+      tap(11_000 + 23 * 500 + GLOBAL - 50 - 30);
+      expect(audio.play1).toHaveBeenCalledWith('ui-select');
+      expect(document.querySelectorAll('.sync-dot')).toHaveLength(PASS_TAPS);
+      expect($('.sync-pass').dataset.verdict).toBe('off');
+      expect($('.sync-pass b').textContent).toBe('-30 ms');
+      expect($('.sync-proposal').textContent).toContain('30 ms early');
+      expect($('[data-act="propose"]').textContent).toContain('Set offset to -80 ms');
+      // Proposed, not applied
+      expect($('.calib-nudge-val b').textContent).toBe('-50 ms');
+
+      key('KeyO');
+      expect($('.calib-nudge-val b').textContent).toBe('-80 ms');
+      expect($('.sync-step.on').dataset.mode).toBe('check');
+      expect($('.calib-preview').classList.contains('hidden')).toBe(false);
+      expect($('.sync-tap').classList.contains('hidden')).toBe(true);
+
+      // Check at the new offset: hits land on the grid, the pass confirms and proposes nothing
+      pass(2, -80);
+      const chips = document.querySelectorAll<HTMLElement>('.sync-pass');
+      expect(chips).toHaveLength(2);
+      expect(chips[1]!.dataset.verdict).toBe('centered');
+      expect($('.calib-readout').textContent).toContain('Locked in');
+      expect(document.querySelector('[data-act="propose"]')).toBeNull();
+
+      key('Enter');
+      expect(onDone).toHaveBeenCalledWith(-80);
+    });
+
+    it('a pass with arrows never proposes an offset, and points at the global offset when the blind pass was centered', async () => {
+      await screen.show(entry, 'Hard', 0, GLOBAL);
+      key('Digit3');
+      pass(-14, 0);
+      expect($('.sync-pass').dataset.verdict).toBe('off');
+      expect($('.calib-readout').textContent).toContain('With arrows you hit 14 ms early');
+      expect($('.calib-readout').textContent).toContain('measure it in step');
+      expect(document.querySelector('[data-act="propose"]')).toBeNull();
+      key('KeyO');
+      expect($('.calib-nudge-val b').textContent).toBe('0 ms');
+
+      key('Digit2');
+      pass(1, 0);
+      expect($('.calib-readout').textContent).toContain('In sync by ear');
+      key('Digit3');
+      pass(-14, 0);
+      expect($('.calib-readout').textContent).toContain('global offset');
+    });
+
+    it('scattered taps are not turned into a correction, and a nudge restarts the pass', async () => {
+      await screen.show(entry, 'Hard', 0, GLOBAL);
+      key('Digit2');
+      pass(-30, 0, 60);
+      expect($('.sync-pass').dataset.verdict).toBe('noisy');
+      expect($('.calib-readout').textContent).toContain('Too scattered');
+      expect(document.querySelector('[data-act="propose"]')).toBeNull();
+
+      for (let i = 0; i < 5; i++) tap(11_000 + i * 500 + GLOBAL, i);
+      expect(progress()).toBe(`scaleX(${5 / PASS_TAPS})`);
+      key('BracketRight');
+      expect(progress()).toBe('scaleX(0)');
+      // The reading was taken at 0 ms: it says nothing of +5 ms
+      expect($('.calib-readout').textContent).toContain('No reading at this offset yet');
+    });
   });
 });
 

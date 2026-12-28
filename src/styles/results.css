@@ -120,16 +120,67 @@ body.night .res-fc { box-shadow: none; }
 .calib-readout b { color: var(--accent-cyan); font-family: var(--font-display); }
 .calib-actions { display: flex; justify-content: flex-end; gap: 0.7rem; }
 
-/* Per-song ear sync */
-.sync-card { gap: 1.15rem; }
+/* Per-song sync: listen, tap, check */
+.sync-card { gap: 1.15rem; max-height: 96vh; overflow-y: auto; }
 .sync-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .sync-song { display: grid; justify-items: end; gap: 0.1rem; text-align: right; }
 .sync-song b { font-size: 1.05rem; color: var(--text-primary); }
 .sync-song span { font-size: 0.8rem; color: var(--text-secondary); }
+.sync-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.sync-step { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.75rem; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); color: var(--text-secondary); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.18s var(--ease-out), background 0.18s var(--ease-out), color 0.18s var(--ease-out); }
+.sync-step span { display: grid; gap: 0.05rem; min-width: 0; }
+.sync-step b { font: 700 0.8rem var(--font-display); letter-spacing: 0.12em; text-transform: uppercase; }
+.sync-step em { font-style: normal; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-step:hover { border-color: var(--line-strong); color: var(--text-primary); }
+.sync-step:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
+.sync-step.on { border-color: var(--accent-cyan); background: color-mix(in srgb, var(--accent-cyan) 10%, transparent); color: var(--text-primary); }
+.sync-step.on kbd { background: var(--accent-cyan); border-color: var(--accent-cyan); color: var(--bg-void); }
 .sync-wave-wrap { display: grid; gap: 0.45rem; cursor: pointer; }
 .sync-wave { width: 100%; height: 74px; border-radius: 10px; background: rgba(8, 6, 26, 0.75); border: 1px solid var(--line); display: block; }
 .sync-wave-meta { display: flex; justify-content: space-between; font: 600 0.7rem var(--font-display); letter-spacing: 0.14em; color: var(--text-muted); text-transform: uppercase; }
 .sync-clap-state { color: var(--accent-cyan); }
+/* Past the Listen step the loop is picked: the waveform shrinks to a strip */
+.sync-card:not([data-mode="listen"]) .sync-wave { height: 40px; }
+.sync-work { display: grid; gap: inherit; }
+.sync-side { display: grid; gap: 0.9rem; }
+/* Check: the lane on the left, the last hit and the offset beside it */
+.sync-card[data-mode="check"] .sync-work { grid-template-columns: minmax(0, 1fr) minmax(200px, 230px); gap: 1rem; align-items: center; }
+.sync-card[data-mode="check"] .calib-nudge { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.sync-card[data-mode="check"] .calib-nudge-val { grid-area: 1 / 1 / 2 / -1; }
+.sync-card .calib-preview { height: clamp(170px, 25vh, 230px); }
+.sync-tap { display: grid; gap: 0.6rem; }
+.sync-track { overflow: hidden; }
+.sync-marv { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--judge-marvelous) 8%, transparent); border-inline: 1px dashed color-mix(in srgb, var(--judge-marvelous) 32%, transparent); }
+.sync-track-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 0.2rem 0.7rem; border-radius: 999px; background: var(--glass-strong); font: 600 0.66rem var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; pointer-events: none; }
+.sync-track-note:empty { display: none; }
+.sync-dot { position: absolute; top: 24%; bottom: 24%; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--accent-magenta); opacity: 0.7; }
+.sync-median { position: absolute; top: 4px; bottom: 4px; width: 2px; margin-left: -1px; background: var(--accent-cyan); box-shadow: 0 0 10px var(--accent-cyan); }
+.sync-was { font-size: 0.7rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sync-passes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; min-height: 1.9rem; }
+.sync-pass { display: inline-flex; align-items: baseline; gap: 0.45rem; padding: 0.25rem 0.7rem; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); font-size: 0.78rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.sync-pass i { font: 700 0.6rem var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
+.sync-pass b { font-family: var(--font-display); color: var(--text-primary); }
+.sync-pass em { font-style: normal; }
+.sync-pass[data-verdict="centered"] { border-color: color-mix(in srgb, var(--accent-success) 55%, transparent); }
+.sync-pass[data-verdict="centered"] em { color: var(--accent-success); }
+.sync-pass[data-verdict="off"] { border-color: color-mix(in srgb, var(--accent-gold) 50%, transparent); }
+.sync-pass[data-verdict="off"] em { color: var(--accent-gold); }
+.sync-pass-sep { color: var(--text-muted); }
+.sync-pass-none { padding: 0.25rem 0; font-size: 0.78rem; color: var(--text-muted); }
+/* Two lines kept: the card is centered, and would jump each time the reading changes length */
+.sync-card .calib-readout { min-height: 3.2em; line-height: 1.55; }
+.sync-card .calib-actions { flex-wrap: wrap; }
+.sync-proposal { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.9rem; padding: 0.45rem 0.8rem; border-radius: 10px; background: color-mix(in srgb, var(--accent-gold) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent-gold) 35%, transparent); }
+.calib-readout .sync-proposal b { color: var(--accent-gold); }
+.sync-proposal .btn { margin-left: auto; }
+@media (max-height: 820px) {
+  .sync-card { padding: 1.3rem 1.8rem; gap: 0.75rem; }
+  .sync-card[data-mode="listen"] .sync-wave { height: 52px; }
+}
+@media (max-width: 620px) {
+  .sync-step em { display: none; }
+  .sync-card[data-mode="check"] .sync-work { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Dance pad setup */
 .pad-arrows { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.9rem; }

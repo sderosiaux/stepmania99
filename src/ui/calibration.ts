@@ -2,8 +2,8 @@ import { audio } from '../audio';
 import { keyLabel } from '../arcade/keys';
 import { gradeForOffset } from '../core/judge';
 import { JUDGMENT_LABEL, THEME } from '../render/theme';
-import { KEY_TO_DIRECTION, TIMING_WINDOWS, type JudgmentGrade } from '../types';
-import { fitCanvas } from './dom';
+import { KEY_TO_DIRECTION, type JudgmentGrade } from '../types';
+import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-lane';
 
 // ============================================================================
 // Offset calibration: two-step audio calibration and visual verification.
@@ -33,21 +33,6 @@ const TRACK_RANGE_MS = 160;
 const OFFSET_LIMIT_MS = 300;
 const MAX_TEST_TAPS = 8;
 
-/** Arrow silhouette pointing up, in a unit box (matches render/playfield.ts) */
-const ARROW_POINTS: readonly [number, number][] = [
-  [0, -0.5],
-  [0.5, -0.02],
-  [0.5, 0.16],
-  [0.36, 0.16],
-  [0.15, -0.05],
-  [0.15, 0.5],
-  [-0.15, 0.5],
-  [-0.15, -0.05],
-  [-0.36, 0.16],
-  [-0.5, 0.16],
-  [-0.5, -0.02],
-];
-
 export interface CalibrationCallbacks {
   onDone: (offsetMs: number | null) => void;
 }
@@ -67,15 +52,6 @@ export function robustOffset(deviations: number[]): { offset: number; spread: nu
 
 const fmt = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
 const clampOffset = (ms: number): number => Math.max(-OFFSET_LIMIT_MS, Math.min(OFFSET_LIMIT_MS, Math.round(ms)));
-
-function drawUpArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.beginPath();
-  ARROW_POINTS.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x * size, y * size) : ctx.lineTo(x * size, y * size)));
-  ctx.closePath();
-  ctx.restore();
-}
 
 export class CalibrationScreen {
   private readonly root: HTMLElement;
@@ -316,119 +292,26 @@ export class CalibrationScreen {
     if (taps.length > TARGET_TAPS) taps[0]!.remove();
   }
 
-  /** Draw a single fixed receptor, ±22.5 ms Marvelous band, sharp on-beat flash, and one approaching arrow */
+  /** One arrow per clap on the gameplay clock, with a sharp flash right on the beat */
   private drawVerify(now: number): void {
     const canvas = this.root.querySelector('.calib-preview') as HTMLCanvasElement | null;
     if (!canvas) return;
-    const { ctx, w, h } = fitCanvas(canvas);
     const songNow = audio.songTimeAt(now) - this.candidate;
-    const receptorY = Math.round(h * 0.28);
-    const arrowSize = Math.min(48, Math.max(34, h * 0.2));
-    const cx = Math.round(w / 2);
-    const laneW = Math.min(w - 12, arrowSize * 3.1);
-    // Crisp speed (~340–440 px/s) so 22.5 ms is ~8–10 px and easy to read on a single fixed lane
-    const pxPerSec = Math.max(280, Math.min(440, this.cmod * 0.5));
-    const marvHalfPx = (TIMING_WINDOWS.marvelous / 1000) * pxPerSec;
-
-    // Single-lane backdrop
-    const left = cx - laneW / 2;
-    ctx.fillStyle = 'rgba(8, 6, 26, 0.78)';
-    ctx.fillRect(left, 0, laneW, h);
-    ctx.strokeStyle = 'rgba(160, 140, 255, 0.3)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(left + 0.5, 0.5, laneW - 1, h - 1);
-
-    // ±22.5 ms Marvelous zone around the receptor line
-    ctx.fillStyle = 'rgba(34, 231, 255, 0.1)';
-    ctx.fillRect(left + 1, receptorY - marvHalfPx, laneW - 2, marvHalfPx * 2);
-    ctx.font = '600 10px "Chakra Petch", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(159, 245, 255, 0.55)';
-    ctx.textAlign = 'right';
-    ctx.fillText('±22.5 ms', left + laneW - 6, receptorY - marvHalfPx - 4);
-
-    // Sharp on-beat flash (32 ms decay so flash ↔ clap simultaneity is crisp)
     const curBeat = Math.floor(songNow / VERIFY_BEAT_MS);
-    const sinceBeat = songNow - curBeat * VERIFY_BEAT_MS;
-    const flash = curBeat >= 0 && sinceBeat >= 0 ? Math.exp(-sinceBeat / 32) : 0;
-
-    if (flash > 0.04) {
-      ctx.save();
-      ctx.fillStyle = `rgba(220, 252, 255, ${flash * 0.32})`;
-      ctx.fillRect(left + 1, receptorY - marvHalfPx, laneW - 2, marvHalfPx * 2);
-      ctx.fillStyle = `rgba(255, 255, 255, ${flash * 0.85})`;
-      ctx.fillRect(left + 1, receptorY - 1.5, laneW - 2, 3);
-      ctx.restore();
+    const arrows: number[] = [];
+    for (let b = Math.max(0, Math.floor((songNow - LANE_PAST_MS) / VERIFY_BEAT_MS)); b * VERIFY_BEAT_MS <= songNow + LANE_AHEAD_MS; b++) {
+      arrows.push(b * VERIFY_BEAT_MS - songNow);
     }
-
-    // Center target hairline
-    ctx.strokeStyle = flash > 0.15 ? '#ffffff' : 'rgba(255, 255, 255, 0.38)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(left, receptorY);
-    ctx.lineTo(left + laneW, receptorY);
-    ctx.stroke();
-
-    // Fixed center UP receptor
-    if (flash > 0.05) {
-      ctx.save();
-      ctx.globalAlpha = flash * 0.55;
-      ctx.fillStyle = THEME.accent.cyan;
-      ctx.beginPath();
-      ctx.arc(cx, receptorY, arrowSize * (0.52 + (1 - flash) * 0.4), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    drawUpArrow(ctx, cx, receptorY, arrowSize * (1 - 0.05 * flash));
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.05 + flash * 0.35})`;
-    ctx.fill();
-    ctx.strokeStyle = flash > 0.25 ? '#ffffff' : THEME.accent.cyan;
-    ctx.lineWidth = 2 + flash * 2;
-    ctx.stroke();
-
-    // Approaching single arrow + sharp horizontal center tick
-    const firstBeat = Math.max(0, Math.floor((songNow - 220) / VERIFY_BEAT_MS));
-    const lastBeat = Math.ceil((songNow + ((h - receptorY + arrowSize) / pxPerSec) * 1000) / VERIFY_BEAT_MS);
-    for (let b = firstBeat; b <= lastBeat; b++) {
-      const dtMs = b * VERIFY_BEAT_MS - songNow;
-      const y = receptorY + (dtMs / 1000) * pxPerSec;
-      if (y > h + arrowSize || y < -arrowSize) continue;
-      const alpha = dtMs < 0 ? Math.max(0, 1 + dtMs / 160) : 1;
-      if (alpha <= 0.02) continue;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      // Fine alignment tick extending slightly past the arrow so center-vs-line error is obvious
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - arrowSize * 0.82, y);
-      ctx.lineTo(cx + arrowSize * 0.82, y);
-      ctx.stroke();
-      drawUpArrow(ctx, cx, y, arrowSize * 0.94);
-      ctx.fillStyle = THEME.quant[4]!;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Recent test-tap marker on the lane so the player sees where their press landed vs the receptor
     const lastTap = this.testTaps[this.testTaps.length - 1];
-    if (lastTap && now - lastTap.at < 900) {
-      const fade = 1 - (now - lastTap.at) / 900;
-      const tapY = receptorY - (lastTap.offset / 1000) * pxPerSec;
-      if (tapY >= 4 && tapY <= h - 4) {
-        ctx.save();
-        ctx.globalAlpha = fade;
-        ctx.strokeStyle = THEME.judgment[lastTap.grade];
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(left + 6, tapY);
-        ctx.lineTo(left + laneW - 6, tapY);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
+    drawSyncLane(canvas, {
+      arrows,
+      pxPerSec: lanePxPerSec(this.cmod),
+      // 32 ms decay so flash ↔ clap simultaneity is crisp
+      flash: curBeat >= 0 ? Math.exp(-(songNow - curBeat * VERIFY_BEAT_MS) / 32) : 0,
+      glow: null,
+      // Where the press landed vs the receptor
+      tap: lastTap && now - lastTap.at < 900 ? { offset: lastTap.offset, color: THEME.judgment[lastTap.grade], alpha: 1 - (now - lastTap.at) / 900 } : null,
+    });
   }
 
   private updateReadout(): void {

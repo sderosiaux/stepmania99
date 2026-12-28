@@ -57,7 +57,7 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
   songsync: {
     label: 'Sync song',
     keys: ['U'],
-    hint: 'Loop any section of this song with quarter-note claps to align its offset by ear',
+    hint: 'Loop a section of this song, tap its beat to measure the offset, then check it with arrows',
     value: () => 'Beat sync',
     solo: true,
   },

@@ -1,34 +1,90 @@
-import type { Difficulty } from '../types';
+import { TIMING_WINDOWS, type Difficulty, type JudgmentGrade } from '../types';
 import type { SongEntry } from '../core/manifest';
 import { assetUrl, loadSong, songDir } from '../core/loader';
+import { gradeForOffset } from '../core/judge';
 import { buildTimingData } from '../core/timing-data';
 import { audio } from '../audio';
+import { input } from '../input';
+import { keyLabel } from '../arcade/keys';
+import { JUDGMENT_LABEL, THEME } from '../render/theme';
+import { robustOffset } from './calibration';
 import { escapeHtml, fitCanvas } from './dom';
 import { SONG_OFFSET_LIMIT_MS } from './storage';
+import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-lane';
 
 // ============================================================================
-// Per-song ear sync: loops an 8-second section of the song with crisp 1-2-3-4
-// quarter-note claps on the chart's beat grid (never dense 16th streams).
+// Per-song sync, in three steps over one looping section of the song.
 //
-// Because the music and the claps travel through the exact same AudioContext
-// pipeline to the speakers/AirPods, hardware output latency and display lag
-// cancel out completely. Nudge [ / ] until the clap merges into the kick drum,
-// click anywhere on the waveform (or ← / →) to pick a clear drum section, then
-// press Enter to save the offset for this song alone.
+// 1 Listen: quarter-note claps on the chart's beat grid, over the music. Both
+//   leave through the same AudioContext, so output latency and display lag
+//   cancel out. Good to 20-30 ms: closer than that, two attacks fuse and the
+//   ear no longer tells which one leads. That is the width of the Marvelous
+//   window, so the ear cannot finish the job.
+//
+// 2 Tap: the player taps the beat they hear, 24 times. One tap is noisy, the
+//   median of 24 is good to a few ms. Nothing on screen follows the grid while
+//   they tap, not even where each tap landed. A player who sees the grid taps
+//   partly to it: the gap reads as a fraction of the real one, and a constant
+//   personal bias is added again on every pass. That is how the live Auto-sync
+//   ran away. The correction is proposed, never applied on its own.
+//
+// 3 Check: red quarter notes scroll on the gameplay clock at the new offset
+//   and are judged like in a song. This step confirms, it does not measure:
+//   its figure reads low, for the reason above.
+//
+// Steps 2 and 3 read taps from the gameplay input queue: same keys, same pad,
+// same timestamps as a song. The loop spans whole measures and restarts on
+// the scheduling clock, so the pulse carries across the seam and the tapping
+// hand is not thrown on every lap.
 // ============================================================================
 
 const LOOP_MS = 8000;
 const CLAP_LOOKAHEAD_MS = 350;
 const WAVE_BINS = 220;
+/** Taps in a pass. The median of 24 taps spread 15 ms apart is good to about ±4 ms */
+export const PASS_TAPS = 24;
+/** A pass this close to the grid is in sync: the median itself is no finer */
+const CENTERED_MS = 5;
+/** Same band as calibration: past this spread the median is not worth applying */
+const NOISY_MS = 25;
+/** Taps this soon into a lap stay out of the pass: the restart can be a frame late and fades in */
+const SEAM_GUARD_MS = 600;
+/** Further than this from every beat, a press is not an attempt at one */
+const MAX_TAP_DEV_MS = 250;
+/** The tap scale spans ±this */
+const TRACK_RANGE_MS = 120;
+const MAX_PASSES = 5;
+const HIT_FLASH_MS = 160;
 
 export interface SongSyncCallbacks {
   onDone: (offsetMs: number | null) => void;
 }
 
+export type SyncMode = 'listen' | 'tap' | 'check';
+
+export interface SyncPass {
+  mode: 'tap' | 'check';
+  /** Song offset the taps were measured against */
+  at: number;
+  /** Median tap, ms off the grid (late > 0) */
+  median: number;
+  spread: number;
+  taps: readonly number[];
+}
+
+export type PassVerdict = 'centered' | 'off' | 'noisy';
+
 interface BeatMark {
   time: number;
   downbeat: boolean;
 }
+
+const MODES: readonly SyncMode[] = ['listen', 'tap', 'check'];
+const STEPS: Record<SyncMode, { label: string; sub: string }> = {
+  listen: { label: 'Listen', sub: 'claps on the drums' },
+  tap: { label: 'Tap', sub: 'measure, eyes off' },
+  check: { label: 'Check', sub: 'play the reds' },
+};
 
 const fmt = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
 const clampOffset = (ms: number): number => Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, Math.round(ms)));
@@ -36,6 +92,7 @@ const fmtTime = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+const side = (ms: number): string => `${Math.abs(ms)} ms ${ms < 0 ? 'early' : 'late'}`;
 
 /** Peak-normalized RMS bins across the song so loud drum sections stand out at a glance */
 export function waveformEnvelope(buffer: AudioBuffer, bins = WAVE_BINS): number[] {
@@ -64,13 +121,61 @@ export function waveformEnvelope(buffer: AudioBuffer, bins = WAVE_BINS): number[
   return max > 0 ? out.map((v) => v / max) : out;
 }
 
+/** Index of the first beat at or after `t`, `beats.length` when there is none. `beats` is sorted by time */
+function firstBeatFrom(beats: readonly { time: number }[], t: number): number {
+  let lo = 0;
+  let hi = beats.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (beats[mid]!.time < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The beat closest to `t`, and how far `t` is from it (ms, late > 0) */
+export function nearestBeat(beats: readonly { time: number }[], t: number): { index: number; dev: number } | null {
+  if (beats.length === 0) return null;
+  const next = Math.min(firstBeatFrom(beats, t), beats.length - 1);
+  const index = next > 0 && t - beats[next - 1]!.time <= beats[next]!.time - t ? next - 1 : next;
+  return { index, dev: t - beats[index]!.time };
+}
+
+/**
+ * Loop length closest to `targetMs` that spans whole measures, counted from the first beat at or after
+ * `fromMs`. The loop may start anywhere: a length in whole measures is what keeps the pulse and the
+ * downbeat in place across the seam. `targetMs` when the grid runs out.
+ */
+export function measureLoopMs(beats: readonly { time: number }[], fromMs: number, targetMs: number): number {
+  const first = firstBeatFrom(beats, fromMs);
+  let best = targetMs;
+  let bestGap = Infinity;
+  for (let i = first + 4; i < beats.length; i += 4) {
+    const len = beats[i]!.time - beats[first]!.time;
+    const gap = Math.abs(len - targetMs);
+    if (gap >= bestGap) break;
+    best = len;
+    bestGap = gap;
+  }
+  return best;
+}
+
+export function passVerdict(pass: Pick<SyncPass, 'median' | 'spread'>): PassVerdict {
+  if (pass.spread >= NOISY_MS) return 'noisy';
+  return Math.abs(pass.median) <= CENTERED_MS ? 'centered' : 'off';
+}
+
 export class SongSyncScreen {
   private readonly root: HTMLElement;
   private visible = false;
   private token = 0;
   private raf = 0;
+  private mode: SyncMode = 'listen';
   private offset = 0;
   private initial = 0;
+  /** Global hardware offset (real ms): taps and arrows are read through it, as in a song */
+  private globalOffset = 0;
+  private cmod = 500;
   private muted = false;
   private durationMs = 0;
   private loopStartMs = 0;
@@ -78,6 +183,12 @@ export class SongSyncScreen {
   private beats: BeatMark[] = [];
   private nextBeat = 0;
   private wave: number[] = [];
+  /** Taps of the pass being made, ms off their beat */
+  private devs: number[] = [];
+  private passes: SyncPass[] = [];
+  /** Check step: the last press, and the beats already hit this lap (their arrows are gone) */
+  private lastHit: { offset: number; grade: JudgmentGrade; at: number } | null = null;
+  private hitBeats = new Set<number>();
 
   constructor(
     parent: HTMLElement,
@@ -86,35 +197,75 @@ export class SongSyncScreen {
     this.root = document.createElement('div');
     this.root.className = 'calib hidden';
     parent.appendChild(this.root);
+    this.root.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button');
+      if (!btn) return;
+      // Every key here is a hotkey: a button left focused would fire again on Space or Enter
+      btn.blur();
+      if (btn.dataset.act === 'propose') this.applyProposal();
+    });
   }
 
-  async show(entry: SongEntry, difficulty: Difficulty, currentOffset: number): Promise<void> {
+  async show(entry: SongEntry, difficulty: Difficulty, currentOffset: number, globalOffsetMs = 0, cmod = 500): Promise<void> {
     const tok = ++this.token;
     this.visible = true;
+    this.mode = 'listen';
     this.offset = clampOffset(currentOffset);
     this.initial = this.offset;
+    this.globalOffset = globalOffsetMs;
+    this.cmod = cmod;
     this.muted = false;
     this.beats = [];
     this.wave = [];
     this.durationMs = 0;
+    this.passes = [];
+    this.resetPass();
 
+    const marv = (TIMING_WINDOWS.marvelous / TRACK_RANGE_MS) * 50;
     this.root.innerHTML = `
       <div class="calib-card sync-card glass">
         <div class="sync-head">
           <h2>Sync song</h2>
           <div class="sync-song"><b>${escapeHtml(entry.title)}</b><span>${escapeHtml(entry.artist)} · ${Math.round(entry.bpmMin)} BPM</span></div>
         </div>
-        <p class="calib-lead">Listen to the quarter-note claps against the drums. Click the waveform or press <kbd>←</kbd><kbd>→</kbd> to pick a clear beat section.</p>
-        <div class="sync-wave-wrap" title="Click anywhere to move the 8-second loop">
+        <div class="sync-steps" role="tablist" aria-label="Sync steps">
+          ${MODES.map((m, i) => `<button class="sync-step" role="tab" data-mode="${m}"><kbd>${i + 1}</kbd><span><b>${STEPS[m].label}</b><em>${STEPS[m].sub}</em></span></button>`).join('')}
+        </div>
+        <p class="calib-lead"></p>
+        <div class="sync-wave-wrap" title="Click anywhere to move the loop">
           <canvas class="sync-wave" aria-label="Song waveform and loop region"></canvas>
           <div class="sync-wave-meta"><span class="sync-range">Loading audio…</span><span class="sync-clap-state"></span></div>
         </div>
-        <div class="calib-nudge">
-          <button class="btn" data-nudge="-5" title="Move claps earlier (Shift+[ for −1 ms)"><kbd>[</kbd> −5 ms</button>
-          <div class="calib-nudge-val"><span>Song offset</span><b>${fmt(this.offset)}</b></div>
-          <button class="btn" data-nudge="5" title="Move claps later (Shift+] for +1 ms)">+5 ms <kbd>]</kbd></button>
+        <div class="sync-work">
+          <div class="sync-tap">
+            <div class="calib-scale">
+              <span>EARLY</span>
+              <div class="calib-track sync-track">
+                <i class="sync-marv" style="left:${50 - marv}%;width:${marv * 2}%" title="Marvelous, ±${TIMING_WINDOWS.marvelous} ms"></i>
+                <i class="calib-zero"></i>
+                <span class="sync-track-note"></span>
+              </div>
+              <span>LATE</span>
+            </div>
+            <div class="calib-progress"><div class="calib-progress-fill"></div></div>
+          </div>
+          <canvas class="calib-preview" aria-label="Red quarter notes on this song’s beat grid"></canvas>
+          <div class="sync-side">
+            <div class="calib-test-tap">
+              <span class="calib-tap-label">Check pass</span>
+              <b class="calib-tap-ms">—</b>
+              <span class="calib-tap-grade"></span>
+              <span class="calib-tap-avg"></span>
+            </div>
+            <div class="calib-nudge">
+              <button class="btn" data-nudge="-5" title="Grid earlier: claps and arrows come sooner (Shift+[ for −1 ms)"><kbd>[</kbd> −5 ms</button>
+              <div class="calib-nudge-val"><span>Song offset</span><b>${fmt(this.offset)}</b><small class="sync-was"></small></div>
+              <button class="btn" data-nudge="5" title="Grid later: claps and arrows come later (Shift+] for +1 ms)">+5 ms <kbd>]</kbd></button>
+            </div>
+          </div>
         </div>
         <p class="calib-verify-hint">Clap sounds <b>late</b> (after the beat) → <kbd>[</kbd> · <b>early</b> (before the beat) → <kbd>]</kbd></p>
+        <div class="sync-passes" aria-live="polite"></div>
         <div class="calib-readout"></div>
         <div class="calib-actions">
           <button class="btn" data-act="cancel"><kbd>Esc</kbd> Cancel</button>
@@ -131,6 +282,7 @@ export class SongSyncScreen {
     this.root.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach((b) =>
       b.addEventListener('click', (e) => this.nudge(Math.sign(Number(b.dataset.nudge)) * (e.shiftKey ? 1 : 5)))
     );
+    this.root.querySelectorAll<HTMLButtonElement>('.sync-step').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode as SyncMode)));
     const waveWrap = this.root.querySelector('.sync-wave-wrap') as HTMLElement;
     waveWrap.addEventListener('pointerdown', (e) => {
       if (this.durationMs <= 0) return;
@@ -176,25 +328,31 @@ export class SongSyncScreen {
   }
 
   private jumpTo(startMs: number): void {
-    const len = Math.min(LOOP_MS, Math.max(2000, this.durationMs));
-    this.loopStartMs = Math.max(0, Math.min(Math.max(0, this.durationMs - len), startMs));
+    const start = Math.max(0, startMs);
+    const len = measureLoopMs(this.beats, start - this.offset, LOOP_MS);
+    this.loopStartMs = Math.max(0, Math.min(start, this.durationMs - len));
     this.loopEndMs = Math.min(this.durationMs, this.loopStartMs + len);
+    this.resetPass();
     this.startLoop();
     this.updateUi();
   }
 
   private startLoop(): void {
-    audio.play(this.loopStartMs, 40);
-    this.resetClapCursor(this.loopStartMs);
+    this.restartLap();
     cancelAnimationFrame(this.raf);
     const tick = () => {
       if (!this.visible) return;
       audio.sync();
-      const nowMs = audio.songTimeAt(performance.now());
-      if (nowMs >= this.loopEndMs) {
-        audio.play(this.loopStartMs, 40);
-        this.resetClapCursor(this.loopStartMs);
-      } else if (!this.muted) {
+      const now = performance.now();
+      // Before the restart below: a press belongs to the lap it was made in
+      if (this.mode !== 'listen') {
+        input.pollGamepads();
+        for (const ev of input.drain()) if (ev.pressed) this.onTap(ev.timestamp);
+      }
+      // On the scheduling clock and one play() lead early, so the next lap starts where this one ends
+      if (audio.scheduledSongTimeMs() >= this.loopEndMs - audio.scheduleLeadMs) {
+        this.restartLap();
+      } else if (this.mode === 'listen' && !this.muted) {
         const horizon = Math.min(this.loopEndMs, audio.scheduledSongTimeMs() + CLAP_LOOKAHEAD_MS);
         while (this.nextBeat < this.beats.length) {
           const b = this.beats[this.nextBeat]!;
@@ -204,16 +362,96 @@ export class SongSyncScreen {
           this.nextBeat++;
         }
       }
-      this.drawWave(nowMs);
+      this.drawWave(audio.songTimeAt(now));
+      if (this.mode === 'check') this.drawLane(now);
       this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
   }
 
+  private restartLap(): void {
+    audio.play(this.loopStartMs, 40);
+    this.resetClapCursor(this.loopStartMs);
+    this.hitBeats.clear();
+  }
+
   private resetClapCursor(fromMs: number): void {
-    let i = 0;
-    while (i < this.beats.length && this.beats[i]!.time + this.offset < fromMs) i++;
-    this.nextBeat = i;
+    this.nextBeat = firstBeatFrom(this.beats, fromMs - this.offset);
+  }
+
+  /** Claps play in the Listen step only: anywhere else they would be one more grid to tap to */
+  private resumeClaps(): void {
+    audio.clearScheduled();
+    this.resetClapCursor(Math.max(this.loopStartMs, audio.scheduledSongTimeMs() + 15));
+  }
+
+  private setMode(mode: SyncMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.resetPass();
+    this.resumeClaps();
+    if (mode === 'listen') input.stop();
+    else input.start();
+    audio.play1('ui-change', { gain: 0.6 });
+    this.updateUi();
+  }
+
+  private resetPass(): void {
+    this.devs = [];
+    this.lastHit = null;
+    this.hitBeats.clear();
+  }
+
+  /** A press from the gameplay input queue, at its own timestamp */
+  private onTap(timestamp: number): void {
+    const heard = audio.songTimeAt(timestamp);
+    const hit = nearestBeat(this.beats, heard - this.globalOffset - this.offset);
+    if (!hit || Math.abs(hit.dev) > MAX_TAP_DEV_MS) return;
+    if (this.mode === 'check') {
+      const grade = gradeForOffset(hit.dev);
+      this.lastHit = { offset: hit.dev, grade, at: performance.now() };
+      if (grade !== 'miss') this.hitBeats.add(hit.index);
+    } else if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      // The press was seen. Says nothing of where it landed
+      const pulse = [{ boxShadow: 'inset 0 0 0 2px rgba(255, 255, 255, 0.7)' }, { boxShadow: 'inset 0 0 0 2px rgba(255, 255, 255, 0)' }];
+      (this.root.querySelector('.sync-track') as HTMLElement).animate?.(pulse, { duration: 160 });
+    }
+    if (heard >= this.loopStartMs + SEAM_GUARD_MS) this.devs.push(hit.dev);
+    if (this.devs.length >= PASS_TAPS) this.finishPass();
+    else this.renderProgress();
+  }
+
+  private finishPass(): void {
+    const stats = robustOffset(this.devs);
+    const taps = this.devs;
+    this.devs = [];
+    if (!stats || this.mode === 'listen') return;
+    this.passes.push({ mode: this.mode, at: this.offset, median: stats.offset, spread: stats.spread, taps });
+    if (this.passes.length > MAX_PASSES) this.passes.shift();
+    // The player is looking away: the pass ends on a sound
+    audio.play1('ui-select');
+    this.updateUi();
+  }
+
+  /** The last pass of the step on screen, while the offset it was measured at still stands */
+  private get freshPass(): SyncPass | null {
+    const last = this.passes[this.passes.length - 1];
+    return last && last.mode === this.mode && last.at === this.offset ? last : null;
+  }
+
+  /** The offset the last blind pass calls for. A pass with arrows never proposes one: it reads low */
+  private get proposal(): number | null {
+    const pass = this.freshPass;
+    if (!pass || pass.mode !== 'tap' || passVerdict(pass) !== 'off') return null;
+    const target = clampOffset(this.offset + pass.median);
+    return target === this.offset ? null : target;
+  }
+
+  private applyProposal(): void {
+    const target = this.proposal;
+    if (target === null) return;
+    this.setOffset(target);
+    this.setMode('check');
   }
 
   private nudge(delta: number): void {
@@ -224,16 +462,16 @@ export class SongSyncScreen {
     const next = clampOffset(value);
     if (next === this.offset) return;
     this.offset = next;
+    // The grid moved: taps made against the old one cannot be mixed with the next ones
+    this.resetPass();
     // Cancel pending future claps without interrupting the music, then reschedule from the audio clock
-    audio.clearScheduled();
-    this.resetClapCursor(Math.max(this.loopStartMs, audio.scheduledSongTimeMs() + 15));
+    this.resumeClaps();
     this.updateUi();
   }
 
   private toggleMute(): void {
     this.muted = !this.muted;
-    if (this.muted) audio.clearScheduled();
-    else this.resetClapCursor(Math.max(this.loopStartMs, audio.scheduledSongTimeMs() + 15));
+    this.resumeClaps();
     this.updateUi();
   }
 
@@ -244,10 +482,16 @@ export class SongSyncScreen {
     if (e.code === 'Enter') return !e.repeat && this.close(this.offset);
     if (e.code === 'BracketLeft') return this.nudge(e.shiftKey ? -1 : -5);
     if (e.code === 'BracketRight') return this.nudge(e.shiftKey ? 1 : 5);
-    if (e.code === 'Space' && !e.repeat) return this.toggleMute();
-    if ((e.code === 'Digit0' || e.code === 'Numpad0') && !e.repeat) return this.setOffset(0);
-    if (e.code === 'ArrowLeft' && this.durationMs > 0) return this.jumpTo(this.loopStartMs - LOOP_MS);
-    if (e.code === 'ArrowRight' && this.durationMs > 0) return this.jumpTo(this.loopStartMs + LOOP_MS);
+    if (e.repeat) return;
+    if (e.code === 'Digit0' || e.code === 'Numpad0') return this.setOffset(0);
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') return this.setMode(MODES[Number(e.code.slice(5)) - 1]!);
+    if (e.code === 'KeyO') return this.applyProposal();
+    // Past the Listen step the arrows are taps, and they come through the input queue
+    if (this.mode !== 'listen') return;
+    if (e.code === 'Space') return this.toggleMute();
+    const len = this.loopEndMs - this.loopStartMs;
+    if (e.code === 'ArrowLeft' && this.durationMs > 0) return this.jumpTo(this.loopStartMs - len);
+    if (e.code === 'ArrowRight' && this.durationMs > 0) return this.jumpTo(this.loopStartMs + len);
   };
 
   private drawWave(playheadMs: number): void {
@@ -284,18 +528,131 @@ export class SongSyncScreen {
     ctx.fillRect(px - 1, 0, 2, h);
   }
 
-  private updateUi(): void {
-    (this.root.querySelector('.calib-nudge-val b') as HTMLElement).textContent = fmt(this.offset);
-    const range = this.root.querySelector('.sync-range') as HTMLElement;
-    if (this.durationMs > 0) {
-      range.textContent = `Loop ${fmtTime(this.loopStartMs)} – ${fmtTime(this.loopEndMs)} of ${fmtTime(this.durationMs)}`;
+  /** Check step: one red arrow per beat of the chart's grid, on the gameplay clock */
+  private drawLane(now: number): void {
+    const canvas = this.root.querySelector('.calib-preview') as HTMLCanvasElement | null;
+    if (!canvas) return;
+    const songNow = audio.songTimeAt(now) - this.globalOffset - this.offset;
+    const arrows: number[] = [];
+    for (let i = firstBeatFrom(this.beats, songNow - LANE_PAST_MS); i < this.beats.length && this.beats[i]!.time <= songNow + LANE_AHEAD_MS; i++) {
+      if (!this.hitBeats.has(i)) arrows.push(this.beats[i]!.time - songNow);
     }
-    const muteBtn = this.root.querySelector('[data-act="mute"]') as HTMLElement;
+    const hit = this.lastHit;
+    const age = hit ? now - hit.at : Infinity;
+    drawSyncLane(canvas, {
+      arrows,
+      pxPerSec: lanePxPerSec(this.cmod),
+      flash: age < HIT_FLASH_MS ? 1 - age / HIT_FLASH_MS : 0,
+      glow: hit ? THEME.judgment[hit.grade] : null,
+      tap: hit && age < 900 ? { offset: hit.offset, color: THEME.judgment[hit.grade], alpha: 1 - age / 900 } : null,
+    });
+  }
+
+  private leadHtml(): string {
+    if (this.mode === 'listen') return 'Listen to the quarter-note claps against the drums. Click the waveform or press <kbd>←</kbd><kbd>→</kbd> to pick a section with a clear beat.';
+    const keys = (['KeyS', 'KeyD', 'KeyK', 'KeyL'] as const).map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
+    if (this.mode === 'tap') return `Look away and tap every beat you hear: any arrow key, ${keys} or your pad. Nothing here follows the beat, on purpose. A chime ends the pass after ${PASS_TAPS} taps.`;
+    return `Play the red quarter notes by ear: any arrow key, ${keys} or your pad.`;
+  }
+
+  private readoutHtml(): string {
+    if (this.mode === 'listen') return 'Only this song moves: the global hardware offset stays untouched.';
+    const pass = this.freshPass;
+    if (!pass) {
+      // Before the first pass the row above already says what to do
+      if (this.passes.length === 0) return '';
+      return this.mode === 'tap' ? 'No reading at this offset yet. Tap the beat until the chime.' : 'No reading at this offset yet. Play the reds until the chime.';
+    }
+    const spread = `spread ${pass.spread.toFixed(0)} ms`;
+    const verdict = passVerdict(pass);
+    if (verdict === 'noisy') return `Too scattered to trust (${spread}). Pick a section with a clear kick, or tap every other beat.`;
+    if (pass.mode === 'tap') {
+      if (verdict === 'centered') return `In sync by ear: your taps sit <b>${fmt(pass.median)}</b> off the grid (${spread}). <kbd>3</kbd> to check it with arrows.`;
+      const target = this.proposal;
+      if (target === null) return `Your taps sit <b>${side(pass.median)}</b> (${spread}), but the offset is at its limit.`;
+      return `<span class="sync-proposal"><span>Your taps sit <b>${side(pass.median)}</b> (${spread})</span><button class="btn" data-act="propose"><kbd>${keyLabel('KeyO')}</kbd> Set offset to ${fmt(target)}</button></span>`;
+    }
+    if (verdict === 'centered') return `Locked in: <b>${fmt(pass.median)}</b> with arrows (${spread}). <kbd>Enter</kbd> to save.`;
+    const blindCentered = this.passes.some((p) => p.mode === 'tap' && p.at === this.offset && passVerdict(p) === 'centered');
+    if (blindCentered) {
+      return `With arrows you hit <b>${side(pass.median)}</b>, yet your blind pass was centered at this offset. The song is in sync and the arrows pull you: that is for the global offset (calibration), not this song.`;
+    }
+    return `With arrows you hit <b>${side(pass.median)}</b> (${spread}). Arrows pull taps toward the grid, so the real gap may be larger: measure it in step <kbd>2</kbd>, or nudge with <kbd>[</kbd><kbd>]</kbd>.`;
+  }
+
+  private passesHtml(): string {
+    if (this.passes.length === 0) return `<span class="sync-pass-none">No pass yet: ${PASS_TAPS} taps make one, a chime ends it</span>`;
+    return this.passes
+      .map((p) => {
+        const verdict = passVerdict(p);
+        const word = verdict === 'noisy' ? '~ scattered' : verdict === 'centered' ? '✓ centered' : p.median < 0 ? '◂ early' : 'late ▸';
+        const title = `${p.mode === 'tap' ? 'Blind pass' : 'Pass with arrows'} at song offset ${fmt(p.at)}, spread ${p.spread.toFixed(0)} ms`;
+        return `<span class="sync-pass" data-verdict="${verdict}" title="${title}"><i>${p.mode === 'tap' ? 'Tap' : 'Check'}</i><b>${fmt(p.median)}</b><em>${word}</em></span>`;
+      })
+      .join('<span class="sync-pass-sep" aria-hidden="true">→</span>');
+  }
+
+  /** Blind step: the taps of the last pass, shown once it is over and never while one is being made */
+  private renderTrack(): void {
+    const track = this.root.querySelector('.sync-track') as HTMLElement;
+    track.querySelectorAll('.sync-dot, .sync-median').forEach((el) => el.remove());
+    const pass = this.mode === 'tap' ? this.freshPass : null;
+    (track.querySelector('.sync-track-note') as HTMLElement).textContent = pass ? '' : 'Taps stay hidden until the pass ends';
+    if (!pass) return;
+    const leftOf = (ms: number) => `${50 + Math.max(-1, Math.min(1, ms / TRACK_RANGE_MS)) * 50}%`;
+    for (const dev of pass.taps) {
+      const dot = document.createElement('i');
+      dot.className = 'sync-dot';
+      dot.style.left = leftOf(dev);
+      track.appendChild(dot);
+    }
+    const median = document.createElement('i');
+    median.className = 'sync-median';
+    median.style.left = leftOf(pass.median);
+    median.title = `Median ${fmt(pass.median)}`;
+    track.appendChild(median);
+  }
+
+  private renderProgress(): void {
+    const n = this.devs.length;
+    (this.root.querySelector('.calib-progress-fill') as HTMLElement).style.transform = `scaleX(${n / PASS_TAPS})`;
+    const msEl = this.root.querySelector('.calib-tap-ms') as HTMLElement;
+    const gradeEl = this.root.querySelector('.calib-tap-grade') as HTMLElement;
+    (this.root.querySelector('.calib-tap-avg') as HTMLElement).textContent = `${n} / ${PASS_TAPS} taps`;
+    const hit = this.lastHit;
+    msEl.textContent = hit ? fmt(Math.round(hit.offset)) : '—';
+    gradeEl.textContent = hit ? JUDGMENT_LABEL[hit.grade] : 'Hit the reds';
+    msEl.style.color = gradeEl.style.color = hit ? THEME.judgment[hit.grade] : '';
+  }
+
+  private updateUi(): void {
+    const q = (sel: string) => this.root.querySelector(sel) as HTMLElement;
+    const mode = this.mode;
+    this.root.querySelectorAll<HTMLElement>('.sync-step').forEach((b) => {
+      const on = b.dataset.mode === mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    q('.calib-lead').innerHTML = this.leadHtml();
+    q('.sync-card').dataset.mode = mode;
+    q('.sync-tap').classList.toggle('hidden', mode !== 'tap');
+    q('.calib-preview').classList.toggle('hidden', mode !== 'check');
+    q('.calib-test-tap').classList.toggle('hidden', mode !== 'check');
+    q('.calib-verify-hint').classList.toggle('hidden', mode !== 'listen');
+    q('.calib-nudge-val b').textContent = fmt(this.offset);
+    q('.sync-was').textContent = this.offset === this.initial ? 'unchanged' : `was ${fmt(this.initial)}`;
+    if (this.durationMs > 0) q('.sync-range').textContent = `Loop ${fmtTime(this.loopStartMs)} – ${fmtTime(this.loopEndMs)} of ${fmtTime(this.durationMs)}`;
+    const muteBtn = q('[data-act="mute"]');
+    muteBtn.classList.toggle('hidden', mode !== 'listen');
     muteBtn.innerHTML = this.muted ? '<kbd>Space</kbd> Unmute claps' : '<kbd>Space</kbd> Mute claps';
-    (this.root.querySelector('.sync-clap-state') as HTMLElement).textContent = this.muted ? 'CLAPS MUTED' : '1-2-3-4 BEAT CLAPS';
-    const readout = this.root.querySelector('.calib-readout') as HTMLElement;
-    const diff = this.offset === this.initial ? 'unchanged' : `was ${fmt(this.initial)}`;
-    readout.innerHTML = `This song’s offset <b>${fmt(this.offset)}</b> (${diff}) · global hardware offset stays untouched`;
+    q('.sync-clap-state').textContent = mode !== 'listen' ? 'CLAPS OFF' : this.muted ? 'CLAPS MUTED' : '1-2-3-4 BEAT CLAPS';
+    const passes = q('.sync-passes');
+    passes.innerHTML = this.passesHtml();
+    // Kept in place while empty past the Listen step: the card is centered and would jump when the first pass lands
+    passes.classList.toggle('hidden', this.passes.length === 0 && mode === 'listen');
+    q('.calib-readout').innerHTML = this.readoutHtml();
+    this.renderTrack();
+    this.renderProgress();
   }
 
   private close(offset: number | null): void {
@@ -303,6 +660,7 @@ export class SongSyncScreen {
     this.visible = false;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKey);
+    input.stop();
     audio.stopSong();
     this.root.classList.add('hidden');
     audio.play1(offset === null ? 'ui-back' : 'ui-select');
