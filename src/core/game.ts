@@ -61,6 +61,8 @@ export interface GameOptions {
   badge?: string;
   /** Arcade: music rate for this chart instead of the player's setting (battles stay 1.0x) */
   rate?: number;
+  /** Per-song sync offset in song ms (corrects a chart's #OFFSET mismatch without moving the global hardware offset) */
+  songOffsetMs?: number;
   /** Arcade: what Esc on the pause card does, shown there ("abandon the run"); no R restart line */
   quitLabel?: string;
   /** Arcade: the chart is played as given, the player's No hands and No mines left out (a generated chart is its game's protocol) */
@@ -95,6 +97,7 @@ export class GameController {
   private judge!: JudgeEngine;
   private score!: ScoreState;
   private rate = 1;
+  private songOffsetMs = 0;
   private phase: Phase = 'done';
   private raf = 0;
   private lastPerf = 0;
@@ -143,6 +146,7 @@ export class GameController {
     this.opts = opts;
     // Battles are always 1.0x
     this.rate = opts.multiplayer ? 1 : (opts.rate ?? this.settings.rate);
+    this.songOffsetMs = opts.songOffsetMs ?? 0;
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     /** The part of the chart played: a practice loop or an arcade section */
@@ -197,6 +201,7 @@ export class GameController {
     const badge = [
       opts.badge ?? (p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : ''),
       this.rate !== 1 ? `${this.rate}×` : '',
+      this.songOffsetMs !== 0 ? `SONG ${this.songOffsetMs > 0 ? '+' : '−'}${Math.abs(this.songOffsetMs)}ms` : '',
       this.handsRemoved ? 'NO HANDS' : '',
       this.minesRemoved ? 'NO MINES' : '',
       musicUrl && !buffer ? 'MUSIC UNAVAILABLE' : '',
@@ -324,9 +329,9 @@ export class GameController {
     return this.score.life;
   }
 
-  /** User offset in song ms */
+  /** Total offset in song ms: global hardware delay (scaled by rate) plus this song's chart sync correction */
   private get offset(): number {
-    return this.settings.offsetMs * this.rate;
+    return this.settings.offsetMs * this.rate + this.songOffsetMs;
   }
 
   pause(): void {
@@ -373,7 +378,7 @@ export class GameController {
     // Lanes held through the countdown keep their freezes alive
     for (let lane = 0; lane < 4; lane++) this.judge.setHeld(lane, input.isLaneHeld(lane));
     this.phase = 'playing';
-    this.assistIdx = this.assistRows.findIndex((t) => t >= this.pausedAt);
+    this.assistIdx = this.assistRows.findIndex((t) => t + this.songOffsetMs >= this.pausedAt);
     if (this.assistIdx < 0) this.assistIdx = this.assistRows.length;
     audio.play(this.pausedAt, 120);
   }
@@ -512,10 +517,11 @@ export class GameController {
   private scheduleAssist(): void {
     if (!this.settings.assistTick) return;
     // Horizon from the audio clock itself: scheduleAt drops anything before ctx.currentTime,
-    // which is ahead of the heard time by the output latency (huge on Bluetooth)
+    // which is ahead of the heard time by the output latency (huge on Bluetooth).
+    // Only the per-song chart offset shifts the clap (the music and clap share the hardware pipe).
     const until = audio.scheduledSongTimeMs() + ASSIST_LOOKAHEAD_MS * this.rate;
-    while (this.assistIdx < this.assistRows.length && this.assistRows[this.assistIdx]! <= until) {
-      audio.scheduleAt('assist-clap', this.assistRows[this.assistIdx++]!, 0.8);
+    while (this.assistIdx < this.assistRows.length && this.assistRows[this.assistIdx]! + this.songOffsetMs <= until) {
+      audio.scheduleAt('assist-clap', this.assistRows[this.assistIdx++]! + this.songOffsetMs, 0.8);
     }
   }
 
@@ -682,6 +688,8 @@ export class GameController {
       directionStats,
       autoplay: this.opts.autoplay,
       handsRemoved: this.handsRemoved,
+      globalOffsetMs: this.settings.offsetMs,
+      songOffsetMs: this.songOffsetMs,
       ...(s.rules ? { shieldsLeft: s.shields ?? 0 } : {}),
     };
   }

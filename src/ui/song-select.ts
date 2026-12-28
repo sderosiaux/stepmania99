@@ -7,7 +7,7 @@ import { audio } from '../audio';
 import { buildTimingData, type TimingData } from '../core/timing-data';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
 import { chartStats, type ChartStats } from './chart-stats';
-import { getBest, getFavorites, getLastRunErrors, getPlays, getWheelSort, setWheelSort, toggleFavorite } from './storage';
+import { getBest, getFavorites, getLastRunErrors, getPlays, getSongOffset, getWheelSort, setSongOffset, setWheelSort, toggleFavorite } from './storage';
 import { myLevels } from './my-levels';
 import type { PatternFeature } from '../core/patterns';
 import { escapeHtml, fitCanvas, toast } from './dom';
@@ -345,6 +345,18 @@ export class SongSelectScreen {
       case 'KeyQ':
         if (!e.repeat && solo) this.cb.onArcade();
         break;
+      case 'BracketLeft':
+      case 'BracketRight':
+        if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+          this.stepSongOffset(e.code === 'BracketLeft' ? -5 : 5);
+          break;
+        }
+        {
+          const opt = optionForKey(e);
+          if (!opt) return;
+          this.runOption(opt.id, opt.dir);
+        }
+        break;
       default: {
         const opt = optionForKey(e);
         if (!opt) return;
@@ -369,6 +381,27 @@ export class SongSelectScreen {
     toast(on ? `★ "${cur.entry.title}" added to Favorites` : `"${cur.entry.title}" removed from Favorites`, 2200);
     this.renderWheel();
     this.renderFavorite();
+  }
+
+  /** Shift+[ / ] or detail buttons: nudge or clear this song's chart sync offset */
+  private stepSongOffset(delta: number): void {
+    const cur = this.current;
+    if (!cur) return;
+    const next = setSongOffset(cur.entry.id, getSongOffset(cur.entry.id) + delta);
+    audio.play1('ui-change', { gain: 0.7 });
+    this.renderWheel();
+    this.renderSongOffset();
+    if (next === 0) toast(`"${cur.entry.title}" song offset reset to 0 ms`, 1800);
+  }
+
+  private resetSongOffset(): void {
+    const cur = this.current;
+    if (!cur || getSongOffset(cur.entry.id) === 0) return;
+    setSongOffset(cur.entry.id, 0);
+    audio.play1('ui-back', { gain: 0.6 });
+    this.renderWheel();
+    this.renderSongOffset();
+    toast(`"${cur.entry.title}" song offset reset to 0 ms`, 1800);
   }
 
   private move(delta: number): void {
@@ -518,6 +551,7 @@ export class SongSelectScreen {
     audio.play1('ui-change', { gain: 0.7 });
     this.cb.onSettings(this.settings);
     this.renderOptions();
+    if (kind === 'offset') this.renderSongOffset();
   }
 
   private async openOptions(): Promise<void> {
@@ -706,6 +740,10 @@ export class SongSelectScreen {
       const grade = el.querySelector('.wi-grade') as HTMLElement;
       grade.textContent = best?.grade ?? '';
       grade.dataset.grade = best?.grade ?? '';
+      const off = getSongOffset(row.entry.id);
+      const offEl = el.querySelector('.wi-offset') as HTMLElement;
+      offEl.textContent = off !== 0 ? ` · ${off > 0 ? '+' : ''}${off}ms` : '';
+      offEl.classList.toggle('hidden', off === 0);
     }
     for (const [id, el] of this.wheelItems) {
       if (!keep.has(id)) {
@@ -730,7 +768,7 @@ export class SongSelectScreen {
     const el = document.createElement('button');
     el.className = 'wheel-item';
     el.innerHTML = `
-      <span class="wi-pack">${plays ? `<b class="wi-plays">${plays} play${plays > 1 ? 's' : ''}</b> · ` : ''}${escapeHtml(entry.pack)}</span>
+      <span class="wi-pack">${plays ? `<b class="wi-plays">${plays} play${plays > 1 ? 's' : ''}</b> · ` : ''}${escapeHtml(entry.pack)}<b class="wi-offset hidden"></b></span>
       <span class="wi-title"><i class="wi-fav" aria-label="Favorite">★</i>${escapeHtml(entry.title)}</span>
       <span class="wi-artist">${escapeHtml(entry.artist)}</span>
       <span class="wi-level"></span>
@@ -772,7 +810,7 @@ export class SongSelectScreen {
         <h1 class="detail-title">${escapeHtml(entry.title)}</h1>
         ${entry.subtitle ? `<div class="detail-sub">${escapeHtml(entry.subtitle)}</div>` : ''}
         <div class="detail-artist">${escapeHtml(entry.artist)}</div>
-        <div class="detail-meta"><span><b>${bpmText}</b> BPM</span><span class="meta-len"><b>–:––</b></span><span><b>${meta.steps}</b> steps</span></div>
+        <div class="detail-meta"><span><b>${bpmText}</b> BPM</span><span class="meta-len"><b>–:––</b></span><span><b>${meta.steps}</b> steps</span><span class="meta-song-offset hidden"></span></div>
       </div>
       <div class="ladder" role="listbox" aria-label="Difficulty">
         ${DIFFICULTY_ORDER.map((d) => {
@@ -820,6 +858,7 @@ export class SongSelectScreen {
     el.querySelector('[data-act="link"]')?.addEventListener('click', () => void this.copyLink());
     el.querySelector('[data-act="practice"]')?.addEventListener('click', () => this.startPractice());
     el.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
+    this.renderSongOffset();
     this.renderFavorite();
     this.bindRangeDrag(el.querySelector('.density-wrap') as HTMLElement);
 
@@ -837,6 +876,26 @@ export class SongSelectScreen {
         })
         .catch((e) => console.warn(e));
     }
+  }
+
+  private renderSongOffset(): void {
+    const el = this.root.querySelector('.detail .meta-song-offset') as HTMLElement | null;
+    const cur = this.current;
+    if (!el || !cur) return;
+    const off = getSongOffset(cur.entry.id);
+    el.classList.toggle('hidden', off === 0);
+    if (off === 0) {
+      el.innerHTML = '';
+      return;
+    }
+    const fmt = (ms: number) => `${ms > 0 ? '+' : ''}${ms} ms`;
+    const total = this.settings.offsetMs + off;
+    el.title = `Per-song chart sync offset (global ${fmt(this.settings.offsetMs)} → total ${fmt(total)}). Shift+[ / ] to adjust`;
+    el.innerHTML = `Song offset <button class="chip" data-step="-5" aria-label="Decrease song offset">−</button><b>${fmt(off)}</b><button class="chip" data-step="5" aria-label="Increase song offset">+</button><button class="chip" data-reset aria-label="Reset song offset">×</button>`;
+    el.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) =>
+      b.addEventListener('click', () => this.stepSongOffset(Number(b.dataset.step)))
+    );
+    el.querySelector('[data-reset]')!.addEventListener('click', () => this.resetSongOffset());
   }
 
   private renderFavorite(): void {

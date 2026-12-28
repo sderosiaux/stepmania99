@@ -5,7 +5,7 @@ import { JUDGMENT_LABEL, THEME } from '../render/theme';
 import { escapeHtml, fitCanvas } from './dom';
 import { breakdown, coach } from './precision';
 import { chartStats } from './chart-stats';
-import { getFavorites, toggleFavorite } from './storage';
+import { getFavorites, getSongOffset, SONG_OFFSET_LIMIT_MS, toggleFavorite } from './storage';
 
 // ============================================================================
 // Results: staged reveal (judgments → score → grade slam → badges), then the
@@ -26,7 +26,8 @@ export function unsavedReasons(r: Pick<ResultsData, 'autoplay' | 'rate'>): strin
 export interface ResultsCallbacks {
   onContinue: () => void;
   onRetry: () => void;
-  onApplyOffset: (deltaMs: number) => void;
+  /** Save a new per-song sync offset (song ms) without changing the global hardware offset */
+  onApplySongOffset: (songId: string, offsetMs: number) => void;
 }
 
 const GRADE_VO: Record<LetterGrade, SfxId | null> = {
@@ -53,12 +54,18 @@ export function offsetStats(offsets: number[]): { mean: number; sd: number; medi
   return { mean, sd, median };
 }
 
+const fmtOffset = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
+
 export class ResultsScreen {
   private readonly root: HTMLElement;
   private timers: number[] = [];
   private visible = false;
+  /** Suggested song-ms shift from the run's median hit offset */
   private suggestion = 0;
+  private suggestionReal = 0;
   private songId = '';
+  private songOffset = 0;
+  private globalOffset: number | undefined = undefined;
 
   constructor(
     parent: HTMLElement,
@@ -73,8 +80,14 @@ export class ResultsScreen {
     this.visible = true;
     this.clearTimers();
     this.songId = r.song.id;
+    this.songOffset = r.songOffsetMs ?? getSongOffset(r.song.id);
+    this.globalOffset = r.globalOffsetMs;
     const stats = offsetStats(r.offsets);
-    this.suggestion = !r.autoplay && r.offsets.length >= MIN_SAMPLES_FOR_SUGGESTION && Math.abs(stats.median) >= SUGGESTION_THRESHOLD_MS ? Math.round(stats.median) : 0;
+    const hasSuggestion = !r.autoplay && r.offsets.length >= MIN_SAMPLES_FOR_SUGGESTION && Math.abs(stats.median) >= SUGGESTION_THRESHOLD_MS;
+    const deltaSong = hasSuggestion ? Math.round(stats.median * r.rate) : 0;
+    const targetSong = Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, this.songOffset + deltaSong));
+    this.suggestion = deltaSong !== 0 && targetSong !== this.songOffset ? targetSong - this.songOffset : 0;
+    this.suggestionReal = hasSuggestion ? Math.round(stats.median) : 0;
     const grades: JudgmentGrade[] = ['marvelous', 'perfect', 'great', 'good', 'boo', 'miss'];
     const fcLabel = r.isFullCombo
       ? r.judgmentCounts.great > 0
@@ -121,6 +134,7 @@ export class ResultsScreen {
             <h3>Timing</h3>
             <span>mean <b>${stats.mean >= 0 ? '+' : ''}${stats.mean.toFixed(1)} ms</b></span>
             <span>σ <b>${stats.sd.toFixed(1)} ms</b></span>
+            <span class="res-offset-meta"></span>
             <span class="res-early-late">${stats.mean < -2 ? 'You tend to hit <b>early</b>' : stats.mean > 2 ? 'You tend to hit <b>late</b>' : 'Centered'}</span>
           </div>
           <div class="res-timing-body">
@@ -144,7 +158,7 @@ export class ResultsScreen {
           </div>
           </div>
           ${this.suggestion
-            ? `<div class="res-suggest">Your hits sit <b>${Math.abs(this.suggestion)} ms ${this.suggestion > 0 ? 'late' : 'early'}</b> <button class="btn" data-act="offset"><kbd>O</kbd> Shift offset ${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms</button></div>`
+            ? `<div class="res-suggest">Your hits sit <b>${Math.abs(this.suggestionReal)} ms ${this.suggestionReal > 0 ? 'late' : 'early'}</b> <button class="btn" data-act="offset"><kbd>O</kbd> Set this song’s offset to ${fmtOffset(this.songOffset + this.suggestion)} (${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms)</button>${this.globalOffset !== undefined ? `<span class="res-suggest-note">global stays ${fmtOffset(this.globalOffset)}</span>` : ''}</div>`
             : ''}
           <div class="res-map-head"><span>Run map</span><i style="--c:var(--judge-miss)">miss / N.G.</i><i style="--c:var(--judge-boo)">boo</i><i style="--c:var(--judge-good)">good</i><i style="--c:var(--accent-success)">life</i></div>
           <canvas class="res-life"></canvas>
@@ -162,6 +176,7 @@ export class ResultsScreen {
     this.root.querySelector('[data-act="retry"]')?.addEventListener('click', () => this.leave('retry'));
     this.root.querySelector('[data-act="offset"]')?.addEventListener('click', () => this.applyOffset());
     this.root.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
+    this.renderOffsetMeta();
     this.renderFavorite();
     window.addEventListener('keydown', this.onKey);
 
@@ -190,11 +205,40 @@ export class ResultsScreen {
 
   private applyOffset(): void {
     if (!this.suggestion) return;
-    this.cb.onApplyOffset(this.suggestion);
+    const next = Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, this.songOffset + this.suggestion));
+    this.songOffset = next;
+    this.cb.onApplySongOffset(this.songId, next);
     const s = this.root.querySelector('.res-suggest');
-    if (s) s.innerHTML = `Offset shifted by <b>${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms</b>. Retry to feel the difference.`;
+    const globalNote = this.globalOffset !== undefined ? ` (global stays ${fmtOffset(this.globalOffset)})` : '';
+    if (s) s.innerHTML = `Song offset set to <b>${fmtOffset(next)}</b>${globalNote}. Retry to feel the difference.`;
+    this.renderOffsetMeta();
     audio.play1('ui-select');
     this.suggestion = 0;
+  }
+
+  private resetSongOffset(): void {
+    if (this.songOffset === 0) return;
+    this.songOffset = 0;
+    this.suggestion = 0;
+    this.cb.onApplySongOffset(this.songId, 0);
+    const s = this.root.querySelector('.res-suggest');
+    if (s) s.innerHTML = 'Song offset reset to <b>0 ms</b>. Retry to test.';
+    this.renderOffsetMeta();
+    audio.play1('ui-back', { gain: 0.6 });
+  }
+
+  private renderOffsetMeta(): void {
+    const el = this.root.querySelector('.res-offset-meta') as HTMLElement | null;
+    if (!el) return;
+    if (this.songOffset !== 0) {
+      const globalPart = this.globalOffset !== undefined ? `global <b>${fmtOffset(this.globalOffset)}</b> · ` : '';
+      el.innerHTML = `${globalPart}song <b class="res-song-off">${fmtOffset(this.songOffset)}</b> <button class="chip" data-act="reset-song-offset" title="Reset this song’s offset to 0 ms">Reset</button>`;
+      el.querySelector('[data-act="reset-song-offset"]')!.addEventListener('click', () => this.resetSongOffset());
+    } else if (this.globalOffset !== undefined) {
+      el.innerHTML = `offset <b>${fmtOffset(this.globalOffset)}</b>`;
+    } else {
+      el.innerHTML = '';
+    }
   }
 
   /** F: the song turned out worth finding again, or not */

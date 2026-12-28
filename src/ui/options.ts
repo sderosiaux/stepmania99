@@ -42,7 +42,7 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
   offset: {
     label: 'Offset',
     keys: ['[', ']'],
-    hint: 'Audio delay of your setup: + when you hear the music late',
+    hint: 'Global audio delay of your setup: + when you hear the music late (Shift+[ / ] shifts one song)',
     value: (s) => `${s.offsetMs > 0 ? '+' : ''}${s.offsetMs} ms`,
     repeats: true,
   },
@@ -109,9 +109,9 @@ function keyOption(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id: OptionId;
     case 'Equal':
       return { id: 'speed', dir: 1 };
     case 'BracketLeft':
-      return { id: 'offset', dir: -1 };
+      return e.shiftKey ? null : { id: 'offset', dir: -1 };
     case 'BracketRight':
-      return { id: 'offset', dir: 1 };
+      return e.shiftKey ? null : { id: 'offset', dir: 1 };
     case 'Comma':
       return { id: 'rate', dir: -1 };
     case 'Period':

@@ -33,7 +33,7 @@ import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
 import { bindTitle, titlePoster } from './ui/title';
 import { reviewBadge, reviewKeys, reviewPicker } from './ui/review';
-import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite } from './ui/storage';
+import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite, getSongOffset, setSongOffset } from './ui/storage';
 import { myLevels } from './ui/my-levels';
 import { stepOption } from './ui/options';
 import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from './multiplayer';
@@ -94,7 +94,7 @@ class App {
     this.results = new ResultsScreen(this.ui, {
       onContinue: () => this.showSelect(),
       onRetry: () => this.retry(),
-      onApplyOffset: (d) => this.updateSettings({ ...this.settings, offsetMs: this.settings.offsetMs + d }),
+      onApplySongOffset: (songId, offsetMs) => setSongOffset(songId, offsetMs),
     });
     this.calibration = new CalibrationScreen(this.ui, {
       onDone: (offset) => {
@@ -273,7 +273,7 @@ class App {
     this.screen = 'calibration';
     this.select.hide();
     audio.stopMenuMusic(300);
-    void this.calibration.show(this.settings.offsetMs);
+    void this.calibration.show(this.settings.offsetMs, this.settings.cmod);
   }
 
   private showPadSetup(): void {
@@ -320,6 +320,7 @@ class App {
         autoplay,
         multiplayer,
         jukebox: this.jukebox !== null,
+        songOffsetMs: getSongOffset(song.id),
         ...(practice ? { practice } : {}),
         ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,

@@ -268,6 +268,10 @@ export interface ResultsData {
   autoplay: boolean;
   /** Arrows the No hands option took out: still a record, but not a run for personal levels */
   handsRemoved: number;
+  /** Global hardware offset (real ms) active during this run */
+  globalOffsetMs?: number;
+  /** Per-song sync offset (song ms) active during this run */
+  songOffsetMs?: number;
   /** Arcade Run: shield charges left at the end, when the chart was played with score rules (core/score.ts) */
   shieldsLeft?: number;
 }

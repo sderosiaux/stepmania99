@@ -50,6 +50,7 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 .wheel-item.active .wi-title { font-size: 1.24rem; }
 .wi-pack { grid-column: 1; font: 600 0.62rem var(--font-ui); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wi-plays { font-weight: 800; color: var(--accent-magenta); }
+.wi-offset { font-weight: 800; color: var(--accent-gold); letter-spacing: 0.04em; text-transform: none; }
 .wi-title { grid-column: 1; font-weight: 700; font-size: 1.12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wi-fav { display: none; font-style: normal; color: var(--accent-gold); margin-right: 0.35em; }
 .wheel-item.fav .wi-fav { display: inline; }
@@ -105,8 +106,12 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 .detail-title { font: 700 clamp(1.8rem, 3vw, 3.2rem)/1.05 var(--font-ui); margin-top: 0.3rem; }
 .detail-sub { color: var(--text-secondary); margin-top: 0.2rem; }
 .detail-artist { font-size: 1.15rem; color: var(--text-secondary); margin-top: 0.35rem; }
-.detail-meta { display: flex; gap: min(1.2vw, 1.4rem); margin-top: .65rem; color: var(--text-secondary); font-size: 0.85rem; letter-spacing: 0.05em; }
+.detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem min(1.2vw, 1.4rem); margin-top: .65rem; color: var(--text-secondary); font-size: 0.85rem; letter-spacing: 0.05em; }
 .detail-meta b { font: 800 1.05rem var(--font-display); color: var(--text-primary); margin-right: 0.25em; }
+.meta-song-offset { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.15rem 0.45rem; border-radius: 999px; background: rgba(255, 210, 63, 0.1); border: 1px solid rgba(255, 210, 63, 0.35); color: var(--accent-gold); font-size: 0.78rem; }
+.meta-song-offset b { color: var(--accent-gold); font-size: 0.9rem; margin-right: 0; font-variant-numeric: tabular-nums; }
+.meta-song-offset .chip { padding: 0.05em 0.48em; line-height: 1.25; color: var(--text-primary); }
+.meta-song-offset .chip:hover { border-color: var(--accent-gold); color: var(--accent-gold); }
 
 .ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: min(.45vw, .5rem); }
 .rung {

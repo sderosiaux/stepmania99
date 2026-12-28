@@ -121,7 +121,7 @@ describe('results: what keeps a run from being a record', () => {
       ...over,
     }) as unknown as ResultsData;
   const label = () => document.querySelector('.res-auto')?.textContent ?? null;
-  const screen = () => new ResultsScreen(document.body, { onContinue: vi.fn(), onRetry: vi.fn(), onApplyOffset: vi.fn() });
+  const screen = () => new ResultsScreen(document.body, { onContinue: vi.fn(), onRetry: vi.fn(), onApplySongOffset: vi.fn() });
 
   beforeEach(() => {
     document.body.innerHTML = '';

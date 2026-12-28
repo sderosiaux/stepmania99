@@ -25,9 +25,11 @@ An in-page bot sending key events at computed times got 165/165 Marvelous with a
 - Mines explode when pressed within 90 ms or held while they pass.
 - `#OFFSET` puts beat 0 at `-OFFSET` seconds. A STOP freezes after the notes on its beat, a DELAY before them. The old parser had both of these wrong.
 
-## One global offset, measured by tapping
+## Global hardware offset and per-song chart offset
 
-There is a single `offsetMs`, applied to judging and drawing. The calibration screen is audio only: claps on the audio clock, taps on their event timestamps, median after IQR rejection. A visual cue would add display latency to the result. The results screen suggests a correction when 40 or more hits are off by 8 ms or more.
+A global `offsetMs` (real ms) compensates for the audio/input setup and applies to judging and drawing, never to Assist Tick (the music and claps share the same audio output pipe). The calibration screen measures it audio-only first — claps on the audio clock, taps on their event timestamps, median after IQR rejection — so display latency never biases the tap test. Once 24 taps land (or via visual check), the claps keep playing while arrows scroll onto receptors using the exact gameplay clock (`songTimeAt - offset`), letting the player confirm sync with their eyes open and nudge ±5 ms before applying.
+
+Community simfiles also disagree with each other on `#OFFSET` and MP3 padding by tens of milliseconds, so a second per-song offset (`sm99.song-offsets.v1`, song ms) shifts judging, drawing and Assist Tick for that song alone. When 40 or more hits are off by 8 ms or more, the results screen suggests adjusting that song's offset instead of drifting the global hardware offset.
 
 ## Rendering: Three.js stage, DOM HUD
 

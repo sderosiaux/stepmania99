@@ -249,3 +249,39 @@ export function toggleFavorite(songId: string): boolean {
   localStorage.setItem(FAVORITES_KEY, JSON.stringify([...ids]));
   return on;
 }
+
+const SONG_OFFSETS_KEY = 'sm99.song-offsets.v1';
+export const SONG_OFFSET_LIMIT_MS = 300;
+
+const clampSongOffset = (ms: number): number => Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, Math.round(ms)));
+
+/** Per-song sync offsets (song ms, added on top of the global hardware offset) */
+export function getSongOffsets(): Record<string, number> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(SONG_OFFSETS_KEY) ?? '{}');
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const clamped = clampSongOffset(v);
+      if (clamped !== 0) out[id] = clamped;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function getSongOffset(songId: string): number {
+  return getSongOffsets()[songId] ?? 0;
+}
+
+/** Saves a per-song offset (0 removes the entry); returns the clamped value actually stored */
+export function setSongOffset(songId: string, offsetMs: number): number {
+  const offsets = getSongOffsets();
+  const clamped = Number.isFinite(offsetMs) ? clampSongOffset(offsetMs) : 0;
+  if (clamped === 0) delete offsets[songId];
+  else offsets[songId] = clamped;
+  localStorage.setItem(SONG_OFFSETS_KEY, JSON.stringify(offsets));
+  return clamped;
+}
