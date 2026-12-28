@@ -25,6 +25,7 @@ import { applyThemeVars, NIGHT, THEME } from './render/theme';
 import { SongSelectScreen } from './ui/song-select';
 import { ResultsScreen, unsavedReasons } from './ui/results';
 import { CalibrationScreen } from './ui/calibration';
+import { SongSyncScreen } from './ui/song-sync';
 import { PadSetupScreen } from './ui/pad-setup';
 import { ArcadeScreen } from './arcade/shell';
 import { loadKeyLabels } from './arcade/keys';
@@ -56,6 +57,7 @@ class App {
   private readonly select: SongSelectScreen;
   private readonly results: ResultsScreen;
   private readonly calibration: CalibrationScreen;
+  private readonly songSync: SongSyncScreen;
   private readonly padSetup: PadSetupScreen;
   private readonly arcade: ArcadeScreen;
   private game: GameController | null = null;
@@ -64,6 +66,7 @@ class App {
   private screen: GameScreen | 'title' | 'poster' = 'loading';
   private settings: Settings = loadSettings();
   private songs: SongEntry[] = [];
+  private syncSongId: string | null = null;
   private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: GameOptions['practice'] } | null = null;
   private review: Review | null = null;
   private multiplayer = false;
@@ -86,6 +89,7 @@ class App {
     this.select = new SongSelectScreen(this.ui, this.settings, {
       onPlay: (entry, difficulty, autoplay, practice) => void this.play(entry, difficulty, autoplay, false, practice),
       onCalibrate: () => this.showCalibration(),
+      onSongSync: (entry, difficulty) => this.showSongSync(entry, difficulty),
       onPadSetup: () => this.showPadSetup(),
       onSettings: (s) => this.updateSettings(s),
       onJukebox: (entries, difficulty) => this.startJukebox(entries, difficulty),
@@ -95,11 +99,17 @@ class App {
       onContinue: () => this.showSelect(),
       onRetry: () => this.retry(),
       onApplySongOffset: (songId, offsetMs) => setSongOffset(songId, offsetMs),
-      onDisableAutosync: () => this.settings.autosync && this.updateSettings({ ...this.settings, autosync: false }),
     });
     this.calibration = new CalibrationScreen(this.ui, {
       onDone: (offset) => {
         if (offset !== null) this.updateSettings({ ...this.settings, offsetMs: offset });
+        this.showSelect();
+      },
+    });
+    this.songSync = new SongSyncScreen(this.ui, {
+      onDone: (offset) => {
+        if (offset !== null && this.syncSongId) setSongOffset(this.syncSongId, offset);
+        this.syncSongId = null;
         this.showSelect();
       },
     });
@@ -277,6 +287,14 @@ class App {
     void this.calibration.show(this.settings.offsetMs, this.settings.cmod);
   }
 
+  private showSongSync(entry: SongEntry, difficulty: Difficulty): void {
+    this.screen = 'song-sync';
+    this.syncSongId = entry.id;
+    this.select.hide();
+    audio.stopMenuMusic(300);
+    void this.songSync.show(entry, difficulty, getSongOffset(entry.id));
+  }
+
   private showPadSetup(): void {
     this.screen = 'pad-setup';
     this.select.hide();
@@ -322,7 +340,6 @@ class App {
         multiplayer,
         jukebox: this.jukebox !== null,
         songOffsetMs: getSongOffset(song.id),
-        onSongOffsetChange: (offsetMs) => setSongOffset(song.id, offsetMs),
         ...(practice ? { practice } : {}),
         ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,
@@ -449,7 +466,7 @@ class App {
     if (!r.autoplay) {
       saveLastRunErrors(r.song.id, r.chart.difficulty, r.errors);
       recordPlay(r.song.id);
-      myLevels.record(r, !this.multiplayer && !this.last?.practice && !r.autosync);
+      myLevels.record(r, !this.multiplayer && !this.last?.practice);
     }
     const record = r.failed || unsavedReasons(r).length > 0
       ? false
@@ -505,7 +522,24 @@ class App {
   // --------------------------------------------------------------------------
 
   private onKey = (e: KeyboardEvent) => {
-    if (this.screen !== 'gameplay' || !this.game || e.repeat) return;
+    if (this.screen !== 'gameplay' || !this.game) return;
+    // Live manual per-song offset nudge mid-song (repeatable when held)
+    if (
+      (e.code === 'BracketLeft' || e.code === 'BracketRight') &&
+      e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !this.multiplayer &&
+      !this.jukebox &&
+      this.last?.entry
+    ) {
+      e.preventDefault();
+      const id = this.last.entry.id;
+      const next = setSongOffset(id, getSongOffset(id) + (e.code === 'BracketLeft' ? -5 : 5));
+      this.game.setSongOffset(next);
+      return;
+    }
+    if (e.repeat) return;
     if (this.review && !e.metaKey && !e.ctrlKey && !e.altKey) {
       if (e.code === 'Escape') {
         e.preventDefault();
@@ -526,9 +560,9 @@ class App {
       this.updateSettings(stepOption(this.settings, 'effects', e.shiftKey ? -1 : 1));
       return;
     }
-    if (e.code === 'KeyU' && !e.ctrlKey && !e.metaKey && !this.multiplayer && !this.last?.autoplay) {
+    if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      this.updateSettings(stepOption(this.settings, 'autosync', 1));
+      this.updateSettings(stepOption(this.settings, 'assist', 1));
       return;
     }
     if (e.code === 'Escape') {

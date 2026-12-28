@@ -281,8 +281,8 @@ export class AudioEngine {
     this.pausedAtMs = null;
   }
 
-  private stopSource(): void {
-    this.stopVoice();
+  /** Cancel pending scheduled cues (e.g. assist claps) without interrupting the music source */
+  clearScheduled(): void {
     for (const s of this.scheduled) {
       try {
         s.stop();
@@ -291,6 +291,11 @@ export class AudioEngine {
       }
     }
     this.scheduled = [];
+  }
+
+  private stopSource(): void {
+    this.stopVoice();
+    this.clearScheduled();
     if (this.songSource) {
       try {
         this.songSource.stop();

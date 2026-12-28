@@ -71,7 +71,6 @@ export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Se
         ...opts,
         autoplay: false,
         multiplayer: false,
-        autosync: opts.autosync ?? false,
         rate: opts.rate ?? 1,
         songOffsetMs: opts.songOffsetMs ?? getSongOffset(song.id),
         quitLabel: opts.quitLabel ?? 'leave this chart',

@@ -8,7 +8,6 @@ import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
 import { THEME } from '../render/theme';
 import { buildTimingData, type TimingData } from './timing-data';
-import { AutoSync } from './autosync';
 import { JudgeEngine, autoplayInputs, type JudgeEvent, type SyntheticInput } from './judge';
 import {
   createScoreState,
@@ -64,10 +63,6 @@ export interface GameOptions {
   rate?: number;
   /** Per-song sync offset in song ms (corrects a chart's #OFFSET mismatch without moving the global hardware offset) */
   songOffsetMs?: number;
-  /** Override live adaptive Auto-sync for this run (false in arcade; defaults to the player's setting) */
-  autosync?: boolean;
-  /** Called whenever live Auto-sync updates this song's offset so it persists immediately */
-  onSongOffsetChange?: (offsetMs: number) => void;
   /** Arcade: what Esc on the pause card does, shown there ("abandon the run"); no R restart line */
   quitLabel?: string;
   /** Arcade: the chart is played as given, the player's No hands and No mines left out (a generated chart is its game's protocol) */
@@ -103,11 +98,8 @@ export class GameController {
   private score!: ScoreState;
   private rate = 1;
   private songOffsetMs = 0;
-  /** Smoothly trails songOffsetMs during Auto-sync so arrows glide instead of snapping mid-stream */
+  /** Smoothly trails songOffsetMs during live nudges so arrows glide instead of snapping */
   private visualSongOffsetMs = 0;
-  private autosync: AutoSync | null = null;
-  private usedAutosync = false;
-  private autosyncStartOffsetMs = 0;
   private musicUnavailable = false;
   private phase: Phase = 'done';
   private raf = 0;
@@ -159,11 +151,6 @@ export class GameController {
     this.rate = opts.multiplayer ? 1 : (opts.rate ?? this.settings.rate);
     this.songOffsetMs = opts.songOffsetMs ?? 0;
     this.visualSongOffsetMs = this.songOffsetMs;
-    this.autosyncStartOffsetMs = this.songOffsetMs;
-    const allowAutosync = !opts.autoplay && !opts.multiplayer && !opts.jukebox && opts.autosync !== false;
-    const activeAutosync = allowAutosync && (opts.autosync ?? this.settings.autosync);
-    this.usedAutosync = activeAutosync;
-    this.autosync = activeAutosync ? new AutoSync(this.songOffsetMs) : null;
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     /** The part of the chart played: a practice loop or an arcade section */
@@ -304,29 +291,42 @@ export class GameController {
   }
 
   setSettings(s: Settings): void {
+    const prevAssist = this.settings.assistTick;
     // The rate is fixed for the run: the audio timeline was built with it
     this.settings = { ...s, rate: this.settings.rate };
     if (this.phase !== 'done') {
       this.stage.setFocus(s.effects !== 'full');
       this.hud.setFocus(s.effects !== 'full');
-      const allowAutosync = !this.opts.autoplay && !this.opts.multiplayer && !this.opts.jukebox && this.opts.autosync !== false;
-      const on = allowAutosync && s.autosync;
-      if (on && !this.autosync) {
-        this.usedAutosync = true;
-        this.autosync = new AutoSync(this.songOffsetMs);
-        this.hud.setBadge(this.badgeText(), true);
-      } else if (!on && this.autosync) {
-        this.autosync = null;
-        this.hud.setBadge(this.badgeText());
+      if (s.assistTick !== prevAssist && this.phase === 'playing') {
+        audio.clearScheduled();
+        if (s.assistTick) this.resetAssistCursor();
       }
     }
+  }
+
+  /** Live manual per-song offset nudge (Shift+[ / ] mid-song): glides visuals and reschedules Assist Tick */
+  setSongOffset(offsetMs: number): void {
+    if (offsetMs === this.songOffsetMs) return;
+    this.songOffsetMs = offsetMs;
+    if (this.phase !== 'done') {
+      if (this.phase === 'playing' && this.settings.assistTick) {
+        audio.clearScheduled();
+        this.resetAssistCursor();
+      }
+      this.hud.setBadge(this.badgeText(), true);
+    }
+  }
+
+  private resetAssistCursor(): void {
+    const from = audio.scheduledSongTimeMs() + 15 * this.rate;
+    const idx = this.assistRows.findIndex((t) => t + this.songOffsetMs >= from);
+    this.assistIdx = idx < 0 ? this.assistRows.length : idx;
   }
 
   private badgeText(): string {
     const p = this.opts.practice;
     return [
       this.opts.badge ?? (p ? 'PRACTICE' : this.opts.jukebox ? 'JUKEBOX' : this.opts.autoplay ? 'AUTOPLAY' : ''),
-      this.autosync ? 'AUTO-SYNC' : '',
       this.rate !== 1 ? `${this.rate}×` : '',
       this.songOffsetMs !== 0 ? `SONG ${this.songOffsetMs > 0 ? '+' : '−'}${Math.abs(this.songOffsetMs)}ms` : '',
       this.handsRemoved ? 'NO HANDS' : '',
@@ -411,7 +411,6 @@ export class GameController {
     // Lanes held through the countdown keep their freezes alive
     for (let lane = 0; lane < 4; lane++) this.judge.setHeld(lane, input.isLaneHeld(lane));
     this.phase = 'playing';
-    this.autosync?.resetWindow();
     this.assistIdx = this.assistRows.findIndex((t) => t + this.songOffsetMs >= this.pausedAt);
     if (this.assistIdx < 0) this.assistIdx = this.assistRows.length;
     audio.play(this.pausedAt, 120);
@@ -499,14 +498,6 @@ export class GameController {
           this.dirStats[DIRECTIONS[lane]!].push(e.offset);
           this.stage.playfield.hit(lane, e.grade);
           if (e.grade === 'marvelous' || e.grade === 'perfect') this.stage.background.hit(THEME.lane[lane]!, 0.12);
-          if (this.autosync) {
-            const adj = this.autosync.record(e.offset * this.rate);
-            if (adj) {
-              this.songOffsetMs = adj.offset;
-              this.opts.onSongOffsetChange?.(adj.offset);
-              this.hud.setBadge(this.badgeText(), true);
-            }
-          }
         }
         if (e.grade === 'miss' || e.grade === 'boo' || e.grade === 'good') this.errors.push({ time: e.note.time, kind: e.grade });
         this.hud.judgment(e.grade, e.offset, this.score.combo, this.settings.showHitMs);
@@ -736,7 +727,6 @@ export class GameController {
       handsRemoved: this.handsRemoved,
       globalOffsetMs: this.settings.offsetMs,
       songOffsetMs: this.songOffsetMs,
-      ...(this.usedAutosync ? { autosync: true, autosyncStartOffsetMs: this.autosyncStartOffsetMs } : {}),
       ...(s.rules ? { shieldsLeft: s.shields ?? 0 } : {}),
     };
   }

@@ -32,6 +32,7 @@ export interface PracticeRange {
 export interface SongSelectCallbacks {
   onPlay: (entry: SongEntry, difficulty: Difficulty, autoplay: boolean, practice?: PracticeRange) => void;
   onCalibrate: () => void;
+  onSongSync?: (entry: SongEntry, difficulty: Difficulty) => void;
   onPadSetup: () => void;
   onSettings: (s: Settings) => void;
   /** Shuffle the listed songs (search applied), each on the chart nearest to `difficulty` */
@@ -543,7 +544,18 @@ export class SongSelectScreen {
     if (OPTIONS[id].solo && multiplayerClient.getRoom()) return;
     if (id === 'calibrate') this.cb.onCalibrate();
     else if (id === 'pad') this.cb.onPadSetup();
+    else if (id === 'songsync') this.openSongSync();
     else this.option(id, dir);
+  }
+
+  private openSongSync(): void {
+    const cur = this.current;
+    if (!cur) return;
+    if (cur.entry.silent) {
+      toast('This song has no audio to sync', 2200);
+      return;
+    }
+    this.cb.onSongSync?.(cur.entry, cur.meta.difficulty);
   }
 
   private option(kind: OptionKind, dir: number): void {
@@ -563,6 +575,7 @@ export class SongSelectScreen {
       change: (kind, dir) => this.option(kind, dir),
       calibrate: () => this.cb.onCalibrate(),
       padSetup: () => this.cb.onPadSetup(),
+      songSync: () => this.openSongSync(),
     });
     if (this.visible) window.addEventListener('keydown', this.onKey);
   }
@@ -845,7 +858,8 @@ export class SongSelectScreen {
           ? this.isGuest ? '<span class="cta-wait">Waiting for the host…</span>' : '<span class="cta-wait">Start the battle from the room bar</span>'
           : `<button class="btn btn-play" data-act="play"><kbd>Enter</kbd> Play</button>
              <button class="btn btn-ghost" data-act="practice"><kbd>${keyLabel('KeyS')}</kbd> Practice</button>
-             <button class="btn btn-ghost" data-act="demo"><kbd>${keyLabel('KeyA')}</kbd> Autoplay</button>`}
+             <button class="btn btn-ghost" data-act="demo"><kbd>${keyLabel('KeyA')}</kbd> Autoplay</button>
+             ${entry.silent ? '' : `<button class="btn btn-ghost" data-act="sync" title="Loop any section with quarter-note claps to align this song’s offset by ear"><kbd>${keyLabel('KeyU')}</kbd> Sync</button>`}`}
         <button class="btn btn-ghost" data-act="link" title="Copy a link that opens this chart"><kbd>${keyLabel('KeyL')}</kbd> Share</button>
         <button class="btn btn-ghost fav-toggle" data-act="fav" title="Mark the song to find it again: the wheel lists them by Favorites (G)"><kbd>${keyLabel('KeyF')}</kbd> <span class="fav-star"></span> Favorite</button>
       </div>`;
@@ -857,6 +871,7 @@ export class SongSelectScreen {
     el.querySelector('[data-act="demo"]')?.addEventListener('click', () => this.play(true));
     el.querySelector('[data-act="link"]')?.addEventListener('click', () => void this.copyLink());
     el.querySelector('[data-act="practice"]')?.addEventListener('click', () => this.startPractice());
+    el.querySelector('[data-act="sync"]')?.addEventListener('click', () => this.openSongSync());
     el.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
     this.renderSongOffset();
     this.renderFavorite();
@@ -1055,7 +1070,7 @@ export class SongSelectScreen {
     };
     el.innerHTML = `
       ${BAR_OPTIONS.map(button).join('')}
-      <button class="opt opt-more ${s.autosync && !inRoom ? 'warn' : ''}" data-act="options" title="Offset, calibration, auto-sync (U), view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>${s.autosync && !inRoom ? 'Auto-sync ON' : 'Options'}</b></button>
+      <button class="opt opt-more" data-act="options" title="Offset, calibration, song sync, view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>Options</b></button>
       <div class="opt-hints"><span><kbd>↑</kbd><kbd>↓</kbd> song</span><span><kbd>←</kbd><kbd>→</kbd> difficulty</span><span><kbd>PgUp</kbd><kbd>PgDn</kbd> ${SORT_LABELS[this.sort].groups}</span><span><kbd>/</kbd> search</span></div>`;
     el.querySelectorAll<HTMLElement>('[data-opt]').forEach((b) =>
       b.addEventListener('click', (e) => this.runOption(b.dataset.opt as OptionId, e.shiftKey ? -1 : 1))

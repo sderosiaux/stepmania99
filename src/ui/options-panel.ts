@@ -15,6 +15,7 @@ export interface OptionsPanelContext {
   change: (kind: OptionKind, dir: number) => void;
   calibrate: () => void;
   padSetup: () => void;
+  songSync?: () => void;
 }
 
 const kbd = (keys: string[]) => keys.map((k) => `<kbd>${escapeHtml(k)}</kbd>`).join('');
@@ -73,10 +74,11 @@ export function openOptionsPanel(ctx: OptionsPanelContext): Promise<void> {
     const run = (id: OptionId, dir: number) => {
       const o = OPTIONS[id];
       if (o.solo && ctx.inRoom) return;
-      if (id === 'calibrate' || id === 'pad') {
+      if (id === 'calibrate' || id === 'pad' || id === 'songsync') {
         close();
         if (id === 'calibrate') ctx.calibrate();
-        else ctx.padSetup();
+        else if (id === 'pad') ctx.padSetup();
+        else ctx.songSync?.();
         return;
       }
       ctx.change(id, dir);
@@ -103,7 +105,7 @@ export function openOptionsPanel(ctx: OptionsPanelContext): Promise<void> {
         case 'ArrowRight':
           e.preventDefault();
           // A held arrow steps speed, rate, offset; it does not flip a toggle back and forth
-          if (focused && focused !== 'calibrate' && focused !== 'pad' && (!e.repeat || OPTIONS[focused].repeats)) run(focused, e.code === 'ArrowLeft' ? -1 : 1);
+          if (focused && focused !== 'calibrate' && focused !== 'pad' && focused !== 'songsync' && (!e.repeat || OPTIONS[focused].repeats)) run(focused, e.code === 'ArrowLeft' ? -1 : 1);
           return;
         // Space is left to the button: it clicks on release
         case 'Enter':

@@ -120,6 +120,17 @@ body.night .res-fc { box-shadow: none; }
 .calib-readout b { color: var(--accent-cyan); font-family: var(--font-display); }
 .calib-actions { display: flex; justify-content: flex-end; gap: 0.7rem; }
 
+/* Per-song ear sync */
+.sync-card { gap: 1.15rem; }
+.sync-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.sync-song { display: grid; justify-items: end; gap: 0.1rem; text-align: right; }
+.sync-song b { font-size: 1.05rem; color: var(--text-primary); }
+.sync-song span { font-size: 0.8rem; color: var(--text-secondary); }
+.sync-wave-wrap { display: grid; gap: 0.45rem; cursor: pointer; }
+.sync-wave { width: 100%; height: 74px; border-radius: 10px; background: rgba(8, 6, 26, 0.75); border: 1px solid var(--line); display: block; }
+.sync-wave-meta { display: flex; justify-content: space-between; font: 600 0.7rem var(--font-display); letter-spacing: 0.14em; color: var(--text-muted); text-transform: uppercase; }
+.sync-clap-state { color: var(--accent-cyan); }
+
 /* Dance pad setup */
 .pad-arrows { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.9rem; }
 .pad-arrow { display: grid; justify-items: center; gap: 0.35rem; padding: 1.1rem 0.5rem; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); transition: border-color 0.15s, box-shadow 0.15s, background 0.15s; }

@@ -209,7 +209,7 @@ export interface InputEvent {
 // Screens / results
 // ============================================================================
 
-export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'pad-setup' | 'arcade';
+export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'song-sync' | 'pad-setup' | 'arcade';
 
 export interface DirectionStats {
   count: number;
@@ -270,12 +270,8 @@ export interface ResultsData {
   handsRemoved: number;
   /** Global hardware offset (real ms) active during this run */
   globalOffsetMs?: number;
-  /** Per-song sync offset (song ms) active at the end of this run */
+  /** Per-song sync offset (song ms) active during this run */
   songOffsetMs?: number;
-  /** True when live adaptive Auto-sync ran during this play (scores not saved) */
-  autosync?: boolean;
-  /** Per-song sync offset at the start of an Auto-sync run */
-  autosyncStartOffsetMs?: number;
   /** Arcade Run: shield charges left at the end, when the chart was played with score rules (core/score.ts) */
   shieldsLeft?: number;
 }
@@ -323,8 +319,6 @@ export interface Settings {
   perspective: Perspective;
   /** Clap on every note, scheduled on the audio clock — also the quickest way to check sync */
   assistTick: boolean;
-  /** Live adaptive per-song offset while playing (saves for this song; runs are not recorded) */
-  autosync: boolean;
   musicVolume: number;
   sfxVolume: number;
   voiceVolume: number;
@@ -352,7 +346,6 @@ export const DEFAULT_SETTINGS: Settings = {
   cmod: 500,
   perspective: 'flat',
   assistTick: false,
-  autosync: false,
   musicVolume: 0.9,
   sfxVolume: 0.8,
   voiceVolume: 0.9,
