@@ -18,9 +18,12 @@ import { getFavorites, getSongOffset, SONG_OFFSET_LIMIT_MS, toggleFavorite } fro
  * No hands and No mines are comfort options, their runs count. A failed run is never a record either,
  * and says so on its own.
  */
-export function unsavedReasons(r: Pick<ResultsData, 'autoplay' | 'rate'>): string[] {
+export function unsavedReasons(r: Pick<ResultsData, 'autoplay' | 'rate' | 'autosync'>): string[] {
   if (r.autoplay) return ['AUTOPLAY'];
-  return r.rate !== 1 ? [`RATE ${r.rate}×`] : [];
+  const reasons: string[] = [];
+  if (r.autosync) reasons.push('AUTO-SYNC');
+  if (r.rate !== 1) reasons.push(`RATE ${r.rate}×`);
+  return reasons;
 }
 
 export interface ResultsCallbacks {
@@ -28,6 +31,8 @@ export interface ResultsCallbacks {
   onRetry: () => void;
   /** Save a new per-song sync offset (song ms) without changing the global hardware offset */
   onApplySongOffset: (songId: string, offsetMs: number) => void;
+  /** Turn off Auto-sync from the results banner so the next Retry counts as a record */
+  onDisableAutosync?: () => void;
 }
 
 const GRADE_VO: Record<LetterGrade, SfxId | null> = {
@@ -66,6 +71,8 @@ export class ResultsScreen {
   private songId = '';
   private songOffset = 0;
   private globalOffset: number | undefined = undefined;
+  private autosyncRun = false;
+  private autosyncDisabled = false;
 
   constructor(
     parent: HTMLElement,
@@ -82,12 +89,22 @@ export class ResultsScreen {
     this.songId = r.song.id;
     this.songOffset = r.songOffsetMs ?? getSongOffset(r.song.id);
     this.globalOffset = r.globalOffsetMs;
+    this.autosyncRun = !!r.autosync;
+    this.autosyncDisabled = false;
     const stats = offsetStats(r.offsets);
-    const hasSuggestion = !r.autoplay && r.offsets.length >= MIN_SAMPLES_FOR_SUGGESTION && Math.abs(stats.median) >= SUGGESTION_THRESHOLD_MS;
+    const hasSuggestion = !r.autoplay && !r.autosync && r.offsets.length >= MIN_SAMPLES_FOR_SUGGESTION && Math.abs(stats.median) >= SUGGESTION_THRESHOLD_MS;
     const deltaSong = hasSuggestion ? Math.round(stats.median * r.rate) : 0;
     const targetSong = Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, this.songOffset + deltaSong));
     this.suggestion = deltaSong !== 0 && targetSong !== this.songOffset ? targetSong - this.songOffset : 0;
     this.suggestionReal = hasSuggestion ? Math.round(stats.median) : 0;
+    const startOff = r.autosyncStartOffsetMs ?? this.songOffset;
+    const autosyncBanner = r.autosync
+      ? `<div class="res-suggest">${
+          this.songOffset !== startOff
+            ? `Auto-sync tuned this song: <b>${fmtOffset(startOff)} → ${fmtOffset(this.songOffset)}</b> (saved)`
+            : `Auto-sync stayed at <b>${fmtOffset(this.songOffset)}</b> (already centered)`
+        } <button class="btn" data-act="autosync-off"><kbd>O</kbd> Turn off Auto-sync</button></div>`
+      : '';
     const grades: JudgmentGrade[] = ['marvelous', 'perfect', 'great', 'good', 'boo', 'miss'];
     const fcLabel = r.isFullCombo
       ? r.judgmentCounts.great > 0
@@ -157,9 +174,9 @@ export class ResultsScreen {
             <ul class="res-coach">${coach(r.hits).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>
           </div>
           </div>
-          ${this.suggestion
+          ${autosyncBanner || (this.suggestion
             ? `<div class="res-suggest">Your hits sit <b>${Math.abs(this.suggestionReal)} ms ${this.suggestionReal > 0 ? 'late' : 'early'}</b> <button class="btn" data-act="offset"><kbd>O</kbd> Set this song’s offset to ${fmtOffset(this.songOffset + this.suggestion)} (${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms)</button>${this.globalOffset !== undefined ? `<span class="res-suggest-note">global stays ${fmtOffset(this.globalOffset)}</span>` : ''}</div>`
-            : ''}
+            : '')}
           <div class="res-map-head"><span>Run map</span><i style="--c:var(--judge-miss)">miss / N.G.</i><i style="--c:var(--judge-boo)">boo</i><i style="--c:var(--judge-good)">good</i><i style="--c:var(--accent-success)">life</i></div>
           <canvas class="res-life"></canvas>
         </section>
@@ -175,6 +192,7 @@ export class ResultsScreen {
     this.root.querySelector('[data-act="continue"]')!.addEventListener('click', () => this.leave('continue'));
     this.root.querySelector('[data-act="retry"]')?.addEventListener('click', () => this.leave('retry'));
     this.root.querySelector('[data-act="offset"]')?.addEventListener('click', () => this.applyOffset());
+    this.root.querySelector('[data-act="autosync-off"]')?.addEventListener('click', () => this.disableAutosync());
     this.root.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
     this.renderOffsetMeta();
     this.renderFavorite();
@@ -197,7 +215,10 @@ export class ResultsScreen {
     if (!this.visible || e.repeat) return;
     if (e.code === 'Enter' || e.code === 'Escape') this.leave('continue');
     else if (e.code === 'KeyR' && this.root.querySelector('[data-act="retry"]')) this.leave('retry');
-    else if (e.code === 'KeyO') this.applyOffset();
+    else if (e.code === 'KeyO') {
+      if (this.autosyncRun) this.disableAutosync();
+      else this.applyOffset();
+    }
     else if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey) this.markFavorite();
     else return;
     e.preventDefault();
@@ -214,6 +235,15 @@ export class ResultsScreen {
     this.renderOffsetMeta();
     audio.play1('ui-select');
     this.suggestion = 0;
+  }
+
+  private disableAutosync(): void {
+    if (!this.autosyncRun || this.autosyncDisabled) return;
+    this.autosyncDisabled = true;
+    this.cb.onDisableAutosync?.();
+    const s = this.root.querySelector('.res-suggest');
+    if (s) s.innerHTML = 'Auto-sync turned off. Retry (<kbd>R</kbd>) to play for a record.';
+    audio.play1('ui-select');
   }
 
   private resetSongOffset(): void {

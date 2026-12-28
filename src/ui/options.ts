@@ -7,7 +7,7 @@ import { CMOD_OPTIONS, EFFECTS, EFFECTS_LABELS, RATE_OPTIONS, RECEPTOR_STYLES, R
 // everything set once lives in the options panel. Hotkeys work from song select whether the panel is open or not.
 // ============================================================================
 
-export type OptionKind = 'speed' | 'offset' | 'perspective' | 'assist' | 'rate' | 'hitms' | 'effects' | 'receptors' | 'nohands' | 'nomines';
+export type OptionKind = 'speed' | 'offset' | 'autosync' | 'perspective' | 'assist' | 'rate' | 'hitms' | 'effects' | 'receptors' | 'nohands' | 'nomines';
 /** Options that open a screen instead of stepping a value */
 export type OptionId = OptionKind | 'calibrate' | 'pad';
 
@@ -54,6 +54,14 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
     solo: true,
   },
   calibrate: { label: 'Calibrate', keys: ['C'], hint: 'Tap along to a metronome to measure the offset', value: () => 'Tap test', solo: true },
+  autosync: {
+    label: 'Auto-sync',
+    keys: ['U'],
+    hint: 'Adapts this song’s offset live while you play (toggle anytime with U). Runs are not recorded',
+    value: (s) => (s.autosync ? 'On' : 'Off'),
+    warn: (s) => s.autosync,
+    solo: true,
+  },
   assist: { label: 'Assist tick', keys: ['T'], hint: 'A clap on every note: the quickest way to check sync', value: (s) => (s.assistTick ? 'On' : 'Off') },
   hitms: { label: 'Hit ms', keys: ['H'], hint: 'How early or late each hit was, under every judgment', value: (s) => (s.showHitMs ? 'Every hit' : 'Off') },
   perspective: { label: 'View', keys: ['P'], hint: 'Flat lanes, or a highway tilted into the distance', value: (s) => (s.perspective === 'flat' ? 'Classic' : 'Highway') },
@@ -84,7 +92,7 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
 export const BAR_OPTIONS: OptionKind[] = ['speed', 'rate'];
 
 export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
-  { title: 'Timing', ids: ['offset', 'calibrate', 'assist', 'hitms'] },
+  { title: 'Timing', ids: ['offset', 'calibrate', 'autosync', 'assist', 'hitms'] },
   { title: 'Display', ids: ['perspective', 'receptors', 'effects'] },
   { title: 'Chart', ids: ['nohands', 'nomines'] },
   { title: 'Controller', ids: ['pad'] },
@@ -120,6 +128,8 @@ function keyOption(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id: OptionId;
       return { id: 'perspective', dir: 1 };
     case 'KeyT':
       return { id: 'assist', dir: 1 };
+    case 'KeyU':
+      return { id: 'autosync', dir: 1 };
     case 'KeyH':
       return { id: 'hitms', dir: 1 };
     case 'KeyV':
@@ -161,6 +171,9 @@ export function stepOption(settings: Settings, kind: OptionKind, dir: number): S
       break;
     case 'assist':
       s.assistTick = !s.assistTick;
+      break;
+    case 'autosync':
+      s.autosync = !s.autosync;
       break;
     case 'hitms':
       s.showHitMs = !s.showHitMs;

@@ -95,6 +95,7 @@ class App {
       onContinue: () => this.showSelect(),
       onRetry: () => this.retry(),
       onApplySongOffset: (songId, offsetMs) => setSongOffset(songId, offsetMs),
+      onDisableAutosync: () => this.settings.autosync && this.updateSettings({ ...this.settings, autosync: false }),
     });
     this.calibration = new CalibrationScreen(this.ui, {
       onDone: (offset) => {
@@ -321,6 +322,7 @@ class App {
         multiplayer,
         jukebox: this.jukebox !== null,
         songOffsetMs: getSongOffset(song.id),
+        onSongOffsetChange: (offsetMs) => setSongOffset(song.id, offsetMs),
         ...(practice ? { practice } : {}),
         ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,
@@ -447,7 +449,7 @@ class App {
     if (!r.autoplay) {
       saveLastRunErrors(r.song.id, r.chart.difficulty, r.errors);
       recordPlay(r.song.id);
-      myLevels.record(r, !this.multiplayer && !this.last?.practice);
+      myLevels.record(r, !this.multiplayer && !this.last?.practice && !r.autosync);
     }
     const record = r.failed || unsavedReasons(r).length > 0
       ? false
@@ -522,6 +524,11 @@ class App {
     if (e.code === 'KeyV') {
       e.preventDefault();
       this.updateSettings(stepOption(this.settings, 'effects', e.shiftKey ? -1 : 1));
+      return;
+    }
+    if (e.code === 'KeyU' && !e.ctrlKey && !e.metaKey && !this.multiplayer && !this.last?.autoplay) {
+      e.preventDefault();
+      this.updateSettings(stepOption(this.settings, 'autosync', 1));
       return;
     }
     if (e.code === 'Escape') {

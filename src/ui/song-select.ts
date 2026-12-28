@@ -1055,7 +1055,7 @@ export class SongSelectScreen {
     };
     el.innerHTML = `
       ${BAR_OPTIONS.map(button).join('')}
-      <button class="opt opt-more" data-act="options" title="Offset, calibration, view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>Options</b></button>
+      <button class="opt opt-more ${s.autosync && !inRoom ? 'warn' : ''}" data-act="options" title="Offset, calibration, auto-sync (U), view, receptors, effects…"><span class="opt-k"><kbd>O</kbd></span><span class="opt-l">Timing · Display</span><b>${s.autosync && !inRoom ? 'Auto-sync ON' : 'Options'}</b></button>
       <div class="opt-hints"><span><kbd>↑</kbd><kbd>↓</kbd> song</span><span><kbd>←</kbd><kbd>→</kbd> difficulty</span><span><kbd>PgUp</kbd><kbd>PgDn</kbd> ${SORT_LABELS[this.sort].groups}</span><span><kbd>/</kbd> search</span></div>`;
     el.querySelectorAll<HTMLElement>('[data-opt]').forEach((b) =>
       b.addEventListener('click', (e) => this.runOption(b.dataset.opt as OptionId, e.shiftKey ? -1 : 1))

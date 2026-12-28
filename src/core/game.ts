@@ -8,6 +8,7 @@ import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
 import { THEME } from '../render/theme';
 import { buildTimingData, type TimingData } from './timing-data';
+import { AutoSync } from './autosync';
 import { JudgeEngine, autoplayInputs, type JudgeEvent, type SyntheticInput } from './judge';
 import {
   createScoreState,
@@ -63,6 +64,10 @@ export interface GameOptions {
   rate?: number;
   /** Per-song sync offset in song ms (corrects a chart's #OFFSET mismatch without moving the global hardware offset) */
   songOffsetMs?: number;
+  /** Override live adaptive Auto-sync for this run (false in arcade; defaults to the player's setting) */
+  autosync?: boolean;
+  /** Called whenever live Auto-sync updates this song's offset so it persists immediately */
+  onSongOffsetChange?: (offsetMs: number) => void;
   /** Arcade: what Esc on the pause card does, shown there ("abandon the run"); no R restart line */
   quitLabel?: string;
   /** Arcade: the chart is played as given, the player's No hands and No mines left out (a generated chart is its game's protocol) */
@@ -98,6 +103,12 @@ export class GameController {
   private score!: ScoreState;
   private rate = 1;
   private songOffsetMs = 0;
+  /** Smoothly trails songOffsetMs during Auto-sync so arrows glide instead of snapping mid-stream */
+  private visualSongOffsetMs = 0;
+  private autosync: AutoSync | null = null;
+  private usedAutosync = false;
+  private autosyncStartOffsetMs = 0;
+  private musicUnavailable = false;
   private phase: Phase = 'done';
   private raf = 0;
   private lastPerf = 0;
@@ -147,6 +158,12 @@ export class GameController {
     // Battles are always 1.0x
     this.rate = opts.multiplayer ? 1 : (opts.rate ?? this.settings.rate);
     this.songOffsetMs = opts.songOffsetMs ?? 0;
+    this.visualSongOffsetMs = this.songOffsetMs;
+    this.autosyncStartOffsetMs = this.songOffsetMs;
+    const allowAutosync = !opts.autoplay && !opts.multiplayer && !opts.jukebox && opts.autosync !== false;
+    const activeAutosync = allowAutosync && (opts.autosync ?? this.settings.autosync);
+    this.usedAutosync = activeAutosync;
+    this.autosync = activeAutosync ? new AutoSync(this.songOffsetMs) : null;
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     /** The part of the chart played: a practice loop or an arcade section */
@@ -193,22 +210,13 @@ export class GameController {
     this.resetRun();
 
     // Visuals
+    this.musicUnavailable = Boolean(musicUrl && !buffer);
     this.stage.setPerspective(this.settings.perspective);
     this.stage.playfield.setReceptorStyle(this.settings.receptorStyle);
     this.stage.setFocus(this.settings.effects !== 'full');
     this.hud.setFocus(this.settings.effects !== 'full');
     this.stage.background.setImage(assetUrl(song.basePath, song.background));
-    const badge = [
-      opts.badge ?? (p ? 'PRACTICE' : opts.jukebox ? 'JUKEBOX' : opts.autoplay ? 'AUTOPLAY' : ''),
-      this.rate !== 1 ? `${this.rate}×` : '',
-      this.songOffsetMs !== 0 ? `SONG ${this.songOffsetMs > 0 ? '+' : '−'}${Math.abs(this.songOffsetMs)}ms` : '',
-      this.handsRemoved ? 'NO HANDS' : '',
-      this.minesRemoved ? 'NO MINES' : '',
-      musicUrl && !buffer ? 'MUSIC UNAVAILABLE' : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    this.hud.show(song, chart, badge);
+    this.hud.show(song, chart, this.badgeText());
     const [l, r] = this.stage.laneScreenSpan();
     this.hud.layout(this.stage.receptorScreenY(), [l, r], this.settings.perspective === 'tilted');
 
@@ -301,7 +309,32 @@ export class GameController {
     if (this.phase !== 'done') {
       this.stage.setFocus(s.effects !== 'full');
       this.hud.setFocus(s.effects !== 'full');
+      const allowAutosync = !this.opts.autoplay && !this.opts.multiplayer && !this.opts.jukebox && this.opts.autosync !== false;
+      const on = allowAutosync && s.autosync;
+      if (on && !this.autosync) {
+        this.usedAutosync = true;
+        this.autosync = new AutoSync(this.songOffsetMs);
+        this.hud.setBadge(this.badgeText(), true);
+      } else if (!on && this.autosync) {
+        this.autosync = null;
+        this.hud.setBadge(this.badgeText());
+      }
     }
+  }
+
+  private badgeText(): string {
+    const p = this.opts.practice;
+    return [
+      this.opts.badge ?? (p ? 'PRACTICE' : this.opts.jukebox ? 'JUKEBOX' : this.opts.autoplay ? 'AUTOPLAY' : ''),
+      this.autosync ? 'AUTO-SYNC' : '',
+      this.rate !== 1 ? `${this.rate}×` : '',
+      this.songOffsetMs !== 0 ? `SONG ${this.songOffsetMs > 0 ? '+' : '−'}${Math.abs(this.songOffsetMs)}ms` : '',
+      this.handsRemoved ? 'NO HANDS' : '',
+      this.minesRemoved ? 'NO MINES' : '',
+      this.musicUnavailable ? 'MUSIC UNAVAILABLE' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
 
   get isPaused(): boolean {
@@ -378,6 +411,7 @@ export class GameController {
     // Lanes held through the countdown keep their freezes alive
     for (let lane = 0; lane < 4; lane++) this.judge.setHeld(lane, input.isLaneHeld(lane));
     this.phase = 'playing';
+    this.autosync?.resetWindow();
     this.assistIdx = this.assistRows.findIndex((t) => t + this.songOffsetMs >= this.pausedAt);
     if (this.assistIdx < 0) this.assistIdx = this.assistRows.length;
     audio.play(this.pausedAt, 120);
@@ -400,7 +434,8 @@ export class GameController {
 
     audio.sync();
     input.pollGamepads();
-    const songNow = audio.songTimeAt(now) - this.offset;
+    const rawSong = audio.songTimeAt(now);
+    const songNow = rawSong - this.offset;
 
     if (this.phase === 'playing') {
       this.processInputs(songNow);
@@ -428,7 +463,10 @@ export class GameController {
       input.drain();
     }
 
-    this.render(songNow, now / 1000, dt);
+    if (Math.abs(this.songOffsetMs - this.visualSongOffsetMs) < 0.25) this.visualSongOffsetMs = this.songOffsetMs;
+    else this.visualSongOffsetMs += (this.songOffsetMs - this.visualSongOffsetMs) * (1 - Math.exp(-dt * 12));
+    const visualNow = rawSong - (this.settings.offsetMs * this.rate + this.visualSongOffsetMs);
+    this.render(visualNow, now / 1000, dt);
   };
 
   private processInputs(songNow: number): void {
@@ -461,6 +499,14 @@ export class GameController {
           this.dirStats[DIRECTIONS[lane]!].push(e.offset);
           this.stage.playfield.hit(lane, e.grade);
           if (e.grade === 'marvelous' || e.grade === 'perfect') this.stage.background.hit(THEME.lane[lane]!, 0.12);
+          if (this.autosync) {
+            const adj = this.autosync.record(e.offset * this.rate);
+            if (adj) {
+              this.songOffsetMs = adj.offset;
+              this.opts.onSongOffsetChange?.(adj.offset);
+              this.hud.setBadge(this.badgeText(), true);
+            }
+          }
         }
         if (e.grade === 'miss' || e.grade === 'boo' || e.grade === 'good') this.errors.push({ time: e.note.time, kind: e.grade });
         this.hud.judgment(e.grade, e.offset, this.score.combo, this.settings.showHitMs);
@@ -690,6 +736,7 @@ export class GameController {
       handsRemoved: this.handsRemoved,
       globalOffsetMs: this.settings.offsetMs,
       songOffsetMs: this.songOffsetMs,
+      ...(this.usedAutosync ? { autosync: true, autosyncStartOffsetMs: this.autosyncStartOffsetMs } : {}),
       ...(s.rules ? { shieldsLeft: s.shields ?? 0 } : {}),
     };
   }

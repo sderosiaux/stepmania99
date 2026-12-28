@@ -160,6 +160,19 @@ export class Hud {
     this.el.keys!.classList.toggle('hidden', !html);
   }
 
+  /** Update the mode badge mid-run (e.g. Auto-sync live offset updates) */
+  setBadge(badge: string, pulse = false): void {
+    const el = this.el.badge!;
+    el.textContent = badge;
+    el.classList.toggle('hidden', !badge);
+    if (pulse && badge) {
+      el.animate?.(
+        [{ transform: 'translateX(-50%) scale(1.12)', filter: 'brightness(1.6)' }, { transform: 'translateX(-50%) scale(1)', filter: 'brightness(1)' }],
+        { duration: 280, easing: 'ease-out' }
+      );
+    }
+  }
+
   setFocus(on: boolean): void {
     this.root.classList.toggle('focus', on);
   }

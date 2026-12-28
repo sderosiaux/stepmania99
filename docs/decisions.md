@@ -29,7 +29,7 @@ An in-page bot sending key events at computed times got 165/165 Marvelous with a
 
 A global `offsetMs` (real ms) compensates for the audio/input setup and applies to judging and drawing, never to Assist Tick (the music and claps share the same audio output pipe). The calibration screen measures it audio-only first — claps on the audio clock, taps on their event timestamps, median after IQR rejection — so display latency never biases the tap test. Once 24 taps land (or via visual check), the claps keep playing while arrows scroll onto receptors using the exact gameplay clock (`songTimeAt - offset`), letting the player confirm sync with their eyes open and nudge ±5 ms before applying.
 
-Community simfiles also disagree with each other on `#OFFSET` and MP3 padding by tens of milliseconds, so a second per-song offset (`sm99.song-offsets.v1`, song ms) shifts judging, drawing and Assist Tick for that song alone. When 40 or more hits are off by 8 ms or more, the results screen suggests adjusting that song's offset instead of drifting the global hardware offset.
+Community simfiles also disagree with each other on `#OFFSET` and MP3 padding by tens of milliseconds, so a second per-song offset (`sm99.song-offsets.v1`, song ms) shifts judging, drawing and Assist Tick for that song alone. When 40 or more hits are off by 8 ms or more, the results screen suggests adjusting that song's offset instead of drifting the global hardware offset. Turning on Auto-sync (`U`, toggleable in song select or mid-song) adapts that per-song offset live every 16 consistent hits, smoothly gliding the visuals while persisting immediately; Auto-sync runs never save records or feed personal levels.
 
 ## Rendering: Three.js stage, DOM HUD
 
