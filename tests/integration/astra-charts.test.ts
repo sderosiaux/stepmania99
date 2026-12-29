@@ -8,7 +8,7 @@ import { applyEvent, calculateGrade, chartTotals, createScoreState } from '../..
 import { parseSimfile } from '../../src/parser/simfile';
 
 const pack = join(process.cwd(), 'charts', 'Astra');
-const titles = ['Aci-L', 'Dont Stop', 'My Console', 'Retrospective Kyoto'];
+const titles = ['Aci-L', 'Dont Stop', 'Falcon Heavy', 'My Console', 'Retrospective Kyoto'];
 
 describe.each(titles)('Astra / %s', (title) => {
   const raw = readFileSync(join(pack, title, title + '.sm'), 'utf8');
@@ -50,4 +50,17 @@ describe.each(titles)('Astra / %s', (title) => {
     expect(calculateGrade(score)).toBe('AAAA');
     expect(score.maxCombo).toBe(steps + freezes);
   });
+});
+
+it('keeps the Falcon Heavy radio pickup and countdown aligned with the extended mix', () => {
+  const raw = readFileSync(join(pack, 'Falcon Heavy', 'Falcon Heavy.sm'), 'utf8');
+  const { song } = parseSimfile(raw, 'Astra/Falcon Heavy');
+  const notes = song!.charts[0]!.notes;
+  // The call starts a 32nd early. The countdown doubles its pace on “four”.
+  const pickup = notes.find((n) => n.beat === 395.625);
+  expect(pickup?.time).toBeCloseTo(172108, 0);
+  const accents = notes.filter((n) => n.beat >= 408 && n.beat <= 424);
+  const pairs = accents.filter((n, i) => n.beat === accents[i + 1]?.beat);
+  expect(pairs.map((n) => n.beat)).toEqual([408, 410, 412, 416, 418, 420, 421, 422, 423, 424]);
+  expect(pairs.at(-1)?.time).toBeCloseTo(184445, 0);
 });
