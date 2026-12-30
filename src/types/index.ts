@@ -2,6 +2,7 @@
 // Core Game Types
 // ============================================================================
 
+import type { KeyMapping } from '../input/key-mapping';
 import type { PadMapping } from '../input/pad-mapping';
 
 /** Arrow directions, in lane order */
@@ -209,7 +210,7 @@ export interface InputEvent {
 // Screens / results
 // ============================================================================
 
-export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'song-sync' | 'pad-setup' | 'arcade';
+export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'song-sync' | 'pad-setup' | 'key-setup' | 'arcade';
 
 export interface DirectionStats {
   count: number;
@@ -294,6 +295,16 @@ export interface NoteVisibility {
 
 export type Perspective = 'flat' | 'tilted';
 
+export const SCROLL_DIRECTIONS = ['up', 'down'] as const;
+export type ScrollDirection = (typeof SCROLL_DIRECTIONS)[number];
+export const SCROLL_DIRECTION_LABELS: Record<ScrollDirection, string> = {
+  up: 'Upscroll',
+  down: 'Downscroll',
+};
+
+/** Dance-pad release debounce steps in ms (ITG InputDebounceTime convention; 0 = off) */
+export const PAD_DEBOUNCE_OPTIONS = [0, 15, 25, 40] as const;
+
 /** Receptor looks, both neon like the hold bodies (solid arrows, double line and chevron were tried and dropped) */
 export const RECEPTOR_STYLES = ['tube', 'hologram'] as const;
 export type ReceptorStyle = (typeof RECEPTOR_STYLES)[number];
@@ -317,6 +328,8 @@ export interface Settings {
   /** Constant scroll speed, StepMania C-mod units (arrow pixels per second at 480p) */
   cmod: number;
   perspective: Perspective;
+  /** Scroll direction in Classic flat view (Highway is always downscroll) */
+  scroll: ScrollDirection;
   /** Clap on every note, scheduled on the audio clock — also the quickest way to check sync */
   assistTick: boolean;
   musicVolume: number;
@@ -326,6 +339,8 @@ export interface Settings {
   rate: number;
   /** Show the ms offset under every judgment, Marvelous included */
   showHitMs: boolean;
+  /** Drop the 135–180 ms Way-Off (Boo) window so stray taps don't chain-break fast streams */
+  noBoo: boolean;
   effects: Effects;
   receptorStyle: ReceptorStyle;
   /** Hands (3–4 arrows at once) become jumps; battles keep the chart as it is */
@@ -334,6 +349,10 @@ export interface Settings {
   noMines: boolean;
   /** Dance pad buttons learned in Pad setup; null = automatic */
   padMapping: PadMapping | null;
+  /** Dance-pad release debounce in ms (0 = off); filters switch contact bounce */
+  padDebounceMs: number;
+  /** Custom 4-key layout learned in Keyboard setup (alongside arrow keys); null = S D K L */
+  keyMapping: KeyMapping | null;
 }
 
 export const RATE_OPTIONS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.2, 1.3, 1.5] as const;
@@ -345,15 +364,19 @@ export const DEFAULT_SETTINGS: Settings = {
   offsetMs: 0,
   cmod: 500,
   perspective: 'flat',
+  scroll: 'up',
   assistTick: false,
   musicVolume: 0.9,
   sfxVolume: 0.8,
   voiceVolume: 0.9,
   rate: 1,
   showHitMs: false,
+  noBoo: false,
   effects: 'full',
   receptorStyle: 'tube',
   noHands: false,
   noMines: false,
   padMapping: null,
+  padDebounceMs: 0,
+  keyMapping: null,
 };

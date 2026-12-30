@@ -27,6 +27,7 @@ import { ResultsScreen, unsavedReasons } from './ui/results';
 import { CalibrationScreen } from './ui/calibration';
 import { SongSyncScreen } from './ui/song-sync';
 import { PadSetupScreen } from './ui/pad-setup';
+import { KeySetupScreen } from './ui/key-setup';
 import { ArcadeScreen } from './arcade/shell';
 import { loadKeyLabels } from './arcade/keys';
 import { ARCADE_GAME_IDS, type ArcadeGameId } from './arcade/types';
@@ -59,6 +60,7 @@ class App {
   private readonly calibration: CalibrationScreen;
   private readonly songSync: SongSyncScreen;
   private readonly padSetup: PadSetupScreen;
+  private readonly keySetup: KeySetupScreen;
   private readonly arcade: ArcadeScreen;
   private game: GameController | null = null;
 
@@ -91,6 +93,7 @@ class App {
       onCalibrate: () => this.showCalibration(),
       onSongSync: (entry, difficulty) => this.showSongSync(entry, difficulty),
       onPadSetup: () => this.showPadSetup(),
+      onKeySetup: () => this.showKeySetup(),
       onSettings: (s) => this.updateSettings(s),
       onJukebox: (entries, difficulty) => this.startJukebox(entries, difficulty),
       onArcade: () => this.showArcade(),
@@ -117,6 +120,10 @@ class App {
       onSave: (padMapping) => this.updateSettings({ ...this.settings, padMapping }),
       onClose: () => this.showSelect(),
     });
+    this.keySetup = new KeySetupScreen(this.ui, {
+      onSave: (keyMapping) => this.updateSettings({ ...this.settings, keyMapping }),
+      onClose: () => this.showSelect(),
+    });
     this.arcade = new ArcadeScreen(this.ui, {
       stage: this.stage,
       hud: this.hud,
@@ -125,6 +132,8 @@ class App {
       onExit: () => this.showSelect(),
     });
     input.setPadMapping(this.settings.padMapping);
+    input.setKeyMapping(this.settings.keyMapping);
+    input.setPadDebounce(this.settings.padDebounceMs);
 
     window.addEventListener('resize', () => this.stage.resize());
     // Tab is StepMania's fast-forward. Left alone, it walks the focus out to the browser's address bar
@@ -284,7 +293,7 @@ class App {
     this.screen = 'calibration';
     this.select.hide();
     audio.stopMenuMusic(300);
-    void this.calibration.show(this.settings.offsetMs, this.settings.cmod);
+    void this.calibration.show(this.settings.offsetMs, this.settings.cmod, this.settings.keyMapping);
   }
 
   private showSongSync(entry: SongEntry, difficulty: Difficulty): void {
@@ -292,13 +301,19 @@ class App {
     this.syncSongId = entry.id;
     this.select.hide();
     audio.stopMenuMusic(300);
-    void this.songSync.show(entry, difficulty, getSongOffset(entry.id), this.settings.offsetMs, this.settings.cmod);
+    void this.songSync.show(entry, difficulty, getSongOffset(entry.id), this.settings.offsetMs, this.settings.cmod, this.settings.keyMapping);
   }
 
   private showPadSetup(): void {
     this.screen = 'pad-setup';
     this.select.hide();
     void this.padSetup.show(this.settings.padMapping);
+  }
+
+  private showKeySetup(): void {
+    this.screen = 'key-setup';
+    this.select.hide();
+    this.keySetup.show(this.settings.keyMapping);
   }
 
   private showArcade(game?: ArcadeGameId): void {
@@ -485,8 +500,9 @@ class App {
     setTimeout(() => this.screen === 'results' && audio.playMenuMusic(2500), 3600);
   }
 
-  /** Same chart, same mode (practice section, autoplay), from the top. Battles never get here: no pause, no retry. */
+  /** Same chart, same mode (practice section, autoplay), from the top. Fast in-place restart when already loaded. */
   private retry(): void {
+    if (this.game?.restart()) return;
     const l = this.last;
     if (l) void this.play(l.entry, l.difficulty, l.autoplay, false, l.practice);
   }
@@ -514,6 +530,8 @@ class App {
     this.applyNight();
     audio.setVolumes({ music: s.musicVolume, sfx: s.sfxVolume, voice: s.voiceVolume });
     input.setPadMapping(s.padMapping);
+    input.setKeyMapping(s.keyMapping);
+    input.setPadDebounce(s.padDebounceMs);
     this.game?.setSettings(s);
   }
 
@@ -555,12 +573,29 @@ class App {
       e.preventDefault();
       return;
     }
-    if (e.code === 'KeyV') {
+    const boundLane = input.isGameplayKey(e.code);
+    // Quick restart in solo play without opening pause (Backquote or Shift+R), reusing the decoded song buffer
+    if (
+      !this.multiplayer &&
+      !this.jukebox &&
+      !this.review &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !boundLane &&
+      (e.code === 'Backquote' || (e.code === 'KeyR' && e.shiftKey))
+    ) {
+      e.preventDefault();
+      audio.play1('ui-start');
+      this.retry();
+      return;
+    }
+    if (e.code === 'KeyV' && !boundLane) {
       e.preventDefault();
       this.updateSettings(stepOption(this.settings, 'effects', e.shiftKey ? -1 : 1));
       return;
     }
-    if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey) {
+    if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !boundLane) {
       e.preventDefault();
       this.updateSettings(stepOption(this.settings, 'assist', 1));
       return;
@@ -618,10 +653,15 @@ class App {
   // Menu backdrop: beat-synced to the song preview
   // --------------------------------------------------------------------------
 
+  /** Screens that render the beat-synced WebGL menu backdrop (calibration, sync, pad/key setup and gameplay stop it) */
+  private get ownsMenuBackdrop(): boolean {
+    if (this.screen === 'arcade') return !this.arcade.ownsStage;
+    return this.screen === 'title' || this.screen === 'poster' || this.screen === 'song-select' || this.screen === 'results';
+  }
+
   private menuLoop = () => {
     requestAnimationFrame(this.menuLoop);
-    // Gameplay and an open arcade game draw their own frames
-    if (this.screen === 'gameplay' || (this.screen === 'arcade' && this.arcade.ownsStage) || document.hidden) return;
+    if (!this.ownsMenuBackdrop || document.hidden) return;
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.menuLast) / 1000);
     this.menuLast = now;

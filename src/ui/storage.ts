@@ -1,7 +1,8 @@
 import type { Settings, LetterGrade, ErrorMark } from '../types';
-import { DEFAULT_SETTINGS, EFFECTS, RECEPTOR_STYLES } from '../types';
+import { DEFAULT_SETTINGS, EFFECTS, PAD_DEBOUNCE_OPTIONS, RECEPTOR_STYLES, SCROLL_DIRECTIONS } from '../types';
 import { WHEEL_SORTS, type PlayStat, type Plays, type WheelSort } from '../core/wheel';
 import type { RunLog } from '../core/my-level';
+import { parseKeyMapping } from '../input/key-mapping';
 import { parsePadMapping } from '../input/pad-mapping';
 
 // ============================================================================
@@ -24,7 +25,10 @@ export function loadSettings(): Settings {
     // Saved by another build: a style that no longer exists
     if (!RECEPTOR_STYLES.includes(s.receptorStyle)) s.receptorStyle = DEFAULT_SETTINGS.receptorStyle;
     if (!EFFECTS.includes(s.effects)) s.effects = DEFAULT_SETTINGS.effects;
+    if (!SCROLL_DIRECTIONS.includes(s.scroll)) s.scroll = DEFAULT_SETTINGS.scroll;
+    if (!(PAD_DEBOUNCE_OPTIONS as readonly number[]).includes(s.padDebounceMs)) s.padDebounceMs = DEFAULT_SETTINGS.padDebounceMs;
     s.padMapping = parsePadMapping(raw.padMapping);
+    s.keyMapping = parseKeyMapping(raw.keyMapping);
     return s;
   } catch {
     return { ...DEFAULT_SETTINGS };

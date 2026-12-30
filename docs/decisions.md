@@ -4,7 +4,7 @@ Why the game is built the way it is. The code shows what; this file keeps the re
 
 ## Clock: the audio output, mapped onto performance.now()
 
-Song time is read from `AudioContext.getOutputTimestamp()`, which pairs the sample leaving the speakers with a `performance.now()` value. We keep `ctx = perf + k`, low-pass `k` to remove jitter, and snap when it jumps (device change, resume). The music, the assist clap and the announcer cues are all started on that one context timeline.
+Song time is read from `AudioContext.getOutputTimestamp()`, which pairs the sample leaving the speakers with a `performance.now()` value. We keep `ctx = perf + k`, low-pass `k` with a display-rate-independent 400 ms time constant (ignoring duplicate reads within the same OS audio render quantum), snap immediately as soon as a real hardware timestamp replaces the cold-resume `currentTime - latency` fallback, and snap when it jumps > 25 ms (device change, resume). A running context keeps its converged `k` across songs. The music, the assist clap and the announcer cues are all started on that one context timeline.
 
 What it replaced: `currentTime` read directly (quantized to render quanta, ahead of the speakers by the output latency), plus a `setTimeout` that started the music after the countdown and switched the game from the performance clock to the audio clock. That switch was hidden by a default offset of -180 ms.
 
@@ -12,7 +12,7 @@ Measured in headless Chrome: song time moves by exactly the frame delta (error u
 
 ## Judging: event timestamps, not frames
 
-Each key event is judged at its own `KeyboardEvent.timeStamp` (or `Gamepad.timestamp`), mapped through the clock above. Frame rate has no effect on a judgment. Misses are declared 25 ms late, so a key event dispatched just after a frame still gets judged.
+Each key event is judged at its own `KeyboardEvent.timeStamp` (or validated `Gamepad.timestamp`), mapped through the clock above. Connected gamepads are polled on a 2 ms sub-frame timer (500 Hz) so two arrows stepped within one 16.7 ms video frame never overwrite each other's shared `Gamepad.timestamp`, and optional ITG-style release debounce (`0–40 ms`) absorbs dance-pad contact bounce with zero press latency. Frame rate has no effect on a judgment. Misses are declared 25 ms late on a per-lane clock, so pressing one lane never strips the 25 ms input grace from the other three lanes. Re-pressing a temporarily released active hold re-grips the hold without early-Booing a tap past its tail, and an optional Tight (`noBoo`) window drops the 135–180 ms Way-Off trap for dense streams.
 
 This replaces the planned 240 Hz fixed-step loop. A fixed step would quantize inputs that already carry exact timestamps.
 
@@ -43,7 +43,7 @@ The loop is a whole number of measures long and restarts on the scheduling clock
 
 ## Rendering: Three.js stage, DOM HUD
 
-Canvas 2D couldn't do bloom, depth or particles at 60 fps. The playfield (extruded instanced arrows, shader holds, bursts, GPU points) and a beat-synced background run in WebGL with an UnrealBloom pass. "Highway" mode is a camera setting, not a separate renderer.
+Canvas 2D couldn't do bloom, depth or particles at 60 fps. The playfield (extruded instanced arrows, shader holds, instanced hit bursts, compacted GPU points with sub-range buffer uploads) and a beat-synced background run in WebGL with a 4x MSAA HalfFloat `EffectComposer` and `UnrealBloomPass`. "Highway" mode is a camera setting, and Classic 2D view offers both Upscroll and Downscroll.
 
 Text (judgment, combo, score, menus) is DOM over the canvas: crisp at any DPI, animated with WAAPI on transform and opacity. One WebGL context lives for the whole session; screens never create their own.
 

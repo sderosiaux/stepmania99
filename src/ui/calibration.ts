@@ -2,7 +2,8 @@ import { audio } from '../audio';
 import { keyLabel } from '../arcade/keys';
 import { gradeForOffset } from '../core/judge';
 import { JUDGMENT_LABEL, THEME } from '../render/theme';
-import { KEY_TO_DIRECTION, type JudgmentGrade } from '../types';
+import { activeKeyMapping, DEFAULT_KEY_MAPPING, laneForKeyCode, type KeyMapping } from '../input/key-mapping';
+import { type JudgmentGrade } from '../types';
 import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-lane';
 
 // ============================================================================
@@ -69,6 +70,7 @@ export class CalibrationScreen {
   private current = 0;
   /** Player scroll speed for the visual check preview */
   private cmod = 500;
+  private laneKeys: KeyMapping = DEFAULT_KEY_MAPPING;
 
   constructor(
     parent: HTMLElement,
@@ -79,17 +81,18 @@ export class CalibrationScreen {
     parent.appendChild(this.root);
   }
 
-  async show(currentOffset: number, cmod = 500): Promise<void> {
+  async show(currentOffset: number, cmod = 500, keyMapping: KeyMapping | null = null): Promise<void> {
     this.visible = true;
     this.current = currentOffset;
     this.candidate = currentOffset;
     this.cmod = cmod;
+    this.laneKeys = activeKeyMapping(keyMapping);
     this.phase = 'tap';
     this.deviations = [];
     this.testTaps = [];
     this.result = null;
     this.scheduledBeats = 0;
-    const keys = (['KeyS', 'KeyD', 'KeyK', 'KeyL'] as const).map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
+    const keys = this.laneKeys.map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
     this.root.innerHTML = `
       <div class="calib-card glass">
         <h2>Offset calibration</h2>
@@ -247,7 +250,7 @@ export class CalibrationScreen {
     if (verify) {
       lead.innerHTML = 'Keep your eyes fixed on the receptor. The arrow and flash should hit right on each clap — tap along to test live hit ms.';
     } else {
-      const keys = (['KeyS', 'KeyD', 'KeyK', 'KeyL'] as const).map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
+      const keys = this.laneKeys.map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
       lead.innerHTML = `Close your eyes. Tap any arrow key, ${keys} or <kbd>Space</kbd> exactly on each clap.`;
     }
   }
@@ -261,13 +264,13 @@ export class CalibrationScreen {
       if (e.code === 'BracketLeft') return this.nudge(e.shiftKey ? -1 : -5);
       if (e.code === 'BracketRight') return this.nudge(e.shiftKey ? 1 : 5);
       if (e.code === 'Enter' && !e.repeat) return this.apply();
-      if (!e.repeat && (KEY_TO_DIRECTION[e.code] || e.code === 'Space')) this.recordTestTap(e.timeStamp);
+      if (!e.repeat && (laneForKeyCode(e.code, this.laneKeys) !== undefined || e.code === 'Space')) this.recordTestTap(e.timeStamp);
       return;
     }
     if (e.repeat) return;
     if (e.code === 'Enter') return this.apply();
     if (e.code === 'KeyV') return this.enterVerify(this.result?.offset ?? this.current, false);
-    if (!KEY_TO_DIRECTION[e.code] && e.code !== 'Space') return;
+    if (laneForKeyCode(e.code, this.laneKeys) === undefined && e.code !== 'Space') return;
     if (this.deviations.length >= TARGET_TAPS) return;
     const t = audio.songTimeAt(e.timeStamp);
     const beat = Math.round(t / BEAT_MS);
