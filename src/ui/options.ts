@@ -10,6 +10,7 @@ import {
   SCROLL_DIRECTION_LABELS,
 } from '../types';
 import { keyLabel } from '../arcade/keys';
+import { activeAudioOutputName } from '../audio/output-device';
 import { activeKeyMapping } from '../input/key-mapping';
 
 // ============================================================================
@@ -66,8 +67,12 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
   offset: {
     label: 'Offset',
     keys: ['[', ']'],
-    hint: 'Global audio delay of your setup: + when you hear the music late (Shift+[ / ] shifts one song)',
-    value: (s) => `${s.offsetMs > 0 ? '+' : ''}${s.offsetMs} ms`,
+    hint: 'Auto-saved per audio output (speakers, wired headphones, AirPods…). Shift+[ / ] shifts one song',
+    value: (s) => {
+      const base = `${s.offsetMs > 0 ? '+' : ''}${s.offsetMs} ms`;
+      const dev = activeAudioOutputName();
+      return dev ? `${base} · ${dev}` : base;
+    },
     repeats: true,
   },
   pad: {

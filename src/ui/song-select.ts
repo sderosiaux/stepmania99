@@ -229,6 +229,14 @@ export class SongSelectScreen {
     audio.stopPreview(150);
   }
 
+  /** Refresh live settings when an external event (e.g. audio output device hot-swap) changes offsetMs */
+  setSettings(settings: Settings): void {
+    this.settings = settings;
+    if (!this.visible) return;
+    this.renderOptions();
+    this.renderSongOffset();
+  }
+
   get current(): { entry: SongEntry; meta: ChartMeta } | null {
     const row = this.list[this.index];
     if (!row) return null;

@@ -324,6 +324,11 @@ export class AudioEngine {
     this.clock?.update();
   }
 
+  /** Force OutputClock to snap on the next frame (used when the active audio output device changes) */
+  resetClock(): void {
+    this.clock?.reset();
+  }
+
   /** Song time (ms, audio-file timeline) heard at `perfMs` */
   songTimeAt(perfMs: number): number {
     if (this.pausedAtMs !== null) return this.pausedAtMs;

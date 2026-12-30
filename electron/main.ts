@@ -1,8 +1,10 @@
 import { app, BrowserWindow, net, protocol } from 'electron';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scanSongLibrary, describeLibrary, fileUnder, type ScanCache, type SongLibrary } from '../scripts/song-library';
+import { parseMacSpAudioJson, type AudioOutputDevice } from '../src/audio/output-device';
 
 // ============================================================================
 // Desktop shell: the web build served from app://, songs read straight from
@@ -76,6 +78,26 @@ async function loadLibrary(): Promise<SongLibrary> {
 }
 
 // --------------------------------------------------------------------------
+// Active audio output device (macOS CoreAudio via SPAudioDataType, cached 1.5 s)
+// --------------------------------------------------------------------------
+
+let audioOutputCache: { at: number; promise: Promise<AudioOutputDevice | null> } | null = null;
+
+function detectHostAudioOutput(): Promise<AudioOutputDevice | null> {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  const now = performance.now();
+  if (audioOutputCache && now - audioOutputCache.at < 1500) return audioOutputCache.promise;
+  const promise = new Promise<AudioOutputDevice | null>((resolve) => {
+    execFile('/usr/sbin/system_profiler', ['SPAudioDataType', '-json'], { timeout: 2500, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      if (err || !stdout) return resolve(null);
+      resolve(parseMacSpAudioJson(stdout));
+    });
+  });
+  audioOutputCache = { at: now, promise };
+  return promise;
+}
+
+// --------------------------------------------------------------------------
 // app:// — the build from dist/, the manifest from the scan, songs from their pack's folder
 // --------------------------------------------------------------------------
 
@@ -102,6 +124,7 @@ function serve(library: Promise<SongLibrary>): void {
     }
     if (!rel.startsWith(BASE)) return notFound();
     rel = rel.slice(BASE.length);
+    if (rel === 'audio-output.json') return Response.json({ device: await detectHostAudioOutput() });
     if (rel === 'songs/manifest.json') return Response.json((await library).manifest);
     if (rel === 'songs/patterns.json') return Response.json((await library).patterns);
     if (rel.startsWith('songs/')) {
@@ -132,8 +155,9 @@ function createWindow(): BrowserWindow {
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(ORIGIN)) e.preventDefault();
   });
-  // Allow low-latency WebHID access for 1000 Hz USB dance pads without browser permission prompts
+  // Allow low-latency WebHID access for 1000 Hz USB dance pads and passive audio-output device label enumeration on app://
   win.webContents.session.setDevicePermissionHandler((details) => details.deviceType === 'hid' && details.origin === ORIGIN);
+  win.webContents.session.setPermissionCheckHandler((_wc, permission, requestingOrigin) => permission === 'media' && requestingOrigin.startsWith(ORIGIN));
   if (BACKGROUND) win.webContents.setAudioMuted(true);
   else win.once('ready-to-show', () => win.show());
   void win.loadURL(`${ORIGIN}${BASE}`);
