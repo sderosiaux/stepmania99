@@ -6,9 +6,15 @@ import { TIMING_WINDOWS, HOLD_RELEASE_WINDOW_MS, ROLL_TAP_WINDOW_MS, MINE_WINDOW
 //
 // Event-driven: the controller feeds presses/releases with their own
 // timestamps (already mapped to song time) in chronological order, and calls
-// advance() up to "now" before each input and once per frame. Judgments never
-// depend on frame rate.
+// advance() up to the input-grace horizon once per frame. Each lane tracks its
+// own clock so a press on one lane never strips the 25 ms input grace from the
+// other three lanes. Judgments never depend on frame rate.
 // ============================================================================
+
+export interface JudgeOptions {
+  /** ITG / competitive window: drop the 135–180 ms Way-Off (Boo) window so stray taps don't chain-break streams */
+  noBoo?: boolean;
+}
 
 export type JudgeEvent =
   | { kind: 'tap'; note: Note; grade: JudgmentGrade; offset: number; time: number }
@@ -36,13 +42,13 @@ export interface NoteRuntime {
   mineHit?: boolean;
 }
 
-export function gradeForOffset(offset: number): JudgmentGrade {
+export function gradeForOffset(offset: number, noBoo = false): JudgmentGrade {
   const abs = Math.abs(offset);
   if (abs <= TIMING_WINDOWS.marvelous) return 'marvelous';
   if (abs <= TIMING_WINDOWS.perfect) return 'perfect';
   if (abs <= TIMING_WINDOWS.great) return 'great';
   if (abs <= TIMING_WINDOWS.good) return 'good';
-  if (abs <= TIMING_WINDOWS.boo) return 'boo';
+  if (!noBoo && abs <= TIMING_WINDOWS.boo) return 'boo';
   return 'miss';
 }
 
@@ -57,17 +63,29 @@ export class JudgeEngine {
   private cursor = [0, 0, 0, 0];
   private held = [false, false, false, false];
   private active: Note[] = [];
-  private lastTime = -Infinity;
+  /** Per-lane clock so advancing one lane on a press leaves input grace intact on the other lanes */
+  private lastTime = [-Infinity, -Infinity, -Infinity, -Infinity];
+  private readonly noBoo: boolean;
+  private readonly maxTapReal: number;
   /** Windows are real time (StepMania divides offsets by the music rate); in song time they scale with the rate */
-  private readonly w: { boo: number; mine: number; hold: number; roll: number };
+  private readonly w: { tap: number; great: number; mine: number; hold: number; roll: number };
 
   /** `rate` = music rate (0.5–1.5). Event offsets are reported in real milliseconds. */
   constructor(
     notes: readonly Note[],
-    private readonly rate = 1
+    private readonly rate = 1,
+    opts?: JudgeOptions
   ) {
     this.notes = [...notes];
-    this.w = { boo: TIMING_WINDOWS.boo * rate, mine: MINE_WINDOW_MS * rate, hold: HOLD_RELEASE_WINDOW_MS * rate, roll: ROLL_TAP_WINDOW_MS * rate };
+    this.noBoo = opts?.noBoo === true;
+    this.maxTapReal = this.noBoo ? TIMING_WINDOWS.good : TIMING_WINDOWS.boo;
+    this.w = {
+      tap: this.maxTapReal * rate,
+      great: TIMING_WINDOWS.great * rate,
+      mine: MINE_WINDOW_MS * rate,
+      hold: HOLD_RELEASE_WINDOW_MS * rate,
+      roll: ROLL_TAP_WINDOW_MS * rate,
+    };
     this.reindex();
   }
 
@@ -129,7 +147,10 @@ export class JudgeEngine {
   }
 
   press(lane: number, t: number): JudgeEvent[] {
-    const events = this.advance(t);
+    const events: JudgeEvent[] = [];
+    this.advanceLane(lane, t, events);
+    if (events.length > 1) events.sort((a, b) => a.time - b.time);
+    const wasHeld = this.held[lane]!;
     this.held[lane] = true;
 
     // A press during an active roll re-arms the roll and is consumed by it
@@ -139,8 +160,14 @@ export class JudgeEngine {
       return events;
     }
 
+    // Re-pressing a temporarily released active hold re-grips it; while still inside the hold body,
+    // never let a pad bounce / re-grip reach past the tail as an early combo-breaking Good/Boo.
+    const activeHold = !wasHeld ? this.active.find((n) => n.lane === lane && n.type === 'hold' && t < n.endTime!) : undefined;
+    if (activeHold) this.get(activeHold).hold!.life = 1;
+
     // Like StepMania, only the closest note is judged — mines included
     const idx = this.lanes[lane]!;
+    const earlyLimit = activeHold ? this.w.great : this.w.tap;
     let best: Note | null = null;
     let bestAbs = Infinity;
     let mine: Note | null = null;
@@ -148,7 +175,7 @@ export class JudgeEngine {
     for (let k = this.cursor[lane]!; k < idx.length; k++) {
       const n = this.notes[idx[k]!]!;
       const diff = t - n.time;
-      if (diff < -this.w.boo) break;
+      if (diff < -earlyLimit) break;
       const rt = this.get(n);
       if (n.type === 'mine') {
         if (!rt.resolved && Math.abs(diff) <= this.w.mine && Math.abs(diff) < mineAbs) {
@@ -166,9 +193,9 @@ export class JudgeEngine {
 
     if (mine && mineAbs < bestAbs) {
       events.push(this.explode(mine, t));
-    } else if (best && bestAbs <= this.w.boo) {
+    } else if (best && bestAbs <= this.w.tap) {
       const offset = (t - best.time) / this.rate;
-      const grade = gradeForOffset(offset);
+      const grade = gradeForOffset(offset, this.noBoo);
       const rt = this.get(best);
       rt.grade = grade;
       rt.offset = offset;
@@ -188,20 +215,30 @@ export class JudgeEngine {
   }
 
   release(lane: number, t: number): JudgeEvent[] {
-    const events = this.advance(t);
+    const events: JudgeEvent[] = [];
+    this.advanceLane(lane, t, events);
+    if (events.length > 1) events.sort((a, b) => a.time - b.time);
     this.held[lane] = false;
     return events;
   }
 
-  /** Move the clock to `t`: misses, hold life, hold/roll completion, mines crossed while held. */
+  /** Move all four lane clocks to `t`: misses, hold life, hold/roll completion, mines crossed while held. */
   advance(t: number): JudgeEvent[] {
-    if (t <= this.lastTime) return [];
-    const from = this.lastTime;
-    this.lastTime = t;
     const events: JudgeEvent[] = [];
+    for (let lane = 0; lane < 4; lane++) this.advanceLane(lane, t, events);
+    if (events.length > 1) events.sort((a, b) => a.time - b.time);
+    return events;
+  }
 
-    // Long notes first: their life must be evaluated with the held state of [from, t)
-    for (const n of [...this.active]) {
+  private advanceLane(lane: number, t: number, events: JudgeEvent[]): void {
+    const from = this.lastTime[lane]!;
+    if (t <= from) return;
+    this.lastTime[lane] = t;
+
+    // Long notes on this lane first: their life must be evaluated with the held state of [from, t)
+    for (let i = 0; i < this.active.length; i++) {
+      const n = this.active[i]!;
+      if (n.lane !== lane) continue;
       const rt = this.get(n);
       const h = rt.hold!;
       const end = n.endTime!;
@@ -209,9 +246,9 @@ export class JudgeEngine {
       const segStart = Math.max(from, rt.hitAt ?? n.time);
       const span = Math.max(0, segEnd - segStart);
       const window = n.type === 'roll' ? this.w.roll : this.w.hold;
-      const drains = n.type === 'roll' || !this.held[n.lane];
+      const drains = n.type === 'roll' || !this.held[lane];
 
-      if (n.type === 'hold' && this.held[n.lane]) h.life = 1;
+      if (n.type === 'hold' && this.held[lane]) h.life = 1;
       if (drains && span > 0) {
         const dieAt = segStart + h.life * window;
         h.life -= span / window;
@@ -219,43 +256,43 @@ export class JudgeEngine {
           h.life = 0;
           this.finishHold(n, 'ng', dieAt, events);
           h.droppedAt = dieAt;
+          i--;
           continue;
         }
       }
-      if (t >= end) this.finishHold(n, 'ok', end, events);
-    }
-
-    for (let lane = 0; lane < 4; lane++) {
-      const idx = this.lanes[lane]!;
-      for (let k = this.cursor[lane]!; k < idx.length; k++) {
-        const n = this.notes[idx[k]!]!;
-        const rt = this.get(n);
-        if (n.time > t) break;
-        if (n.type === 'mine') {
-          if (rt.resolved) continue;
-          if (this.held[lane] && n.time > from) events.push(this.explode(n, n.time));
-          else if (t - n.time > this.w.mine) rt.resolved = true; // avoided
-          continue;
-        }
-        // Judged, or dismissed (resolved without a grade)
-        if (rt.grade !== undefined || rt.resolved) continue;
-        // Still inside its window: keep scanning, a mine behind it may be crossed while held
-        if (t - n.time <= this.w.boo) continue;
-        const missAt = n.time + this.w.boo;
-        rt.grade = 'miss';
-        rt.offset = TIMING_WINDOWS.boo;
-        events.push({ kind: 'tap', note: n, grade: 'miss', offset: rt.offset, time: missAt });
-        if (isLong(n)) {
-          rt.hold!.droppedAt = n.time;
-          this.finishHold(n, 'ng', missAt, events);
-        } else {
-          rt.resolved = true;
-        }
+      if (t >= end) {
+        this.finishHold(n, 'ok', end, events);
+        i--;
       }
-      this.advanceCursor(lane);
     }
 
-    return events.sort((a, b) => a.time - b.time);
+    const idx = this.lanes[lane]!;
+    for (let k = this.cursor[lane]!; k < idx.length; k++) {
+      const n = this.notes[idx[k]!]!;
+      const rt = this.get(n);
+      if (n.time > t) break;
+      if (n.type === 'mine') {
+        if (rt.resolved) continue;
+        if (this.held[lane] && n.time > from) events.push(this.explode(n, n.time));
+        else if (t - n.time > this.w.mine) rt.resolved = true; // avoided
+        continue;
+      }
+      // Judged, or dismissed (resolved without a grade)
+      if (rt.grade !== undefined || rt.resolved) continue;
+      // Still inside its window: keep scanning, a mine behind it may be crossed while held
+      if (t - n.time <= this.w.tap) continue;
+      const missAt = n.time + this.w.tap;
+      rt.grade = 'miss';
+      rt.offset = this.maxTapReal;
+      events.push({ kind: 'tap', note: n, grade: 'miss', offset: rt.offset, time: missAt });
+      if (isLong(n)) {
+        rt.hold!.droppedAt = n.time;
+        this.finishHold(n, 'ng', missAt, events);
+      } else {
+        rt.resolved = true;
+      }
+    }
+    this.advanceCursor(lane);
   }
 
   private finishHold(n: Note, grade: HoldGrade, time: number, events: JudgeEvent[]): void {

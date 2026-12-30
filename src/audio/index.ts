@@ -96,7 +96,7 @@ export class AudioEngine {
   /** Music rate: song ms advance `rate` times faster than real ms */
   private rate = 1;
   private pausedAtMs: number | null = null;
-  private scheduled: AudioScheduledSourceNode[] = [];
+  private scheduled = new Set<AudioScheduledSourceNode>();
 
   // Preview
   private preview: { source: AudioBufferSourceNode; gain: GainNode; url: string; startCtx: number; start: number; end: number } | null = null;
@@ -224,7 +224,8 @@ export class AudioEngine {
     this.song = buffer;
     this.rate = rate;
     this.pausedAtMs = null;
-    this.clock?.reset();
+    // Keep the already-converged hardware clock when the AudioContext is actively running
+    if (this.ctx?.state !== 'running') this.clock?.reset();
   }
 
   /**
@@ -299,7 +300,7 @@ export class AudioEngine {
         /* not started */
       }
     }
-    this.scheduled = [];
+    this.scheduled.clear();
   }
 
   private stopSource(): void {
@@ -361,15 +362,23 @@ export class AudioEngine {
   scheduleAt(id: SfxId, songMs: number, gain = 1): void {
     const ctx = this.ctx;
     const entry = this.sfx.get(id);
-    if (!ctx || !entry || this.pausedAtMs !== null) return;
+    if (!ctx || !entry || !this.buses || this.pausedAtMs !== null) return;
     const when = this.songStartCtx + songMs / 1000 / this.rate;
     if (when < ctx.currentTime) return;
-    const { source: src } = this.makeSource(entry, gain);
+    const bus = entry.kind === 'voice' ? this.buses.voice : this.buses.sfx;
+    let src: AudioBufferSourceNode;
+    if (gain === 1) {
+      src = ctx.createBufferSource();
+      src.buffer = entry.buffer;
+      src.connect(bus);
+    } else {
+      src = this.makeSource(entry, gain).source;
+    }
     // Start at the measured attack: decoders disagree on MP3 encoder delay (~25 ms)
     src.start(when, entry.onset);
-    this.scheduled.push(src);
+    this.scheduled.add(src);
     src.onended = () => {
-      this.scheduled = this.scheduled.filter((s) => s !== src);
+      this.scheduled.delete(src);
     };
   }
 
@@ -476,9 +485,9 @@ export class AudioEngine {
     osc.start(when);
     osc.stop(when + dur + 0.02);
     if (opts.at !== undefined) {
-      this.scheduled.push(osc);
+      this.scheduled.add(osc);
       osc.onended = () => {
-        this.scheduled = this.scheduled.filter((x) => x !== osc);
+        this.scheduled.delete(osc);
       };
     }
   }

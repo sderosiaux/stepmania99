@@ -180,12 +180,20 @@ export function isFullCombo(s: ScoreState): boolean {
   return isComplete(s) && s.counts.good === 0 && s.counts.boo === 0 && s.counts.miss === 0 && s.holds.ng === 0 && s.minesHit === 0;
 }
 
-/** Highest full-combo tier reached, or null */
+/** Highest full-combo tier reached at completion, or null */
 export function fullComboTier(s: ScoreState): 'marvelous' | 'perfect' | 'great' | null {
   if (!isFullCombo(s)) return null;
   if (s.counts.great > 0) return 'great';
   if (s.counts.perfect > 0) return 'perfect';
   return 'marvelous';
+}
+
+/** Highest full-combo tier still alive mid-run (peripheral HUD lamp), or null once broken */
+export function liveFullComboLamp(s: ScoreState): 'marvelous' | 'perfect' | 'great' | null {
+  if (s.counts.good > 0 || s.counts.boo > 0 || s.counts.miss > 0 || s.holds.ng > 0 || s.minesHit > 0) return null;
+  if (s.counts.great > 0) return 'great';
+  if (s.counts.perfect > 0) return 'perfect';
+  return s.counts.marvelous > 0 || s.holds.ok > 0 ? 'marvelous' : null;
 }
 
 export function calculateGrade(s: ScoreState): LetterGrade {
