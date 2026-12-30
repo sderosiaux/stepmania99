@@ -152,7 +152,7 @@ describe('Pad setup screen', () => {
 
 describe('Dance pad option', () => {
   it('is in the options panel, under Controller, on B', () => {
-    expect(PANEL_GROUPS.find((g) => g.title === 'Controller')?.ids).toEqual(['pad']);
+    expect(PANEL_GROUPS.find((g) => g.title === 'Controller')?.ids).toEqual(['pad', 'debounce', 'keys']);
     expect(optionForKey({ code: 'KeyB', shiftKey: false })).toEqual({ id: 'pad', dir: 1 });
     expect(OPTIONS.pad.value(DEFAULT_SETTINGS)).toBe('Automatic');
     expect(OPTIONS.pad.value({ ...DEFAULT_SETTINGS, padMapping: { lanes: [{ kind: 'button', index: 0 }, { kind: 'button', index: 1 }, { kind: 'button', index: 2 }, { kind: 'button', index: 3 }] } })).toBe('Custom');

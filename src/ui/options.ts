@@ -1,5 +1,16 @@
 import type { Settings } from '../types';
-import { CMOD_OPTIONS, EFFECTS, EFFECTS_LABELS, RATE_OPTIONS, RECEPTOR_STYLES, RECEPTOR_STYLE_LABELS } from '../types';
+import {
+  CMOD_OPTIONS,
+  EFFECTS,
+  EFFECTS_LABELS,
+  PAD_DEBOUNCE_OPTIONS,
+  RATE_OPTIONS,
+  RECEPTOR_STYLES,
+  RECEPTOR_STYLE_LABELS,
+  SCROLL_DIRECTION_LABELS,
+} from '../types';
+import { keyLabel } from '../arcade/keys';
+import { activeKeyMapping } from '../input/key-mapping';
 
 // ============================================================================
 // Player options: what each one does, its hotkeys, one step of its value.
@@ -7,9 +18,22 @@ import { CMOD_OPTIONS, EFFECTS, EFFECTS_LABELS, RATE_OPTIONS, RECEPTOR_STYLES, R
 // everything set once lives in the options panel. Hotkeys work from song select whether the panel is open or not.
 // ============================================================================
 
-export type OptionKind = 'speed' | 'offset' | 'perspective' | 'assist' | 'rate' | 'hitms' | 'effects' | 'receptors' | 'nohands' | 'nomines';
+export type OptionKind =
+  | 'speed'
+  | 'offset'
+  | 'perspective'
+  | 'scroll'
+  | 'assist'
+  | 'rate'
+  | 'hitms'
+  | 'windows'
+  | 'effects'
+  | 'receptors'
+  | 'nohands'
+  | 'nomines'
+  | 'debounce';
 /** Options that open a screen instead of stepping a value */
-export type OptionId = OptionKind | 'calibrate' | 'pad' | 'songsync';
+export type OptionId = OptionKind | 'calibrate' | 'pad' | 'keys' | 'songsync';
 
 export interface OptionDef {
   label: string;
@@ -53,6 +77,19 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
     value: (s) => (s.padMapping ? 'Custom' : 'Automatic'),
     solo: true,
   },
+  debounce: {
+    label: 'Pad debounce',
+    keys: ['Z'],
+    hint: 'Filters dance-pad contact bounce on release (15–40 ms) with zero press delay',
+    value: (s) => (s.padDebounceMs > 0 ? `${s.padDebounceMs} ms` : 'Off'),
+  },
+  keys: {
+    label: 'Keyboard',
+    keys: ['K'],
+    hint: 'Bind any 4 keys (D F J K, Z X , .…) alongside the arrow keys',
+    value: (s) => activeKeyMapping(s.keyMapping).map(keyLabel).join(' '),
+    solo: true,
+  },
   calibrate: { label: 'Calibrate', keys: ['C'], hint: 'Tap along to a metronome to measure the offset', value: () => 'Tap test', solo: true },
   songsync: {
     label: 'Sync song',
@@ -63,7 +100,20 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
   },
   assist: { label: 'Assist tick', keys: ['T'], hint: 'A clap on every note: the quickest way to check sync', value: (s) => (s.assistTick ? 'On' : 'Off') },
   hitms: { label: 'Hit ms', keys: ['H'], hint: 'How early or late each hit was, under every judgment', value: (s) => (s.showHitMs ? 'Every hit' : 'Off') },
+  windows: {
+    label: 'Windows',
+    keys: ['W'],
+    hint: 'Tight drops the 135–180 ms Boo window so stray taps never chain-break fast streams',
+    value: (s) => (s.noBoo ? 'Tight (no Boo)' : 'Standard (J4)'),
+    solo: true,
+  },
   perspective: { label: 'View', keys: ['P'], hint: 'Flat lanes, or a highway tilted into the distance', value: (s) => (s.perspective === 'flat' ? 'Classic' : 'Highway') },
+  scroll: {
+    label: 'Scroll',
+    keys: ['D'],
+    hint: 'Receptors at the top (Upscroll) or at the bottom (Downscroll) in Classic view',
+    value: (s) => SCROLL_DIRECTION_LABELS[s.scroll],
+  },
   receptors: { label: 'Receptors', keys: ['R'], hint: 'Look of the arrows notes are judged against', value: (s) => RECEPTOR_STYLE_LABELS[s.receptorStyle] },
   effects: {
     label: 'Effects',
@@ -91,10 +141,10 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
 export const BAR_OPTIONS: OptionKind[] = ['speed', 'rate'];
 
 export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
-  { title: 'Timing', ids: ['offset', 'calibrate', 'songsync', 'assist', 'hitms'] },
-  { title: 'Display', ids: ['perspective', 'receptors', 'effects'] },
+  { title: 'Timing', ids: ['offset', 'calibrate', 'songsync', 'assist', 'hitms', 'windows'] },
+  { title: 'Display', ids: ['perspective', 'scroll', 'receptors', 'effects'] },
   { title: 'Chart', ids: ['nohands', 'nomines'] },
-  { title: 'Controller', ids: ['pad'] },
+  { title: 'Controller', ids: ['pad', 'debounce', 'keys'] },
 ];
 
 /**
@@ -125,12 +175,16 @@ function keyOption(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id: OptionId;
       return { id: 'rate', dir: 1 };
     case 'KeyP':
       return { id: 'perspective', dir: 1 };
+    case 'KeyD':
+      return { id: 'scroll', dir: 1 };
     case 'KeyT':
       return { id: 'assist', dir: 1 };
     case 'KeyU':
       return { id: 'songsync', dir: 1 };
     case 'KeyH':
       return { id: 'hitms', dir: 1 };
+    case 'KeyW':
+      return { id: 'windows', dir: 1 };
     case 'KeyV':
       return { id: 'effects', dir: e.shiftKey ? -1 : 1 };
     case 'KeyR':
@@ -143,6 +197,10 @@ function keyOption(e: Pick<KeyboardEvent, 'code' | 'shiftKey'>): { id: OptionId;
       return { id: 'calibrate', dir: 1 };
     case 'KeyB':
       return { id: 'pad', dir: 1 };
+    case 'KeyZ':
+      return { id: 'debounce', dir: e.shiftKey ? -1 : 1 };
+    case 'KeyK':
+      return { id: 'keys', dir: 1 };
     default:
       return null;
   }
@@ -168,11 +226,17 @@ export function stepOption(settings: Settings, kind: OptionKind, dir: number): S
     case 'perspective':
       s.perspective = s.perspective === 'flat' ? 'tilted' : 'flat';
       break;
+    case 'scroll':
+      s.scroll = s.scroll === 'up' ? 'down' : 'up';
+      break;
     case 'assist':
       s.assistTick = !s.assistTick;
       break;
     case 'hitms':
       s.showHitMs = !s.showHitMs;
+      break;
+    case 'windows':
+      s.noBoo = !s.noBoo;
       break;
     case 'nohands':
       s.noHands = !s.noHands;
@@ -186,6 +250,12 @@ export function stepOption(settings: Settings, kind: OptionKind, dir: number): S
     case 'receptors': {
       const n = RECEPTOR_STYLES.length;
       s.receptorStyle = RECEPTOR_STYLES[(RECEPTOR_STYLES.indexOf(s.receptorStyle) + dir + n) % n]!;
+      break;
+    }
+    case 'debounce': {
+      const n = PAD_DEBOUNCE_OPTIONS.length;
+      const cur = Math.max(0, PAD_DEBOUNCE_OPTIONS.indexOf(s.padDebounceMs as (typeof PAD_DEBOUNCE_OPTIONS)[number]));
+      s.padDebounceMs = PAD_DEBOUNCE_OPTIONS[(cur + dir + n) % n]!;
       break;
     }
   }

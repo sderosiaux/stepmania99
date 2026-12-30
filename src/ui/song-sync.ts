@@ -5,6 +5,7 @@ import { gradeForOffset } from '../core/judge';
 import { buildTimingData } from '../core/timing-data';
 import { audio } from '../audio';
 import { input } from '../input';
+import { activeKeyMapping, DEFAULT_KEY_MAPPING, type KeyMapping } from '../input/key-mapping';
 import { keyLabel } from '../arcade/keys';
 import { JUDGMENT_LABEL, THEME } from '../render/theme';
 import { robustOffset } from './calibration';
@@ -176,6 +177,7 @@ export class SongSyncScreen {
   /** Global hardware offset (real ms): taps and arrows are read through it, as in a song */
   private globalOffset = 0;
   private cmod = 500;
+  private laneKeys: KeyMapping = DEFAULT_KEY_MAPPING;
   private muted = false;
   private durationMs = 0;
   private loopStartMs = 0;
@@ -206,7 +208,14 @@ export class SongSyncScreen {
     });
   }
 
-  async show(entry: SongEntry, difficulty: Difficulty, currentOffset: number, globalOffsetMs = 0, cmod = 500): Promise<void> {
+  async show(
+    entry: SongEntry,
+    difficulty: Difficulty,
+    currentOffset: number,
+    globalOffsetMs = 0,
+    cmod = 500,
+    keyMapping: KeyMapping | null = null
+  ): Promise<void> {
     const tok = ++this.token;
     this.visible = true;
     this.mode = 'listen';
@@ -214,6 +223,7 @@ export class SongSyncScreen {
     this.initial = this.offset;
     this.globalOffset = globalOffsetMs;
     this.cmod = cmod;
+    this.laneKeys = activeKeyMapping(keyMapping);
     this.muted = false;
     this.beats = [];
     this.wave = [];
@@ -550,7 +560,7 @@ export class SongSyncScreen {
 
   private leadHtml(): string {
     if (this.mode === 'listen') return 'Listen to the quarter-note claps against the drums. Click the waveform or press <kbd>←</kbd><kbd>→</kbd> to pick a section with a clear beat.';
-    const keys = (['KeyS', 'KeyD', 'KeyK', 'KeyL'] as const).map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
+    const keys = this.laneKeys.map((k) => `<kbd>${keyLabel(k)}</kbd>`).join('');
     if (this.mode === 'tap') return `Look away and tap every beat you hear: any arrow key, ${keys} or your pad. Nothing here follows the beat, on purpose. A chime ends the pass after ${PASS_TAPS} taps.`;
     return `Play the red quarter notes by ear: any arrow key, ${keys} or your pad.`;
   }

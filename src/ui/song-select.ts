@@ -34,6 +34,7 @@ export interface SongSelectCallbacks {
   onCalibrate: () => void;
   onSongSync?: (entry: SongEntry, difficulty: Difficulty) => void;
   onPadSetup: () => void;
+  onKeySetup?: () => void;
   onSettings: (s: Settings) => void;
   /** Shuffle the listed songs (search applied), each on the chart nearest to `difficulty` */
   onJukebox: (entries: SongEntry[], difficulty: Difficulty) => void;
@@ -544,6 +545,7 @@ export class SongSelectScreen {
     if (OPTIONS[id].solo && multiplayerClient.getRoom()) return;
     if (id === 'calibrate') this.cb.onCalibrate();
     else if (id === 'pad') this.cb.onPadSetup();
+    else if (id === 'keys') this.cb.onKeySetup?.();
     else if (id === 'songsync') this.openSongSync();
     else this.option(id, dir);
   }
@@ -575,6 +577,7 @@ export class SongSelectScreen {
       change: (kind, dir) => this.option(kind, dir),
       calibrate: () => this.cb.onCalibrate(),
       padSetup: () => this.cb.onPadSetup(),
+      keySetup: () => this.cb.onKeySetup?.(),
       songSync: () => this.openSongSync(),
     });
     if (this.visible) window.addEventListener('keydown', this.onKey);

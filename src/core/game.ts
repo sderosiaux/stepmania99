@@ -18,6 +18,7 @@ import {
   calculateGrade,
   isFullCombo,
   fullComboTier,
+  liveFullComboLamp,
   maxExScore,
   judgedFraction,
   lostPoints,
@@ -100,6 +101,7 @@ export class GameController {
   private songOffsetMs = 0;
   /** Smoothly trails songOffsetMs during live nudges so arrows glide instead of snapping */
   private visualSongOffsetMs = 0;
+  private songBuffer: AudioBuffer | null = null;
   private musicUnavailable = false;
   private phase: Phase = 'done';
   private raf = 0;
@@ -107,6 +109,9 @@ export class GameController {
   private lastSongTime = -Infinity;
   private startMs = 0;
   private endMs = 0;
+  /** Cached end time of the last note/hold tail in the chart (avoids O(N) scan every frame) */
+  private lastNoteEndMs = 0;
+  private readonly heldSnapshot = [false, false, false, false];
   private pausedAt = 0;
   private resumeAt = 0;
   private countdownShown = 0;
@@ -183,10 +188,12 @@ export class GameController {
     // Keep the menu audible on a cold download, then give the countdown the stage.
     audio.stopPreview(150);
     audio.stopMenuMusic(300);
+    this.songBuffer = buffer;
     audio.setSong(buffer, this.rate);
 
     const first = p?.review ? p.from : (this.notes[0]?.time ?? 0);
-    const last = this.lastNoteEnd();
+    this.lastNoteEndMs = computeLastNoteEnd(this.notes);
+    const last = this.lastNoteEndMs;
     this.startMs = range ? first - PRACTICE_LEAD_MS * this.rate : Math.min(-1500 * this.rate, first - LEAD_IN_MS * this.rate);
     // Keep rests in the comparison and let any freeze crossing the cut play to its tail.
     if (p?.review) this.endMs = Math.max(p.to, last);
@@ -198,7 +205,7 @@ export class GameController {
 
     // Visuals
     this.musicUnavailable = Boolean(musicUrl && !buffer);
-    this.stage.setPerspective(this.settings.perspective);
+    this.stage.setPerspective(this.settings.perspective, false, this.settings.scroll);
     this.stage.playfield.setReceptorStyle(this.settings.receptorStyle);
     this.stage.setFocus(this.settings.effects !== 'full');
     this.hud.setFocus(this.settings.effects !== 'full');
@@ -207,22 +214,7 @@ export class GameController {
     const [l, r] = this.stage.laneScreenSpan();
     this.hud.layout(this.stage.receptorScreenY(), [l, r], this.settings.perspective === 'tilted');
 
-    // Announcer cues on the song timeline
-    const goAt = Math.max(this.startMs + 1300 * this.rate, first - 1500 * this.rate);
-    this.cues = p
-      ? [{ at: this.startMs + 200 * this.rate, run: () => this.hud.message(`LOOP ${this.loop}`, 'ready', 900) }]
-      : opts.jukebox
-        ? []
-        : [
-            { at: this.startMs + 250 * this.rate, run: () => this.hud.message('READY?', 'ready', 1100) },
-            { at: goAt, run: () => this.hud.message('GO!', 'go', 800) },
-          ];
-    if (!p && !opts.jukebox) {
-      audio.loadSfx().then(() => {
-        if (this.phase !== 'playing') return;
-        audio.scheduleCountdown(this.startMs + 250 * this.rate, goAt);
-      });
-    }
+    this.armIntroCues();
 
     if (opts.multiplayer) {
       multiplayerGameManager.setOnAttackReceived((a) => this.injectAttack(a.note));
@@ -243,9 +235,52 @@ export class GameController {
     this.raf = requestAnimationFrame(this.frame);
   }
 
+  private armIntroCues(): void {
+    const p = this.opts.practice;
+    const first = p?.review ? p.from : (this.notes[0]?.time ?? 0);
+    const goAt = Math.max(this.startMs + 1300 * this.rate, first - 1500 * this.rate);
+    this.cues = p
+      ? [{ at: this.startMs + 200 * this.rate, run: () => this.hud.message(`LOOP ${this.loop}`, 'ready', 900) }]
+      : this.opts.jukebox
+        ? []
+        : [
+            { at: this.startMs + 250 * this.rate, run: () => this.hud.message('READY?', 'ready', 1100) },
+            { at: goAt, run: () => this.hud.message('GO!', 'go', 800) },
+          ];
+    if (!p && !this.opts.jukebox) {
+      audio.loadSfx().then(() => {
+        if (this.phase !== 'playing') return;
+        audio.scheduleCountdown(this.startMs + 250 * this.rate, goAt);
+      });
+    }
+  }
+
+  /** Instantaneous in-place restart (<2 ms): reuses the already-decoded buffer and parsed chart */
+  restart(): boolean {
+    if (this.stopped || this.phase === 'done' || this.opts.multiplayer || this.opts.jukebox) return false;
+    this.loop = 1;
+    this.failed = false;
+    this.lastSongTime = -Infinity;
+    this.hud.showPause(false, false);
+    this.hud.show(this.song, this.chart, this.badgeText());
+    const [l, r] = this.stage.laneScreenSpan();
+    this.hud.layout(this.stage.receptorScreenY(), [l, r], this.settings.perspective === 'tilted');
+    this.resetRun();
+    input.stop();
+    input.start();
+    this.phase = 'playing';
+    audio.setSong(this.songBuffer, this.rate);
+    this.armIntroCues();
+    audio.play(this.startMs);
+    this.lastPerf = performance.now();
+    return true;
+  }
+
   /** Fresh judge and score for a run (or a practice loop) */
   private resetRun(): void {
-    this.judge = new JudgeEngine(this.notes, this.rate);
+    const noBoo = !this.opts.multiplayer && !this.opts.asWritten && this.settings.noBoo;
+    this.judge = new JudgeEngine(this.notes, this.rate, noBoo ? { noBoo: true } : undefined);
+    this.lastNoteEndMs = computeLastNoteEnd(this.notes);
     const totals = chartTotals({ notes: this.notes });
     this.score = createScoreState(totals.steps, totals.freezes, this.opts.initialLife, this.opts.rules);
     this.autoIdx = 0;
@@ -271,6 +306,7 @@ export class GameController {
     const note: Note = { ...attack, lane, direction: DIRECTIONS[lane]! };
     this.judge.addNote(note);
     this.score = { ...this.score, totalSteps: this.score.totalSteps + 1 };
+    this.lastNoteEndMs = Math.max(this.lastNoteEndMs, note.endTime ?? note.time);
     this.endMs = Math.max(this.endMs, note.time + OUTRO_MS * this.rate);
   }
 
@@ -325,10 +361,12 @@ export class GameController {
 
   private badgeText(): string {
     const p = this.opts.practice;
+    const noBoo = !this.opts.multiplayer && !this.opts.asWritten && this.settings.noBoo;
     return [
       this.opts.badge ?? (p ? 'PRACTICE' : this.opts.jukebox ? 'JUKEBOX' : this.opts.autoplay ? 'AUTOPLAY' : ''),
       this.rate !== 1 ? `${this.rate}×` : '',
       this.songOffsetMs !== 0 ? `SONG ${this.songOffsetMs > 0 ? '+' : '−'}${Math.abs(this.songOffsetMs)}ms` : '',
+      noBoo ? 'TIGHT' : '',
       this.handsRemoved ? 'NO HANDS' : '',
       this.minesRemoved ? 'NO MINES' : '',
       this.musicUnavailable ? 'MUSIC UNAVAILABLE' : '',
@@ -491,6 +529,7 @@ export class GameController {
       this.sampleCurve();
       const lane = e.note.lane;
 
+      const lamp = liveFullComboLamp(this.score);
       if (e.kind === 'tap') {
         if (e.grade !== 'miss') {
           this.offsets.push(e.offset);
@@ -500,19 +539,19 @@ export class GameController {
           if (e.grade === 'marvelous' || e.grade === 'perfect') this.stage.background.hit(THEME.lane[lane]!, 0.12);
         }
         if (e.grade === 'miss' || e.grade === 'boo' || e.grade === 'good') this.errors.push({ time: e.note.time, kind: e.grade });
-        this.hud.judgment(e.grade, e.offset, this.score.combo, this.settings.showHitMs);
+        this.hud.judgment(e.grade, e.offset, this.score.combo, this.settings.showHitMs, lamp);
       } else if (e.kind === 'hold') {
         if (e.grade === 'ng') this.errors.push({ time: e.time, kind: 'ng' });
         this.stage.playfield.holdDone(lane, e.grade === 'ok');
         this.hud.holdResult(e.grade);
-        this.hud.combo(this.score.combo);
+        this.hud.combo(this.score.combo, lamp);
       } else {
         this.errors.push({ time: e.note.time, kind: 'mine' });
         this.stage.playfield.mine(lane);
         this.stage.shake(0.35);
         this.stage.background.hit(THEME.mine, 1.2);
         audio.play1('mine-explode');
-        this.hud.combo(this.score.combo);
+        this.hud.combo(this.score.combo, lamp);
       }
 
       if (prev.combo >= 20 && this.score.combo === 0) {
@@ -578,7 +617,7 @@ export class GameController {
   }
 
   private checkEnd(songNow: number): void {
-    const done = this.judge.isComplete() && songNow >= this.lastNoteEnd() + 600 * this.rate;
+    const done = this.judge.isComplete() && songNow >= this.lastNoteEndMs + 600 * this.rate;
     if (!done && songNow < this.endMs) return;
     this.phase = 'outro';
     if (this.opts.jukebox) {
@@ -605,10 +644,6 @@ export class GameController {
     }
     audio.fadeOut(2.2);
     this.outroAt = performance.now() + 2800;
-  }
-
-  private lastNoteEnd(): number {
-    return (this.judge?.getNotes() ?? this.notes).reduce((m, n) => Math.max(m, n.endTime ?? n.time), 0);
   }
 
   private fail(): void {
@@ -650,6 +685,7 @@ export class GameController {
       danger: this.score.life < 25 && this.phase !== 'done' && !this.opts.practice ? 1 - this.score.life / 25 : 0,
       dt,
     });
+    for (let l = 0; l < 4; l++) this.heldSnapshot[l] = this.judge.isHeld(l);
     this.stage.playfield.update({
       songTime: frozen,
       beat,
@@ -659,13 +695,13 @@ export class GameController {
       rate: this.rate,
       notes: this.judge.getNotes(),
       runtime: (n: Note) => this.judge.get(n),
-      held: [0, 1, 2, 3].map((l) => this.judge.isHeld(l)),
+      held: this.heldSnapshot,
       combo: this.score.combo,
       ...(this.opts.visibility ? { visibility: this.opts.visibility } : {}),
     });
     const review = this.opts.practice?.review ? this.opts.practice : undefined;
     const first = review?.from ?? this.notes[0]?.time ?? 0;
-    const last = review?.to ?? this.lastNoteEnd();
+    const last = review?.to ?? this.lastNoteEndMs;
     const pace =
       this.opts.paceTarget && !this.opts.practice && judgedFraction(this.score) > 0
         ? {
@@ -678,6 +714,7 @@ export class GameController {
       score: calculateScore(this.score),
       percentage: calculatePercentage(this.score),
       combo: this.score.combo,
+      lamp: liveFullComboLamp(this.score),
       progress: (frozen - first) / Math.max(1, last - first),
       elapsedMs: Math.max(0, frozen),
       totalMs: last,
@@ -739,6 +776,16 @@ export function chartModsFor(settings: Pick<Settings, 'noHands' | 'noMines'>, op
   // As written: the player's comfort options stay out; what the game itself asks for still applies
   if (opts.asWritten) return { noHands: false, noMines: removeMines };
   return { noHands: settings.noHands, noMines: settings.noMines || removeMines };
+}
+
+/** Latest note/tail timestamp across `notes` */
+function computeLastNoteEnd(notes: readonly Note[]): number {
+  let max = 0;
+  for (let i = 0; i < notes.length; i++) {
+    const end = notes[i]!.endTime ?? notes[i]!.time;
+    if (end > max) max = end;
+  }
+  return max;
 }
 
 /** Row times holding 2+ playable notes (jumps, hands, quads) */
