@@ -289,3 +289,61 @@ export function setSongOffset(songId: string, offsetMs: number): number {
   localStorage.setItem(SONG_OFFSETS_KEY, JSON.stringify(offsets));
   return clamped;
 }
+
+const DEVICE_OFFSETS_KEY = 'sm99.device-offsets.v1';
+export const DEVICE_OFFSET_LIMIT_MS = 300;
+
+const clampDeviceOffset = (ms: number): number => Math.max(-DEVICE_OFFSET_LIMIT_MS, Math.min(DEVICE_OFFSET_LIMIT_MS, Math.round(ms)));
+
+/**
+ * Per-audio-output hardware offsets (real ms, e.g. MacBook Speakers vs External Headphones vs AirPods).
+ * Unlike per-song offsets, `0` is preserved explicitly so a device calibrated to 0 ms stays distinguished
+ * from a brand-new device that has never been calibrated yet (`undefined`).
+ */
+export function getDeviceOffsets(): Record<string, number> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(DEVICE_OFFSETS_KEY) ?? '{}');
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (!id || typeof v !== 'number' || !Number.isFinite(v)) continue;
+      out[id] = clampDeviceOffset(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function getDeviceOffset(deviceKey: string): number | undefined {
+  return getDeviceOffsets()[deviceKey];
+}
+
+export function setDeviceOffset(deviceKey: string, offsetMs: number): number {
+  const clamped = Number.isFinite(offsetMs) ? clampDeviceOffset(offsetMs) : 0;
+  if (!deviceKey) return clamped;
+  const offsets = getDeviceOffsets();
+  offsets[deviceKey] = clamped;
+  localStorage.setItem(DEVICE_OFFSETS_KEY, JSON.stringify(offsets));
+  return clamped;
+}
+
+/**
+ * Resolve the hardware offset for a newly detected active audio output:
+ * - Known device: returns its saved offset (`known: true`).
+ * - Very first device ever seen (empty book): binds the player's existing `currentOffsetMs` to it (`seeded: true`).
+ * - Brand-new device added later: returns `0 ms` without recording it yet (`known: false`) until calibrated or nudged.
+ */
+export function applyAudioOutputOffset(
+  deviceKey: string,
+  currentOffsetMs: number
+): { offsetMs: number; known: boolean; seeded: boolean } {
+  const book = getDeviceOffsets();
+  const saved = book[deviceKey];
+  if (saved !== undefined) return { offsetMs: saved, known: true, seeded: false };
+  if (Object.keys(book).length === 0) {
+    const seededOffset = setDeviceOffset(deviceKey, currentOffsetMs);
+    return { offsetMs: seededOffset, known: true, seeded: true };
+  }
+  return { offsetMs: 0, known: false, seeded: false };
+}

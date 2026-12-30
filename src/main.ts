@@ -14,6 +14,7 @@ import './styles/select.css';
 import './styles/results.css';
 import type { Difficulty, GameScreen, ResultsData, Settings } from './types';
 import { audio } from './audio';
+import { AudioOutputTracker, setActiveAudioOutputName, type AudioOutputDevice } from './audio/output-device';
 import { GameController, type GameOptions } from './core/game';
 import { loadManifest, loadSong } from './core/loader';
 import { closestChart, type SongEntry } from './core/manifest';
@@ -35,7 +36,21 @@ import { input } from './input';
 import { toast, escapeHtml } from './ui/dom';
 import { bindTitle, titlePoster } from './ui/title';
 import { reviewBadge, reviewKeys, reviewPicker } from './ui/review';
-import { loadSettings, saveSettings, submitScore, getBest, saveLastRunErrors, recordPlay, getForgotten, setForgotten, toggleFavorite, getSongOffset, setSongOffset } from './ui/storage';
+import {
+  applyAudioOutputOffset,
+  getBest,
+  getForgotten,
+  getSongOffset,
+  loadSettings,
+  recordPlay,
+  saveLastRunErrors,
+  saveSettings,
+  setDeviceOffset,
+  setForgotten,
+  setSongOffset,
+  submitScore,
+  toggleFavorite,
+} from './ui/storage';
 import { myLevels } from './ui/my-levels';
 import { stepOption } from './ui/options';
 import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from './multiplayer';
@@ -62,6 +77,7 @@ class App {
   private readonly padSetup: PadSetupScreen;
   private readonly keySetup: KeySetupScreen;
   private readonly arcade: ArcadeScreen;
+  private readonly audioOutputs: AudioOutputTracker;
   private game: GameController | null = null;
 
   private readonly loading = document.getElementById('loading')!;
@@ -105,7 +121,7 @@ class App {
     });
     this.calibration = new CalibrationScreen(this.ui, {
       onDone: (offset) => {
-        if (offset !== null) this.updateSettings({ ...this.settings, offsetMs: offset });
+        if (offset !== null) this.updateSettings({ ...this.settings, offsetMs: offset }, true);
         this.showSelect();
       },
     });
@@ -134,6 +150,10 @@ class App {
     input.setPadMapping(this.settings.padMapping);
     input.setKeyMapping(this.settings.keyMapping);
     input.setPadDebounce(this.settings.padDebounceMs);
+    this.audioOutputs = new AudioOutputTracker(
+      (device, isInitial) => this.onAudioOutput(device, isInitial),
+      () => this.screen !== 'gameplay' && !document.hidden
+    );
 
     window.addEventListener('resize', () => this.stage.resize());
     // Tab is StepMania's fast-forward. Left alone, it walks the focus out to the browser's address bar
@@ -156,6 +176,7 @@ class App {
   }
 
   async init(): Promise<void> {
+    this.audioOutputs.start();
     // Key labels follow the layout (KeyQ reads A on AZERTY); read alongside the manifest, and never worth more than a second's wait
     const labels = Promise.race([loadKeyLabels(), new Promise<void>((r) => setTimeout(r, 1000))]);
     try {
@@ -274,6 +295,7 @@ class App {
     this.loading.classList.add('hidden');
     this.multiplayer = false;
     this.results.hide();
+    void this.audioOutputs.refresh();
     this.select.show(this.songs, this.settings);
     if (this.review) {
       this.hud.setKeys(null);
@@ -293,7 +315,9 @@ class App {
     this.screen = 'calibration';
     this.select.hide();
     audio.stopMenuMusic(300);
-    void this.calibration.show(this.settings.offsetMs, this.settings.cmod, this.settings.keyMapping);
+    void this.audioOutputs.refresh().then(() => {
+      if (this.screen === 'calibration') void this.calibration.show(this.settings.offsetMs, this.settings.cmod, this.settings.keyMapping);
+    });
   }
 
   private showSongSync(entry: SongEntry, difficulty: Difficulty): void {
@@ -524,7 +548,16 @@ class App {
     document.body.classList.toggle('night', night);
   }
 
-  private updateSettings(s: Settings): void {
+  private updateSettings(s: Settings, forceSaveDeviceOffset = false): void {
+    const offsetChanged = s.offsetMs !== this.settings.offsetMs;
+    this.applySettingsState(s);
+    const dev = this.audioOutputs.device;
+    if (dev && (offsetChanged || forceSaveDeviceOffset)) {
+      setDeviceOffset(dev.key, s.offsetMs);
+    }
+  }
+
+  private applySettingsState(s: Settings): void {
     this.settings = s;
     saveSettings(s);
     this.applyNight();
@@ -532,7 +565,31 @@ class App {
     input.setPadMapping(s.padMapping);
     input.setKeyMapping(s.keyMapping);
     input.setPadDebounce(s.padDebounceMs);
+    this.select.setSettings(s);
     this.game?.setSettings(s);
+  }
+
+  /** Automatically switch to the active audio output's remembered offset (AirPods vs wired headphones vs speakers) */
+  private onAudioOutput(device: AudioOutputDevice, isInitial: boolean): void {
+    setActiveAudioOutputName(device.name);
+    if (!isInitial) audio.resetClock();
+    const prevOffset = this.settings.offsetMs;
+    const { offsetMs, known, seeded } = applyAudioOutputOffset(device.key, prevOffset);
+    if (offsetMs !== prevOffset) {
+      this.applySettingsState({ ...this.settings, offsetMs });
+    } else {
+      this.select.setSettings(this.settings);
+    }
+    const fmt = `${offsetMs > 0 ? '+' : ''}${offsetMs} ms`;
+    if (!known) {
+      const msg = `Audio output: ${device.name} · 0 ms (press C to calibrate once)`;
+      if (this.screen === 'gameplay' && this.game) this.hud.message(`${device.name.toUpperCase()} · 0MS`, 'hint', 1800);
+      else toast(msg, 4200);
+    } else if (!isInitial || (!seeded && offsetMs !== prevOffset)) {
+      const msg = `Audio output: ${device.name} · offset ${fmt}`;
+      if (this.screen === 'gameplay' && this.game) this.hud.message(`${device.name.toUpperCase()} · ${fmt.toUpperCase()}`, 'hint', 1600);
+      else toast(msg, 2800);
+    }
   }
 
   // --------------------------------------------------------------------------

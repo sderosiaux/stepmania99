@@ -1,4 +1,5 @@
 import { audio } from '../audio';
+import { activeAudioOutputName } from '../audio/output-device';
 import { keyLabel } from '../arcade/keys';
 import { gradeForOffset } from '../core/judge';
 import { JUDGMENT_LABEL, THEME } from '../render/theme';
@@ -322,6 +323,8 @@ export class CalibrationScreen {
     (this.root.querySelector('.calib-progress-fill') as HTMLElement).style.transform = `scaleX(${n / TARGET_TAPS})`;
     const readout = this.root.querySelector('.calib-readout') as HTMLElement;
     const apply = this.root.querySelector('[data-act="apply"]') as HTMLButtonElement;
+    const dev = activeAudioOutputName();
+    const devPrefix = dev ? `Output <b>${dev.replace(/[&<>]/g, '')}</b> · ` : '';
     if (this.phase === 'verify') {
       (this.root.querySelector('.calib-nudge-val b') as HTMLElement).textContent = fmt(this.candidate);
       apply.disabled = false;
@@ -329,23 +332,23 @@ export class CalibrationScreen {
         const { offset, spread } = this.result;
         const quality = spread < 12 ? 'very consistent' : spread < 25 ? 'consistent' : 'noisy';
         const nudged = this.candidate !== offset ? ` · measured ${fmt(offset)}` : '';
-        readout.innerHTML = `Sync check at <b>${fmt(this.candidate)}</b>${nudged} · spread ${spread.toFixed(0)} ms (${quality}) · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to re-tap`;
+        readout.innerHTML = `${devPrefix}Sync check at <b>${fmt(this.candidate)}</b>${nudged} · spread ${spread.toFixed(0)} ms (${quality}) · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to re-tap`;
       } else {
         const vsCurrent = this.candidate === this.current ? 'your current offset' : `was ${fmt(this.current)}`;
-        readout.innerHTML = `Sync check at <b>${fmt(this.candidate)}</b> (${vsCurrent}) · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to tap test`;
+        readout.innerHTML = `${devPrefix}Sync check at <b>${fmt(this.candidate)}</b> (${vsCurrent}) · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to tap test`;
       }
       return;
     }
     if (!this.result) {
       const middle = `the middle line is your current offset (${fmt(this.current)})`;
-      readout.innerHTML = n === 0 ? `Listening… the first 4 claps are a warm-up · ${middle}` : `${n} taps · keep going · ${middle}`;
+      readout.innerHTML = n === 0 ? `${devPrefix}Listening… the first 4 claps are a warm-up · ${middle}` : `${devPrefix}${n} taps · keep going · ${middle}`;
       apply.disabled = true;
       return;
     }
     const { offset, spread } = this.result;
     const quality = spread < 12 ? 'very consistent' : spread < 25 ? 'consistent' : 'noisy — try a few more';
     const vsCurrent = Math.abs(offset - this.current) <= 5 ? 'matches your current offset' : `current ${fmt(this.current)}`;
-    readout.innerHTML = `Measured offset <b>${fmt(offset)}</b> (${vsCurrent}) · spread ${spread.toFixed(0)} ms (${quality})`;
+    readout.innerHTML = `${devPrefix}Measured offset <b>${fmt(offset)}</b> (${vsCurrent}) · spread ${spread.toFixed(0)} ms (${quality})`;
     apply.disabled = n < TARGET_TAPS / 2;
   }
 
