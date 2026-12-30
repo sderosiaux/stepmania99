@@ -25,7 +25,9 @@ const LANE_ROT = [Math.PI / 2, Math.PI, 0, -Math.PI / 2];
 /** StepMania C-mod is in 64px-arrow pixels per second */
 const UNITS_PER_CMOD = 1 / 64;
 const MAX_NOTES = 512;
+const MAX_MINES = 128;
 const MAX_HOLDS = 48;
+const MAX_BURSTS = 64;
 const MAX_PARTICLES = 2400;
 
 /** Arrow outline, pointing up, in a unit box */
@@ -254,6 +256,35 @@ void main() {
 }
 `;
 
+const burstVertex = /* glsl */ `
+attribute float aAlpha;
+attribute float aRing;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vAlpha;
+varying float vRing;
+void main() {
+  vUv = uv;
+  vColor = instanceColor;
+  vAlpha = aAlpha;
+  vRing = aRing;
+  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+}
+`;
+
+const burstFragment = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vAlpha;
+varying float vRing;
+void main() {
+  vec2 p = vUv - 0.5;
+  float r = length(p) * 2.0;
+  float a = vRing > 0.5 ? smoothstep(0.08, 0.0, abs(r - 0.85)) : exp(-r * r * 6.0) * smoothstep(1.0, 0.6, r);
+  gl_FragColor = vec4(vColor * a * vAlpha * 1.3, 1.0);
+}
+`;
+
 const beamFragment = /* glsl */ `
 varying vec2 vUv;
 uniform vec3 uColor;
@@ -311,8 +342,12 @@ void main() {
 `;
 
 interface Burst {
-  mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
+  x: number;
+  y: number;
+  r: number;
+  g: number;
+  b: number;
+  ring: number;
   born: number;
   life: number;
   from: number;
@@ -392,12 +427,16 @@ export class Playfield {
   private readonly receptors: { root: THREE.Group; mat: THREE.ShaderMaterial; press: number; flash: number; flashColor: THREE.Color }[] = [];
   private readonly beams: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; level: number }[] = [];
   private readonly holdPool: HoldVisual[] = [];
+  private prevHolds = MAX_HOLDS;
   private readonly bursts: Burst[] = [];
+  private readonly burstMesh: THREE.InstancedMesh;
+  private readonly burstAlpha: THREE.InstancedBufferAttribute;
+  private readonly burstRing: THREE.InstancedBufferAttribute;
   private readonly holdGlow: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial }[] = [];
   private readonly laneMat: THREE.ShaderMaterial;
   private readonly lanePanel: THREE.Mesh;
 
-  // particles
+  // particles (compacted active prefix [0..pCount))
   private readonly pGeo = new THREE.BufferGeometry();
   private readonly pPos = new Float32Array(MAX_PARTICLES * 3);
   private readonly pVel = new Float32Array(MAX_PARTICLES * 3);
@@ -406,11 +445,19 @@ export class Playfield {
   private readonly pAlpha = new Float32Array(MAX_PARTICLES);
   private readonly pLife = new Float32Array(MAX_PARTICLES);
   private readonly pMax = new Float32Array(MAX_PARTICLES);
-  private pNext = 0;
+  private pCount = 0;
+  private pOverwrite = 0;
   private readonly pMat: THREE.ShaderMaterial;
+
+  // Sliding cursor so Playfield.update() visits O(visible notes) instead of rescanning the whole chart
+  private firstNoteIdx = 0;
+  private lastNotesRef: readonly Note[] | null = null;
+  private lastNotesLen = 0;
+  private lastSongTime = -Infinity;
 
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpQ = new THREE.Quaternion();
+  private readonly tmpE = new THREE.Euler();
   private readonly tmpV = new THREE.Vector3();
   private readonly tmpS = new THREE.Vector3();
   private readonly tmpC = new THREE.Color();
@@ -476,14 +523,20 @@ export class Playfield {
     // Notes (+ dark outline instanced behind)
     this.noteMat = new THREE.ShaderMaterial({ vertexShader: noteVertex, fragmentShader: noteFragment, uniforms: { uTime: { value: 0 }, uSheen: { value: 1 }, uSpec: { value: 1 }, uDark: this.dark, uBody: this.body } });
     this.notes = new THREE.InstancedMesh(this.noteGeo, this.noteMat, MAX_NOTES);
+    this.notes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.fade = new THREE.InstancedBufferAttribute(new Float32Array(MAX_NOTES).fill(1), 1);
+    this.fade.setUsage(THREE.DynamicDrawUsage);
     this.notes.geometry = this.noteGeo.clone();
     this.notes.geometry.setAttribute('aFade', this.fade);
     this.notes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_NOTES * 3), 3);
+    this.notes.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    this.notes.count = 0;
     this.notes.frustumCulled = false;
     this.notes.renderOrder = 2;
     const outlineGeo = new THREE.ShapeGeometry(arrowShape(1.0));
     this.outlines = new THREE.InstancedMesh(outlineGeo, new THREE.MeshBasicMaterial({ color: 0x05030c }), MAX_NOTES);
+    this.outlines.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.outlines.count = 0;
     this.outlines.frustumCulled = false;
     this.outlines.renderOrder = 1;
     this.group.add(this.outlines, this.notes);
@@ -505,8 +558,10 @@ export class Playfield {
       uniforms: { uTime: { value: 0 }, uDim: { value: 1 } },
     });
     const mineGeo = new THREE.IcosahedronGeometry(0.34, 1);
-    mineGeo.setAttribute('aFade', new THREE.InstancedBufferAttribute(new Float32Array(128).fill(1), 1));
-    this.mines = new THREE.InstancedMesh(mineGeo, mineMat, 128);
+    mineGeo.setAttribute('aFade', new THREE.InstancedBufferAttribute(new Float32Array(MAX_MINES).fill(1), 1));
+    this.mines = new THREE.InstancedMesh(mineGeo, mineMat, MAX_MINES);
+    this.mines.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mines.count = 0;
     this.mines.frustumCulled = false;
     this.group.add(this.mines);
 
@@ -547,11 +602,40 @@ export class Playfield {
       this.holdGlow.push({ mesh, mat });
     }
 
+    // Hit bursts (single pre-compiled InstancedMesh: zero per-hit allocations or shader compilation stalls)
+    const burstGeo = new THREE.PlaneGeometry(1, 1);
+    this.burstAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BURSTS), 1);
+    this.burstAlpha.setUsage(THREE.DynamicDrawUsage);
+    this.burstRing = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BURSTS), 1);
+    this.burstRing.setUsage(THREE.DynamicDrawUsage);
+    burstGeo.setAttribute('aAlpha', this.burstAlpha);
+    burstGeo.setAttribute('aRing', this.burstRing);
+    const burstMat = new THREE.ShaderMaterial({
+      vertexShader: burstVertex,
+      fragmentShader: burstFragment,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.burstMesh = new THREE.InstancedMesh(burstGeo, burstMat, MAX_BURSTS);
+    this.burstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.burstMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BURSTS * 3), 3);
+    this.burstMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    this.burstMesh.count = 0;
+    this.burstMesh.frustumCulled = false;
+    this.burstMesh.renderOrder = 5;
+    this.group.add(this.burstMesh);
+
     // Particles
-    this.pGeo.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3));
-    this.pGeo.setAttribute('aColor', new THREE.BufferAttribute(this.pCol, 3));
-    this.pGeo.setAttribute('aSize', new THREE.BufferAttribute(this.pSize, 1));
-    this.pGeo.setAttribute('aAlpha', new THREE.BufferAttribute(this.pAlpha, 1));
+    const posAttr = new THREE.BufferAttribute(this.pPos, 3).setUsage(THREE.DynamicDrawUsage);
+    const colAttr = new THREE.BufferAttribute(this.pCol, 3).setUsage(THREE.DynamicDrawUsage);
+    const sizeAttr = new THREE.BufferAttribute(this.pSize, 1).setUsage(THREE.DynamicDrawUsage);
+    const alphaAttr = new THREE.BufferAttribute(this.pAlpha, 1).setUsage(THREE.DynamicDrawUsage);
+    this.pGeo.setAttribute('position', posAttr);
+    this.pGeo.setAttribute('aColor', colAttr);
+    this.pGeo.setAttribute('aSize', sizeAttr);
+    this.pGeo.setAttribute('aAlpha', alphaAttr);
+    this.pGeo.setDrawRange(0, 0);
     this.pMat = new THREE.ShaderMaterial({
       vertexShader: particleVertex,
       fragmentShader: particleFragment,
@@ -568,18 +652,19 @@ export class Playfield {
     this.setPerspective('flat');
   }
 
-  setPerspective(p: Perspective): void {
+  setPerspective(p: Perspective, downscroll = false): void {
     this.perspective = p;
-    this.dir = p === 'flat' ? -1 : 1;
+    const down = p === 'tilted' || downscroll;
+    this.dir = down ? 1 : -1;
     this.maxDistance = p === 'flat' ? 8.2 : 20;
     const len = this.maxDistance + 1.2;
     this.lanePanel.scale.set(LANE_SPACING * 4 + 0.2, len, 1);
     this.lanePanel.position.set(0, (this.dir * len) / 2 - this.dir * 0.8, -0.1);
-    this.lanePanel.rotation.z = p === 'flat' ? Math.PI : 0;
+    this.lanePanel.rotation.z = down ? 0 : Math.PI;
     for (const [i, b] of this.beams.entries()) {
       b.mesh.scale.set(LANE_SPACING * 0.95, 5.5, 1);
       b.mesh.position.set(LANE_X[i]!, this.dir * 2.75, -0.05);
-      b.mesh.rotation.z = p === 'flat' ? Math.PI : 0;
+      b.mesh.rotation.z = down ? 0 : Math.PI;
     }
   }
 
@@ -599,13 +684,10 @@ export class Playfield {
     this.focus = on;
     this.noteMat.uniforms.uSheen!.value = on ? 0 : 1;
     if (on) {
-      for (const b of this.bursts) {
-        this.group.remove(b.mesh);
-        b.mesh.geometry.dispose();
-        b.mat.dispose();
-      }
       this.bursts.length = 0;
-      this.pLife.fill(0);
+      this.burstMesh.count = 0;
+      this.pCount = 0;
+      this.pGeo.setDrawRange(0, 0);
     }
   }
 
@@ -701,20 +783,22 @@ export class Playfield {
 
   private spawnBurst(x: number, y: number, color: string, ring: boolean, from: number, to: number, life = 0.25, intensity = 1): void {
     if (this.focus) return;
-    const mat = additive(glowFragment, { uColor: { value: new THREE.Color(color).multiplyScalar(intensity) }, uAlpha: { value: 1 }, uRing: { value: ring ? 1 : 0 } });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-    mesh.position.set(x, y, 0.3);
-    mesh.renderOrder = 5;
-    this.group.add(mesh);
-    this.bursts.push({ mesh, mat, born: this.time, life, from, to });
+    const c = this.tmpC.set(color).multiplyScalar(intensity);
+    if (this.bursts.length >= MAX_BURSTS) this.bursts.shift();
+    this.bursts.push({ x, y, r: c.r, g: c.g, b: c.b, ring: ring ? 1 : 0, born: this.time, life, from, to });
   }
 
   private spray(x: number, y: number, color: string, count: number, power: number): void {
     if (this.focus) return;
     const c = this.tmpC.set(color);
     for (let k = 0; k < count; k++) {
-      const i = this.pNext;
-      this.pNext = (this.pNext + 1) % MAX_PARTICLES;
+      let i: number;
+      if (this.pCount < MAX_PARTICLES) {
+        i = this.pCount++;
+      } else {
+        i = this.pOverwrite;
+        this.pOverwrite = (this.pOverwrite + 1) % MAX_PARTICLES;
+      }
       const a = Math.random() * Math.PI * 2;
       const s = (1.5 + Math.random() * 4.5) * power;
       this.pPos[i * 3] = x + (Math.random() - 0.5) * 0.4;
@@ -730,7 +814,15 @@ export class Playfield {
       this.pSize[i] = 0.06 + Math.random() * 0.12;
       this.pMax[i] = 0.35 + Math.random() * 0.45;
       this.pLife[i] = this.pMax[i]!;
+      this.pAlpha[i] = 1;
     }
+  }
+
+  private uploadPrefix(attr: THREE.BufferAttribute | THREE.InstancedBufferAttribute, count: number): void {
+    if (count <= 0) return;
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, count * attr.itemSize);
+    attr.needsUpdate = true;
   }
 
   // --------------------------------------------------------------------------
@@ -766,13 +858,29 @@ export class Playfield {
       b.mat.uniforms.uAlpha!.value = b.level * 0.45;
     });
 
-    // Notes
+    // Notes (sliding cursor skips notes whose tail has already scrolled off-screen)
+    if (f.notes !== this.lastNotesRef || f.notes.length !== this.lastNotesLen || f.songTime < this.lastSongTime) {
+      this.firstNoteIdx = 0;
+      this.lastNotesRef = f.notes;
+      this.lastNotesLen = f.notes.length;
+    }
+    this.lastSongTime = f.songTime;
+    const msPerUnit = (1000 * f.rate) / Math.max(1e-6, speed);
+    const cullBeforeMs = f.songTime - 2.5 * msPerUnit;
+    while (this.firstNoteIdx < f.notes.length) {
+      const cand = f.notes[this.firstNoteIdx]!;
+      if ((cand.endTime ?? cand.time) >= cullBeforeMs) break;
+      this.firstNoteIdx++;
+    }
+
     let n = 0;
     let m = 0;
     let h = 0;
     const activeHoldLanes = [false, false, false, false];
     const { near, far } = visibleRange(this.maxDistance, f.visibility);
-    for (const note of f.notes) {
+    const mineQuat = this.tmpQ.setFromEuler(this.tmpE.set(f.time * 1.3, f.time * 2.1, 0));
+    for (let idx = this.firstNoteIdx; idx < f.notes.length; idx++) {
+      const note = f.notes[idx]!;
       const d = ((note.time - f.songTime) / 1000 / f.rate) * speed;
       const isLong = note.type === 'hold' || note.type === 'roll';
       const tailD = isLong ? ((note.endTime! - f.songTime) / 1000 / f.rate) * speed : d;
@@ -781,9 +889,8 @@ export class Playfield {
       const rt = f.runtime(note);
 
       if (note.type === 'mine') {
-        if (rt.resolved || m >= 128 || d < near || d > far) continue;
-        this.tmpQ.setFromEuler(new THREE.Euler(f.time * 1.3, f.time * 2.1, 0));
-        this.tmpM.compose(this.tmpV.set(LANE_X[note.lane]!, this.dir * d, 0.1), this.tmpQ, this.tmpS.setScalar(1 + 0.1 * pulse));
+        if (rt.resolved || m >= MAX_MINES || d < near || d > far) continue;
+        this.tmpM.compose(this.tmpV.set(LANE_X[note.lane]!, this.dir * d, 0.1), mineQuat, this.tmpS.setScalar(1 + 0.1 * pulse));
         this.mines.setMatrixAt(m++, this.tmpM);
         continue;
       }
@@ -836,15 +943,16 @@ export class Playfield {
       this.fade.setX(n, missed ? 0.25 : 1);
       n++;
     }
-    for (let i = h; i < MAX_HOLDS; i++) this.holdPool[i]!.mesh.visible = false;
+    for (let i = h; i < this.prevHolds; i++) this.holdPool[i]!.mesh.visible = false;
+    this.prevHolds = h;
     this.notes.count = n;
     this.outlines.count = n;
     this.mines.count = m;
-    this.notes.instanceMatrix.needsUpdate = true;
-    this.outlines.instanceMatrix.needsUpdate = true;
-    this.mines.instanceMatrix.needsUpdate = true;
-    if (this.notes.instanceColor) this.notes.instanceColor.needsUpdate = true;
-    this.fade.needsUpdate = true;
+    this.uploadPrefix(this.notes.instanceMatrix, n);
+    this.uploadPrefix(this.outlines.instanceMatrix, n);
+    this.uploadPrefix(this.mines.instanceMatrix, m);
+    if (this.notes.instanceColor) this.uploadPrefix(this.notes.instanceColor, n);
+    this.uploadPrefix(this.fade, n);
 
     this.holdGlow.forEach((g, i) => {
       const target = !this.focus && activeHoldLanes[i] && f.held[i] ? 0.35 + 0.12 * Math.sin(f.time * 30) : 0;
@@ -873,51 +981,87 @@ export class Playfield {
     this.notes.count = n;
     this.outlines.count = n;
     this.mines.count = 0;
-    for (const h of this.holdPool) h.mesh.visible = false;
-    this.notes.instanceMatrix.needsUpdate = true;
-    this.outlines.instanceMatrix.needsUpdate = true;
-    if (this.notes.instanceColor) this.notes.instanceColor.needsUpdate = true;
-    this.fade.needsUpdate = true;
+    for (let i = 0; i < this.prevHolds; i++) this.holdPool[i]!.mesh.visible = false;
+    this.prevHolds = 0;
+    this.uploadPrefix(this.notes.instanceMatrix, n);
+    this.uploadPrefix(this.outlines.instanceMatrix, n);
+    if (this.notes.instanceColor) this.uploadPrefix(this.notes.instanceColor, n);
+    this.uploadPrefix(this.fade, n);
     this.updateEffects(f.dt);
   }
 
   /** Bursts and sparks: both modes */
   private updateEffects(dt: number): void {
-    // Bursts
-    for (let i = this.bursts.length - 1; i >= 0; i--) {
+    // Instanced bursts
+    let bCount = 0;
+    const identQ = this.laneQ[2]!; // 0 rotation
+    for (let i = 0; i < this.bursts.length; ) {
       const b = this.bursts[i]!;
       const k = (this.time - b.born) / b.life;
       if (k >= 1 || k < 0) {
-        this.group.remove(b.mesh);
-        b.mesh.geometry.dispose();
-        b.mat.dispose();
-        this.bursts.splice(i, 1);
+        const last = this.bursts.pop()!;
+        if (i < this.bursts.length) this.bursts[i] = last;
         continue;
       }
-      const ease = 1 - Math.pow(1 - k, 3);
-      b.mesh.scale.setScalar(b.from + (b.to - b.from) * ease);
-      b.mat.uniforms.uAlpha!.value = 1 - k;
+      const ease = 1 - (1 - k) * (1 - k) * (1 - k);
+      const scale = b.from + (b.to - b.from) * ease;
+      this.tmpM.compose(this.tmpV.set(b.x, b.y, 0.3), identQ, this.tmpS.set(scale, scale, 1));
+      this.burstMesh.setMatrixAt(bCount, this.tmpM);
+      this.burstMesh.setColorAt(bCount, this.tmpC.setRGB(b.r, b.g, b.b));
+      this.burstAlpha.setX(bCount, 1 - k);
+      this.burstRing.setX(bCount, b.ring);
+      bCount++;
+      i++;
+    }
+    this.burstMesh.count = bCount;
+    if (bCount > 0) {
+      this.uploadPrefix(this.burstMesh.instanceMatrix, bCount);
+      if (this.burstMesh.instanceColor) this.uploadPrefix(this.burstMesh.instanceColor, bCount);
+      this.uploadPrefix(this.burstAlpha, bCount);
+      this.uploadPrefix(this.burstRing, bCount);
     }
 
-    // Particles
-    const drag = Math.exp(-dt * 2.2);
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      if (this.pLife[i]! <= 0) {
-        this.pAlpha[i] = 0;
-        continue;
+    // Compacted particles: 0 iterations and 0 GPU draw/upload cost when pCount === 0
+    if (this.pCount > 0) {
+      const drag = Math.exp(-dt * 2.2);
+      for (let i = 0; i < this.pCount; ) {
+        const life = this.pLife[i]! - dt;
+        if (life <= 0) {
+          const last = --this.pCount;
+          if (i < last) {
+            this.pPos[i * 3] = this.pPos[last * 3]!;
+            this.pPos[i * 3 + 1] = this.pPos[last * 3 + 1]!;
+            this.pPos[i * 3 + 2] = this.pPos[last * 3 + 2]!;
+            this.pVel[i * 3] = this.pVel[last * 3]!;
+            this.pVel[i * 3 + 1] = this.pVel[last * 3 + 1]!;
+            this.pVel[i * 3 + 2] = this.pVel[last * 3 + 2]!;
+            this.pCol[i * 3] = this.pCol[last * 3]!;
+            this.pCol[i * 3 + 1] = this.pCol[last * 3 + 1]!;
+            this.pCol[i * 3 + 2] = this.pCol[last * 3 + 2]!;
+            this.pSize[i] = this.pSize[last]!;
+            this.pAlpha[i] = this.pAlpha[last]!;
+            this.pLife[i] = this.pLife[last]!;
+            this.pMax[i] = this.pMax[last]!;
+          }
+          continue;
+        }
+        this.pLife[i] = life;
+        this.pVel[i * 3] = this.pVel[i * 3]! * drag;
+        this.pVel[i * 3 + 1] = this.pVel[i * 3 + 1]! * drag + this.dir * 6 * dt;
+        this.pPos[i * 3] = this.pPos[i * 3]! + this.pVel[i * 3]! * dt;
+        this.pPos[i * 3 + 1] = this.pPos[i * 3 + 1]! + this.pVel[i * 3 + 1]! * dt;
+        this.pPos[i * 3 + 2] = this.pPos[i * 3 + 2]! + this.pVel[i * 3 + 2]! * dt;
+        this.pAlpha[i] = Math.max(0, life / this.pMax[i]!);
+        i++;
       }
-      this.pLife[i] = this.pLife[i]! - dt;
-      this.pVel[i * 3] = this.pVel[i * 3]! * drag;
-      this.pVel[i * 3 + 1] = this.pVel[i * 3 + 1]! * drag + this.dir * 6 * dt;
-      this.pPos[i * 3] = this.pPos[i * 3]! + this.pVel[i * 3]! * dt;
-      this.pPos[i * 3 + 1] = this.pPos[i * 3 + 1]! + this.pVel[i * 3 + 1]! * dt;
-      this.pPos[i * 3 + 2] = this.pPos[i * 3 + 2]! + this.pVel[i * 3 + 2]! * dt;
-      this.pAlpha[i] = Math.max(0, this.pLife[i]! / this.pMax[i]!);
+      this.pGeo.setDrawRange(0, this.pCount);
+      if (this.pCount > 0) {
+        this.uploadPrefix(this.pGeo.attributes.position as THREE.BufferAttribute, this.pCount);
+        this.uploadPrefix(this.pGeo.attributes.aColor as THREE.BufferAttribute, this.pCount);
+        this.uploadPrefix(this.pGeo.attributes.aSize as THREE.BufferAttribute, this.pCount);
+        this.uploadPrefix(this.pGeo.attributes.aAlpha as THREE.BufferAttribute, this.pCount);
+      }
     }
-    (this.pGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.pGeo.attributes.aColor as THREE.BufferAttribute).needsUpdate = true;
-    (this.pGeo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
-    (this.pGeo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
   }
 
   dispose(): void {

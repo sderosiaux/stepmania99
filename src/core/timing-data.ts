@@ -7,15 +7,22 @@ import type { TimingSource } from '../types';
 //   - beat 0 sits at -#OFFSET seconds on the audio timeline
 //   - a STOP at beat b freezes the chart AFTER the notes on b
 //   - a DELAY at beat b freezes the chart BEFORE the notes on b
-// While frozen, timeToBeat() returns b, so XMod scrolling and beat-synced
-// visuals stop exactly like in StepMania.
+// While frozen, timeToBeat() returns b, so beat-synced visuals stop like in
+// StepMania. All events are compiled once into a single knot table with strictly
+// increasing beat and enterTime, queried in O(log N) via binary search.
 // ============================================================================
 
-type Segment =
-  /** Linear: beat advances at `bpm` from (beat, time) */
-  | { kind: 'scroll'; beat: number; time: number; bpm: number }
-  /** Frozen at `beat` from `time` for `duration` ms */
-  | { kind: 'freeze'; beat: number; time: number; duration: number; isDelay: boolean };
+interface Knot {
+  beat: number;
+  /** Audio ms when scrolling reaches `beat` (before any delay on `beat`) */
+  enterTime: number;
+  /** Audio ms of notes sitting on `beat` (after delay, before stop) */
+  noteTime: number;
+  /** Audio ms when scrolling resumes past `beat` (after delay and stop) */
+  leaveTime: number;
+  /** Active BPM from `beat` onward */
+  bpm: number;
+}
 
 export interface TimingData {
   readonly beat0Ms: number;
@@ -45,72 +52,68 @@ export function buildTimingData(source: TimingSource): TimingData {
     ...source.stops.filter((s) => s.duration > 0).map((s) => ({ beat: s.beat, order: 2 as const, kind: 'stop' as const, duration: s.duration * 1000 })),
   ].sort((a, b) => a.beat - b.beat || a.order - b.order);
 
-  // The first BPM applies from -infinity (notes before the first BPM tag are rare but legal)
-  let bpm = bpms[0]!.bpm;
-  let beat = 0;
-  let time = source.beat0Ms;
-  const segments: Segment[] = [];
-  const pushScroll = () => {
-    const last = segments[segments.length - 1];
-    if (last && last.kind === 'scroll' && last.beat === beat && last.time === time) segments.pop();
-    segments.push({ kind: 'scroll', beat, time, bpm });
-  };
-  pushScroll();
+  // The first BPM applies from -infinity (notes before beat 0 are rare but legal)
+  const initialBpm = bpms[0]!.bpm;
+  const beat0 = source.beat0Ms || 0;
+  const knots: Knot[] = [
+    { beat: 0, enterTime: beat0, noteTime: beat0, leaveTime: beat0, bpm: initialBpm },
+  ];
 
   for (const ev of events) {
-    if (ev.beat > beat) {
-      time += ((ev.beat - beat) * 60000) / bpm;
-      beat = ev.beat;
+    let last = knots[knots.length - 1]!;
+    if (ev.beat > last.beat) {
+      const enter = last.leaveTime + ((ev.beat - last.beat) * 60000) / last.bpm;
+      last = { beat: ev.beat, enterTime: enter, noteTime: enter, leaveTime: enter, bpm: last.bpm };
+      knots.push(last);
     }
-    if (ev.kind === 'bpm') {
-      if (ev.bpm !== bpm) {
-        bpm = ev.bpm;
-        pushScroll();
-      }
-    } else {
-      segments.push({ kind: 'freeze', beat, time, duration: ev.duration, isDelay: ev.kind === 'delay' });
-      time += ev.duration;
-      pushScroll();
+    if (ev.kind === 'delay') {
+      last.noteTime += ev.duration;
+      last.leaveTime += ev.duration;
+    } else if (ev.kind === 'bpm') {
+      last.bpm = ev.bpm;
+    } else if (ev.beat >= last.beat) {
+      last.leaveTime += ev.duration;
     }
   }
 
   const beatToTime = (target: number): number => {
-    let t = source.beat0Ms;
-    let b = 0;
-    let curBpm = bpms[0]!.bpm;
-    for (const ev of events) {
-      if (ev.beat > target) break;
-      if (ev.beat > b) {
-        t += ((ev.beat - b) * 60000) / curBpm;
-        b = ev.beat;
-      }
-      if (ev.kind === 'bpm') curBpm = ev.bpm;
-      // A delay on the note's own beat happens before it; a stop on it happens after it
-      else if (ev.kind === 'delay' || ev.beat < target) t += ev.duration;
+    const first = knots[0]!;
+    if (target < first.beat) return first.enterTime + ((target - first.beat) * 60000) / initialBpm;
+    let lo = 0;
+    let hi = knots.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (knots[mid]!.beat <= target) lo = mid;
+      else hi = mid - 1;
     }
-    return t + ((target - b) * 60000) / curBpm;
+    const k = knots[lo]!;
+    return target === k.beat ? k.noteTime : k.leaveTime + ((target - k.beat) * 60000) / k.bpm;
   };
 
   const timeToBeat = (ms: number): number => {
-    let result = (ms - source.beat0Ms) * (bpms[0]!.bpm / 60000);
-    for (const seg of segments) {
-      if (seg.time > ms) break;
-      if (seg.kind === 'scroll') {
-        result = seg.beat + ((ms - seg.time) * seg.bpm) / 60000;
-      } else if (ms < seg.time + seg.duration) {
-        result = seg.beat;
-      }
+    const first = knots[0]!;
+    if (ms < first.enterTime) return first.beat + ((ms - first.enterTime) * initialBpm) / 60000;
+    let lo = 0;
+    let hi = knots.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (knots[mid]!.enterTime <= ms) lo = mid;
+      else hi = mid - 1;
     }
-    return result;
+    const k = knots[lo]!;
+    return ms <= k.leaveTime ? k.beat : k.beat + ((ms - k.leaveTime) * k.bpm) / 60000;
   };
 
   const bpmAt = (target: number): number => {
-    let cur = bpms[0]!.bpm;
-    for (const b of bpms) {
-      if (b.beat > target) break;
-      cur = b.bpm;
+    if (target < bpms[0]!.beat) return initialBpm;
+    let lo = 0;
+    let hi = bpms.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (bpms[mid]!.beat <= target) lo = mid;
+      else hi = mid - 1;
     }
-    return cur;
+    return bpms[lo]!.bpm;
   };
 
   const values = bpms.map((b) => b.bpm);

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { JudgeEngine, gradeForOffset, autoplayInputs, type JudgeEvent } from '../../../src/core/judge';
-import { createScoreState, applyEvent, calculateGrade, calculatePercentage, calculateScore, chartTotals, fullComboTier } from '../../../src/core/score';
+import { createScoreState, applyEvent, calculateGrade, calculatePercentage, calculateScore, chartTotals, fullComboTier, liveFullComboLamp } from '../../../src/core/score';
 import type { Note, NoteType } from '../../../src/types';
 import { DIRECTIONS } from '../../../src/types';
 
@@ -454,7 +454,7 @@ describe('dismiss: a note taken out of play without a judgment', () => {
     expect(e.isComplete()).toBe(true);
   });
 
-  it('a note dismissed behind a pending one on its lane is skipped when the clock gets there', () => {
+  it('dismissed behind a pending one on its lane is skipped when the clock gets there', () => {
     const notes = [note(1, 1000), note(1, 1100), note(1, 1200)];
     const e = new JudgeEngine(notes);
     e.dismiss(notes[1]!);
@@ -463,5 +463,60 @@ describe('dismiss: a note taken out of play without a judgment', () => {
     // Dismissing a note already judged changes nothing
     e.dismiss(notes[0]!);
     expect(e.get(notes[0]!).grade).toBe('miss');
+  });
+});
+
+describe('per-lane grace, hold re-grip, Tight windows and live FC lamp', () => {
+  it('pressing one lane does not strip the 25 ms input grace from another lane', () => {
+    // Frame 1 at songNow = 1000 (grace horizon = 975): lane 1 has a note at 812 (misses after 992).
+    // Lane 0 is pressed at 998; lane 1 must stay alive at advance(975) so an event at 990 still hits!
+    const e = new JudgeEngine([note(0, 1000), note(1, 812)]);
+    expect(kinds(e.press(0, 998))).toEqual(['marvelous']);
+    expect(e.advance(975)).toEqual([]);
+    expect(kinds(e.press(1, 990))).toEqual(['boo']);
+  });
+
+  it('a pad bounce / re-grip inside an active hold never early-Boos a tap past the tail', () => {
+    const e = new JudgeEngine([note(1, 1000, 'hold', 2000), note(1, 2030)]);
+    expect(kinds(e.press(1, 1000))).toEqual(['marvelous']);
+    // Brief 30 ms release + re-press 120 ms before tail (-150 ms from the 2030 tap)
+    e.release(1, 1850);
+    expect(e.press(1, 1880)).toEqual([]);
+    expect(e.get(e.getNotes()[1]!).grade).toBeUndefined();
+    expect(kinds(e.advance(2000))).toEqual(['hold:ok']);
+    e.release(1, 2010);
+    expect(kinds(e.press(1, 2030))).toEqual(['marvelous']);
+  });
+
+  it('an intentional early lift near a hold tail can still hit an immediate post-tail tap Marvelous', () => {
+    const e = new JudgeEngine([note(1, 1000, 'hold', 2000), note(1, 2015)]);
+    e.press(1, 1000);
+    e.release(1, 1940);
+    expect(kinds(e.press(1, 1995))).toEqual(['marvelous']);
+    expect(kinds(e.advance(2000))).toEqual(['hold:ok']);
+  });
+
+  it('Tight (noBoo) window ignores stray taps 135–180 ms early instead of chain-breaking streams', () => {
+    const e = new JudgeEngine([note(0, 1000), note(1, 1000)], 1, { noBoo: true });
+    // -160 ms stray press is ignored; the note remains available for an on-time Marvelous
+    expect(e.press(0, 840)).toEqual([]);
+    expect(kinds(e.press(0, 1000))).toEqual(['marvelous']);
+    // Unhit note on lane 1 misses right past +135 ms
+    expect(e.advance(1135)).toEqual([]);
+    const missed = e.advance(1136);
+    expect(missed[0]).toMatchObject({ kind: 'tap', grade: 'miss', offset: 135, time: 1135 });
+  });
+
+  it('liveFullComboLamp tracks MFC → PFC → FC → broken mid-run', () => {
+    let s = createScoreState(10, 1);
+    expect(liveFullComboLamp(s)).toBeNull();
+    s = applyEvent(s, { kind: 'tap', note: note(0, 0), grade: 'marvelous', offset: 0, time: 0 });
+    expect(liveFullComboLamp(s)).toBe('marvelous');
+    s = applyEvent(s, { kind: 'tap', note: note(0, 0), grade: 'perfect', offset: 30, time: 0 });
+    expect(liveFullComboLamp(s)).toBe('perfect');
+    s = applyEvent(s, { kind: 'tap', note: note(0, 0), grade: 'great', offset: 60, time: 0 });
+    expect(liveFullComboLamp(s)).toBe('great');
+    s = applyEvent(s, { kind: 'tap', note: note(0, 0), grade: 'good', offset: 110, time: 0 });
+    expect(liveFullComboLamp(s)).toBeNull();
   });
 });

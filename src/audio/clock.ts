@@ -10,31 +10,47 @@
 // ============================================================================
 
 const SNAP_THRESHOLD_MS = 25;
-const SMOOTHING = 0.04;
+/** Physical time constant (ms) of the low-pass filter on `k`, independent of display refresh rate */
+const SMOOTHING_TAU_MS = 400;
 
 export class OutputClock {
   /** ctxMs - perfMs */
   private k: number | null = null;
+  private lastPerfMs: number | null = null;
+  /** True while `k` comes from the currentTime-latency estimate rather than a hardware output timestamp */
+  private fromFallback = false;
 
   constructor(private readonly ctx: AudioContext) {}
 
-  private sample(): { ctxMs: number; perfMs: number } {
+  private sample(): { ctxMs: number; perfMs: number; fallback: boolean } {
     const ts = this.ctx.getOutputTimestamp?.();
     if (ts && ts.contextTime !== undefined && ts.performanceTime !== undefined && ts.performanceTime > 0 && ts.contextTime > 0) {
-      return { ctxMs: ts.contextTime * 1000, perfMs: ts.performanceTime };
+      return { ctxMs: ts.contextTime * 1000, perfMs: ts.performanceTime, fallback: false };
     }
     // Fallback: currentTime minus what we know about the pipeline latency
     const latency = (this.ctx.outputLatency || 0) + (this.ctx.baseLatency || 0);
-    return { ctxMs: (this.ctx.currentTime - latency) * 1000, perfMs: performance.now() };
+    return { ctxMs: (this.ctx.currentTime - latency) * 1000, perfMs: performance.now(), fallback: true };
   }
 
-  /** Call once per frame */
+  /** Idempotent within an audio callback quantum; dt-scaled across 60–240 Hz displays */
   update(): void {
     if (this.ctx.state !== 'running') return;
-    const { ctxMs, perfMs } = this.sample();
+    const { ctxMs, perfMs, fallback } = this.sample();
     const raw = ctxMs - perfMs;
-    if (this.k === null || Math.abs(raw - this.k) > SNAP_THRESHOLD_MS) this.k = raw;
-    else this.k += (raw - this.k) * SMOOTHING;
+    // Snap on first sample, as soon as the real hardware timestamp replaces the fallback estimate, or on device jumps
+    if (this.k === null || (this.fromFallback && !fallback) || Math.abs(raw - this.k) > SNAP_THRESHOLD_MS) {
+      this.k = raw;
+      this.lastPerfMs = perfMs;
+      this.fromFallback = fallback;
+      return;
+    }
+    const dt = perfMs - (this.lastPerfMs ?? perfMs);
+    // Ignore duplicate reads within the same OS audio render quantum or double sync() calls in one frame
+    if (dt < 0.5) return;
+    this.lastPerfMs = perfMs;
+    this.fromFallback = fallback;
+    const alpha = Math.min(1, 1 - Math.exp(-dt / SMOOTHING_TAU_MS));
+    this.k += (raw - this.k) * alpha;
   }
 
   /** AudioContext seconds being heard at `perfMs` */
@@ -45,5 +61,7 @@ export class OutputClock {
 
   reset(): void {
     this.k = null;
+    this.lastPerfMs = null;
+    this.fromFallback = false;
   }
 }

@@ -63,6 +63,21 @@ describe('buildTimingData', () => {
       expect(td.timeToBeat(td.beatToTime(b))).toBeCloseTo(b, 6);
     }
   });
+
+  it('combines delay, BPM change and stop on the same beat and scales to thousands of segments in O(log N)', () => {
+    const bpms = Array.from({ length: 2000 }, (_, i) => ({ beat: i * 2, bpm: 120 + (i % 60) }));
+    const stops = [{ beat: 4, duration: 0.5 }];
+    const delays = [{ beat: 4, duration: 0.25 }];
+    const td = buildTimingData({ beat0Ms: -0, bpms, stops, delays });
+    expect(Object.is(td.beatToTime(0), 0)).toBe(true);
+    // At beat 4: delay (+250 ms) lands BEFORE the note on beat 4; stop (+500 ms) lands AFTER it
+    const enter4 = (2 * 60000) / 120 + (2 * 60000) / 121;
+    expect(td.beatToTime(4)).toBeCloseTo(enter4 + 250, 5);
+    expect(td.timeToBeat(enter4 + 100)).toBe(4);
+    expect(td.timeToBeat(enter4 + 600)).toBe(4);
+    expect(td.beatToTime(5)).toBeCloseTo(enter4 + 750 + 60000 / 122, 5);
+    expect(td.bpmAt(3999)).toBe(bpms[1999]!.bpm);
+  });
 });
 
 describe('quantizeBeat', () => {

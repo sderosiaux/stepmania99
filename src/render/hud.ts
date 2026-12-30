@@ -1,5 +1,5 @@
 import type { JudgmentGrade, HoldGrade, Song, Chart } from '../types';
-import { TIMING_WINDOWS } from '../types';
+import { JUDGMENT_GRADES, TIMING_WINDOWS } from '../types';
 import { JUDGMENT_LABEL, THEME } from './theme';
 import { escapeHtml, fitCanvas } from '../ui/dom';
 import { assetUrl } from '../core/loader';
@@ -19,11 +19,15 @@ export interface OpponentView {
   placement?: number;
 }
 
+export type ComboLamp = 'marvelous' | 'perfect' | 'great' | null;
+
 export interface HudFrame {
   life: number;
   score: number;
   percentage: number;
   combo: number;
+  /** Highest full-combo tier still alive so far, or null once broken */
+  lamp?: ComboLamp;
   progress: number;
   elapsedMs: number;
   totalMs: number;
@@ -36,6 +40,13 @@ export interface HudFrame {
 }
 
 const ERROR_TICKS = 40;
+const ERROR_BANDS: readonly [number, string][] = [
+  [TIMING_WINDOWS.good, THEME.judgment.good],
+  [TIMING_WINDOWS.great, THEME.judgment.great],
+  [TIMING_WINDOWS.perfect, THEME.judgment.perfect],
+  [TIMING_WINDOWS.marvelous, THEME.judgment.marvelous],
+];
+const fmtClock = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
 export class Hud {
   readonly root: HTMLElement;
@@ -45,6 +56,8 @@ export class Hud {
   private errorCtx: CanvasRenderingContext2D;
   private errorSize = { w: 240, h: 18 };
   private errorTicks: { offset: number; grade: JudgmentGrade; at: number }[] = [];
+  private errorDirty = true;
+  private lastErrorDraw = 0;
   private judgmentAnim: Animation | null = null;
   private comboAnim: Animation | null = null;
   /** Fading animations hold their end state (fill: forwards): cancel before showing again */
@@ -129,6 +142,8 @@ export class Hud {
     this.root.classList.remove('hidden');
     this.last = {};
     this.errorTicks = [];
+    this.errorDirty = true;
+    this.lastErrorDraw = 0;
     this.el.title!.textContent = song.title;
     this.el.artist!.textContent = song.artist;
     this.el.diff!.textContent = `${chart.difficulty.toUpperCase()} ${chart.level}`;
@@ -147,6 +162,8 @@ export class Hud {
       const { ctx, w, h } = fitCanvas(this.errorCanvas);
       this.errorCtx = ctx;
       this.errorSize = { w, h };
+      this.errorDirty = true;
+      this.drawErrorBar(performance.now());
     });
   }
 
@@ -181,7 +198,8 @@ export class Hud {
   layout(receptorY: number, laneSpan: [number, number], tilted: boolean): void {
     const c = this.el.center!;
     c.style.left = `${((laneSpan[0] + laneSpan[1]) / 2) * 100}%`;
-    c.style.top = tilted ? '24%' : `${Math.min(0.62, receptorY + 0.3) * 100}%`;
+    // Receptors near the bottom (Highway or 2D Downscroll): keep judgment & combo in the upper-middle field
+    c.style.top = tilted ? '24%' : receptorY > 0.5 ? '28%' : `${Math.min(0.62, receptorY + 0.3) * 100}%`;
     this.root.classList.toggle('tilted', tilted);
     this.root.style.setProperty('--lane-left', `${laneSpan[0] * 100}%`);
     this.root.style.setProperty('--lane-right', `${(1 - laneSpan[1]) * 100}%`);
@@ -200,20 +218,29 @@ export class Hud {
       this.el.life!.dataset.state = life >= 100 ? 'full' : life < 25 ? 'danger' : 'normal';
     });
     this.set('score', f.score, () => (this.el.score!.textContent = f.score.toLocaleString('en-US')));
-    this.set('pct', f.percentage.toFixed(2), (v) => (this.el.pct!.textContent = `${v}%`));
+    const pct100 = Math.round(f.percentage * 100);
+    this.set('pct', pct100, () => (this.el.pct!.textContent = `${(pct100 / 100).toFixed(2)}%`));
     this.set('bpm', Math.round(f.bpm), (v) => (this.el.bpm!.textContent = `${v} BPM`));
     this.set('progress', Math.round(f.progress * 400), () => (this.el.progressFill!.style.transform = `scaleX(${Math.max(0, Math.min(1, f.progress))})`));
-    const fmt = (ms: number) => {
-      const s = Math.max(0, Math.floor(ms / 1000));
-      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    };
-    this.set('time', `${fmt(f.elapsedMs)} / ${fmt(f.totalMs)}`, (v) => (this.el.time!.textContent = String(v)));
-    for (const [g, n] of Object.entries(f.counts)) this.set(`c-${g}`, n, (v) => (this.el[`count-${g}`]!.textContent = String(v)));
+    const elapsedSec = Math.max(0, Math.floor(f.elapsedMs / 1000));
+    const totalSec = Math.max(0, Math.floor(f.totalMs / 1000));
+    this.set('time', elapsedSec * 65536 + totalSec, () => (this.el.time!.textContent = `${fmtClock(elapsedSec)} / ${fmtClock(totalSec)}`));
+    for (let i = 0; i < JUDGMENT_GRADES.length; i++) {
+      const g = JUDGMENT_GRADES[i]!;
+      this.set(`c-${g}`, f.counts[g], (v) => (this.el[`count-${g}`]!.textContent = String(v)));
+    }
     this.set('c-ok', f.holds.ok, (v) => (this.el['count-ok']!.textContent = String(v)));
+    if (f.lamp !== undefined) {
+      this.set('lamp', f.lamp ?? 'none', (v) => (this.el.combo!.dataset.lamp = String(v)));
+    }
 
-    const oppKey = f.opponents.map((o) => `${o.id}:${Math.round(o.health)}:${o.combo}:${o.isAlive}`).join('|');
+    const oppKey = f.opponents.length ? f.opponents.map((o) => `${o.id}:${Math.round(o.health)}:${o.combo}:${o.isAlive}`).join('|') : '';
     this.set('opp', oppKey, () => {
-      this.el.opponents!.innerHTML = f.opponents
+      if (f.opponents.length === 0) {
+        this.el.opponents!.innerHTML = '';
+        return;
+      }
+      this.el.opponents!.innerHTML = [...f.opponents]
         .sort((a, b) => Number(b.isAlive) - Number(a.isAlive) || b.score - a.score)
         .map(
           (o) => `<div class="hud-opp ${o.isAlive ? '' : 'out'}">
@@ -235,10 +262,10 @@ export class Hud {
       this.el.pace!.dataset.side = d >= 0 ? 'ahead' : 'behind';
     });
 
-    this.drawErrorBar();
+    this.drawErrorBar(performance.now());
   }
 
-  judgment(grade: JudgmentGrade, offset: number, combo: number, showMs = false): void {
+  judgment(grade: JudgmentGrade, offset: number, combo: number, showMs = false, lamp?: ComboLamp): void {
     const t = this.el.judgmentText!;
     t.textContent = JUDGMENT_LABEL[grade];
     t.dataset.grade = grade;
@@ -252,25 +279,33 @@ export class Hud {
     } else {
       fs.textContent = '';
     }
-    this.judgmentAnim?.cancel();
-    this.judgmentAnim = this.el.judgment!.animate(
-      [
-        { transform: 'scale(1.35)', opacity: 1, filter: 'brightness(2)' },
-        { transform: 'scale(1)', opacity: 1, filter: 'brightness(1)', offset: 0.12 },
-        { transform: 'scale(1)', opacity: 1, offset: 0.75 },
-        { transform: 'scale(0.96)', opacity: 0 },
-      ],
-      { duration: 900, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }
-    );
+    // Pure transform + opacity (compositor-only, no filter surface re-rasterization); reuse the single Animation instance
+    if (!this.judgmentAnim) {
+      this.judgmentAnim =
+        this.el.judgment!.animate?.(
+          [
+            { transform: 'scale(1.36)', opacity: 1 },
+            { transform: 'scale(1)', opacity: 1, offset: 0.12 },
+            { transform: 'scale(1)', opacity: 1, offset: 0.75 },
+            { transform: 'scale(0.96)', opacity: 0 },
+          ],
+          { duration: 900, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }
+        ) ?? null;
+    } else {
+      this.judgmentAnim.currentTime = 0;
+      this.judgmentAnim.play();
+    }
     if (grade !== 'miss') {
       this.errorTicks.push({ offset, grade, at: performance.now() });
       if (this.errorTicks.length > ERROR_TICKS) this.errorTicks.shift();
+      this.errorDirty = true;
     }
-    this.combo(combo);
+    this.combo(combo, lamp);
   }
 
-  combo(combo: number): void {
+  combo(combo: number, lamp?: ComboLamp): void {
     const c = this.el.combo!;
+    if (lamp !== undefined) c.dataset.lamp = lamp ?? 'none';
     if (combo < 4) {
       c.style.opacity = '0';
       this.el.comboNum!.textContent = '';
@@ -281,8 +316,12 @@ export class Hud {
     c.style.opacity = '1';
     this.el.comboNum!.textContent = String(combo);
     c.dataset.tier = combo >= 500 ? '3' : combo >= 200 ? '2' : combo >= 100 ? '1' : '0';
-    this.comboAnim?.cancel();
-    this.comboAnim = this.el.comboNum!.animate([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 140, easing: 'ease-out' });
+    if (!this.comboAnim) {
+      this.comboAnim = this.el.comboNum!.animate?.([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 140, easing: 'ease-out' }) ?? null;
+    } else {
+      this.comboAnim.currentTime = 0;
+      this.comboAnim.play();
+    }
   }
 
   comboBreak(): void {
@@ -340,35 +379,47 @@ export class Hud {
     this.root.appendChild(p);
   }
 
-  private drawErrorBar(): void {
+  private drawErrorBar(now: number): void {
     const ctx = this.errorCtx;
+    if (!ctx) return;
+    while (this.errorTicks.length > 0 && now - this.errorTicks[0]!.at > 4000) {
+      this.errorTicks.shift();
+      this.errorDirty = true;
+    }
+    if (!this.errorDirty) {
+      if (this.errorTicks.length === 0 || now - this.lastErrorDraw < 33) return;
+    }
+    this.errorDirty = false;
+    this.lastErrorDraw = now;
+
     const { w, h } = this.errorSize;
     const range = TIMING_WINDOWS.good;
     const x = (ms: number) => w / 2 + (ms / range) * (w / 2 - 4);
     ctx.clearRect(0, 0, w, h);
-    const bands: [number, string][] = [
-      [TIMING_WINDOWS.good, THEME.judgment.good],
-      [TIMING_WINDOWS.great, THEME.judgment.great],
-      [TIMING_WINDOWS.perfect, THEME.judgment.perfect],
-      [TIMING_WINDOWS.marvelous, THEME.judgment.marvelous],
-    ];
-    for (const [win, color] of bands) {
+    for (let i = 0; i < ERROR_BANDS.length; i++) {
+      const [win, color] = ERROR_BANDS[i]!;
       ctx.globalAlpha = 0.18;
       ctx.fillStyle = color;
       ctx.fillRect(x(-win), h / 2 - 3, x(win) - x(-win), 6);
     }
-    const now = performance.now();
-    for (const t of this.errorTicks) {
+    let recentSum = 0;
+    let recentCount = 0;
+    const recentFrom = Math.max(0, this.errorTicks.length - 15);
+    for (let i = 0; i < this.errorTicks.length; i++) {
+      const t = this.errorTicks[i]!;
       const age = (now - t.at) / 4000;
       if (age > 1) continue;
       ctx.globalAlpha = 1 - age;
       ctx.fillStyle = THEME.judgment[t.grade];
       ctx.fillRect(x(Math.max(-range, Math.min(range, t.offset))) - 1, 2, 2, h - 4);
+      if (i >= recentFrom) {
+        recentSum += t.offset;
+        recentCount++;
+      }
     }
     // running mean
-    const recent = this.errorTicks.slice(-15);
-    if (recent.length > 3) {
-      const mean = recent.reduce((a, t) => a + t.offset, 0) / recent.length;
+    if (recentCount > 3) {
+      const mean = recentSum / recentCount;
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#ffffff';
       const mx = x(mean);

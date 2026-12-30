@@ -132,6 +132,8 @@ function createWindow(): BrowserWindow {
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(ORIGIN)) e.preventDefault();
   });
+  // Allow low-latency WebHID access for 1000 Hz USB dance pads without browser permission prompts
+  win.webContents.session.setDevicePermissionHandler((details) => details.deviceType === 'hid' && details.origin === ORIGIN);
   if (BACKGROUND) win.webContents.setAudioMuted(true);
   else win.once('ready-to-show', () => win.show());
   void win.loadURL(`${ORIGIN}${BASE}`);

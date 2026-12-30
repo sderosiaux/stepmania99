@@ -107,10 +107,14 @@
   font: 900 clamp(2.4rem, 5.5vw, 4.6rem)/1 var(--font-display); font-variant-numeric: tabular-nums;
   color: var(--tier); text-shadow: 0 .04em #4834aa, 0 .09em #090622, 0 0 .15em #090622;
 }
-.hud-combo-label { font: 900 0.78rem var(--font-display); letter-spacing: .38em; color: var(--tier); padding: .16em .5em .16em .88em; }
+.hud-combo-label { font: 900 0.78rem var(--font-display); letter-spacing: .38em; color: var(--lamp, var(--tier)); padding: .16em .5em .16em .88em; }
 .hud:not(.focus) .hud-combo-label {
-  transform: skewX(-12deg); background: #0b082c; border-inline: .35em solid var(--tier);
+  transform: skewX(-12deg); background: #0b082c; border-inline: .35em solid var(--lamp, var(--tier));
 }
+/* Live Full Combo lamp in peripheral vision (Simply Love convention: icy white MFC, gold PFC, emerald FC) */
+.hud-combo[data-lamp='marvelous'] { --lamp: var(--judge-marvelous); }
+.hud-combo[data-lamp='perfect'] { --lamp: var(--judge-perfect); }
+.hud-combo[data-lamp='great'] { --lamp: var(--judge-great); }
 .hud-combo[data-tier='1'] { --tier: var(--accent-gold); }
 .hud-combo[data-tier='2'] { --tier: var(--accent-cyan); }
 .hud-combo[data-tier='3'] { --tier: var(--accent-magenta); }
