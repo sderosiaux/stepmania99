@@ -40,7 +40,9 @@ import {
   applyAudioOutputOffset,
   getBest,
   getForgotten,
+  getHeld,
   getSongOffset,
+  keepHeld,
   loadSettings,
   recordPlay,
   saveLastRunErrors,
@@ -102,6 +104,7 @@ class App {
     const canvas = document.getElementById('stage') as HTMLCanvasElement;
     this.ui = document.getElementById('ui') as HTMLElement;
     this.stage = new Stage(canvas);
+    this.stage.listenTo((out) => audio.levels(out));
     this.applyNight();
     this.hud = new Hud(this.ui);
     this.select = new SongSelectScreen(this.ui, this.settings, {
@@ -117,6 +120,7 @@ class App {
     this.results = new ResultsScreen(this.ui, {
       onContinue: () => this.showSelect(),
       onRetry: () => this.retry(),
+      onSlam: (weight, color) => this.stage.background.slam(weight, color),
       onApplySongOffset: (songId, offsetMs) => setSongOffset(songId, offsetMs),
     });
     this.calibration = new CalibrationScreen(this.ui, {
@@ -383,6 +387,7 @@ class App {
         ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,
         paceTarget: best ? { label: 'PB', percentage: best.percentage } : { label: 'AA', percentage: 93 },
+        ...(multiplayer || practice || autoplay || this.jukebox ? {} : this.possible(song.id, chart.difficulty)),
       });
       if (this.game !== game) return;
       this.loading.classList.add('hidden');
@@ -482,6 +487,12 @@ class App {
       default:
         return false;
     }
+  }
+
+  /** For a whole song played alone: the best grade still possible. How far it is held is kept by the rule of the records */
+  private possible(songId: string, difficulty: Difficulty): Pick<GameOptions, 'showPossible' | 'heldBook'> {
+    if (unsavedReasons({ autoplay: false, rate: this.settings.rate }).length > 0) return { showPossible: true };
+    return { showPossible: true, heldBook: { best: () => getHeld(songId, difficulty), keep: (held) => keepHeld(songId, difficulty, held) } };
   }
 
   /** Back to song select, on the song that was playing */
@@ -735,6 +746,7 @@ class App {
       // CSS animations and transitions too, including ones that started since the last frame
       for (const a of document.getAnimations()) a.playbackRate = w.scale;
     }
+    if (this.screen === 'song-select') this.select.tick(dt * w.scale);
     // The poster fills the screen. Tab still accelerates its CSS animations.
     if (this.screen === 'poster') return;
     this.stage.renderMenu({ time: now / 1000 + w.time, beat: beat + w.beats, dt: dt * w.scale, energy: this.screen === 'results' ? 0.6 : 0.25 });

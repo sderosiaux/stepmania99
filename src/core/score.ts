@@ -205,6 +205,27 @@ export function calculateGrade(s: ScoreState): LetterGrade {
   return GRADE_THRESHOLDS.find((g) => pct >= g.threshold)?.grade ?? 'D';
 }
 
+/** The grade a run ends with if every arrow left is a Marvelous: AAAA until the first Perfect, AAA until the first Great, then what the points allow */
+export function possibleGrade(s: ScoreState): LetterGrade {
+  if (s.failed) return 'E';
+  if (s.holds.ng + s.minesHit + s.counts.great + s.counts.good + s.counts.boo + s.counts.miss === 0) return s.counts.perfect === 0 ? 'AAAA' : 'AAA';
+  const pct = possiblePercentage(s);
+  return GRADE_THRESHOLDS.find((g) => pct >= g.threshold)?.grade ?? 'D';
+}
+
+/** And its score */
+export function possibleScore(s: ScoreState): number {
+  return Math.floor((possiblePercentage(s) * 10000) / 10) * 10;
+}
+
+/** Counted from what is lost, which is exact: nothing lost is 100, not 99.999 */
+function possiblePercentage(s: ScoreState): number {
+  const max = (s.totalSteps + s.totalFreezes) * 100;
+  if (max === 0) return 0;
+  const lost = (Object.keys(s.counts) as JudgmentGrade[]).reduce((acc, g) => acc + s.counts[g] * (100 - JUDGMENT_SCORES[g]), 0) + s.holds.ng * 100;
+  return ((max - lost) / max) * 100;
+}
+
 /** Fraction (0..1) of the chart's weight already judged */
 export function judgedFraction(s: ScoreState): number {
   const total = s.totalSteps + s.totalFreezes;

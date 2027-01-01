@@ -412,7 +412,7 @@ Sudden and Hidden are measured from the receptors. Read as "bottom 55 %" and "to
 
 **Representative situations.** First song, rank 1, a level 4 chart: the cross layout reads easily; the first level-up comes a minute in. Rank 3, a level 8 chart with jumps from two sides at once: the first Shockwave saves the song. A chart with long holds after picking Leech twice: the core heals through the hard part.
 
-**Feedback.** Hits burst at the ring in the judgment color; misses explode on the core and shake the camera. XP fills a thin arc around the ring; level-up flashes it white. Upgrade cards are neon tiles with one line each.
+**Feedback.** Hits burst at the ring in the judgment color; misses explode on the core and shake the city. XP fills a thin arc around the ring; level-up flashes it white. Upgrade cards are neon tiles with one line each.
 
 **Failure.** Empty core ends the song in defeat; nothing is gained but the attempt is kept in history.
 

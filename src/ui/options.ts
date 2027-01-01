@@ -16,7 +16,8 @@ import { activeKeyMapping } from '../input/key-mapping';
 // ============================================================================
 // Player options: what each one does, its hotkeys, one step of its value.
 // The song-select bar keeps what changes from one run to the next (speed, rate);
-// everything set once lives in the options panel. Hotkeys work from song select whether the panel is open or not.
+// everything set once lives in the options panel. Hotkeys work from song select whether the panel is open or not,
+// except those that play a lane: only in the panel.
 // ============================================================================
 
 export type OptionKind =

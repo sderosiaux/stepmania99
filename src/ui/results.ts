@@ -1,9 +1,12 @@
 import type { ResultsData, JudgmentGrade, LetterGrade } from '../types';
 import { DIRECTIONS, TIMING_WINDOWS } from '../types';
 import { audio, type SfxId } from '../audio';
-import { JUDGMENT_LABEL, THEME } from '../render/theme';
+import { GRADE_COLOR, JUDGMENT_LABEL, THEME } from '../render/theme';
 import { escapeHtml, fitCanvas } from './dom';
+import { burst } from './burst';
 import { breakdown, coach } from './precision';
+import { drawHeld } from './held-marks';
+import { heldClock, heldStory, heldUntil } from '../core/held';
 import { chartStats } from './chart-stats';
 import { getFavorites, getSongOffset, SONG_OFFSET_LIMIT_MS, toggleFavorite } from './storage';
 
@@ -26,6 +29,8 @@ export function unsavedReasons(r: Pick<ResultsData, 'autoplay' | 'rate'>): strin
 export interface ResultsCallbacks {
   onContinue: () => void;
   onRetry: () => void;
+  /** The grade lands, 0..1, in its color: the skyline behind takes it too */
+  onSlam?: (weight: number, color: string) => void;
   /** Save a new per-song sync offset (song ms) without changing the global hardware offset */
   onApplySongOffset: (songId: string, offsetMs: number) => void;
 }
@@ -41,6 +46,9 @@ const GRADE_VO: Record<LetterGrade, SfxId | null> = {
   E: null,
 };
 
+/** How hard each grade lands on the screen, 0..1: the shock, its sparks, its sound and the city behind it */
+const WEIGHT: Record<LetterGrade, number> = { AAAA: 1, AAA: 0.88, AA: 0.72, A: 0.56, B: 0.42, C: 0.3, D: 0.22, E: 0.45 };
+
 /** Minimum hits before an offset suggestion is trustworthy */
 const MIN_SAMPLES_FOR_SUGGESTION = 40;
 const SUGGESTION_THRESHOLD_MS = 8;
@@ -55,6 +63,17 @@ export function offsetStats(offsets: number[]): { mean: number; sd: number; medi
 }
 
 const fmtOffset = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
+
+/** Where each grade went in this run, and whether that is farther than ever */
+function heldChips({ run, best }: NonNullable<ResultsData['held']>): string {
+  return heldStory(run)
+    .map(({ grade, until }) => {
+      const before = best[grade];
+      const against = before === undefined || before === until ? '' : until > before ? '<em>NEW BEST</em>' : `<small>best ${before === Infinity ? 'to the end' : heldClock(before)}</small>`;
+      return `<u><b data-grade="${grade}">${grade}</b> ${heldUntil(until)} ${against}</u>`;
+    })
+    .join('');
+}
 
 export class ResultsScreen {
   private readonly root: HTMLElement;
@@ -160,7 +179,7 @@ export class ResultsScreen {
           ${this.suggestion
             ? `<div class="res-suggest">Your hits sit <b>${Math.abs(this.suggestionReal)} ms ${this.suggestionReal > 0 ? 'late' : 'early'}</b> <button class="btn" data-act="offset"><kbd>O</kbd> Set this song’s offset to ${fmtOffset(this.songOffset + this.suggestion)} (${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms)</button>${this.globalOffset !== undefined ? `<span class="res-suggest-note">global stays ${fmtOffset(this.globalOffset)}</span>` : ''}</div>`
             : ''}
-          <div class="res-map-head"><span>Run map</span><i style="--c:var(--judge-miss)">miss / N.G.</i><i style="--c:var(--judge-boo)">boo</i><i style="--c:var(--judge-good)">good</i><i style="--c:var(--accent-success)">life</i></div>
+          <div class="res-map-head"><span>Run map</span>${r.held ? `<div class="res-held" title="AAAA is only Marvelous, AAA is Perfect or better. Each one lasts until the first arrow that costs it">${heldChips(r.held)}</div>` : ''}<i style="--c:var(--judge-miss)">miss / N.G.</i><i style="--c:var(--judge-boo)">boo</i><i style="--c:var(--judge-good)">good</i><i style="--c:var(--accent-success)">life</i></div>
           <canvas class="res-life"></canvas>
         </section>
         <footer class="res-actions">
@@ -328,8 +347,19 @@ export class ResultsScreen {
         ],
         { duration: 520, easing: 'cubic-bezier(.3,1.4,.4,1)' }
       );
-      audio.play1('grade-slam');
-      if (!still) this.root.animate([{ transform: 'translate(6px,-4px)' }, { transform: 'translate(-5px,3px)' }, { transform: 'none' }], { duration: 220, delay: 280 });
+      const weight = WEIGHT[r.grade];
+      audio.play1('grade-slam', { gain: 0.6 + 0.5 * weight, rate: 1.12 - 0.2 * weight });
+      if (still) return;
+      // The mark touches down 55 % of the way in: everything it shakes waits for that
+      const shock = 3 + 9 * weight;
+      this.root.animate(
+        [{ transform: `translate(${shock}px,${-shock * 0.7}px)` }, { transform: `translate(${-shock * 0.8}px,${shock * 0.5}px)` }, { transform: `translate(${shock * 0.35}px,${-shock * 0.2}px)` }, { transform: 'none' }],
+        { duration: 180 + 160 * weight, delay: 270, easing: 'ease-out' }
+      );
+      this.at(280, () => {
+        burst(this.root, grade, 14 + Math.round(56 * weight), 200 + 340 * weight, [GRADE_COLOR[r.grade], '#ffffff', THEME.accent.magenta]);
+        this.cb.onSlam?.(weight, GRADE_COLOR[r.grade]);
+      });
     });
     if (vo) this.at(voiceAt, () => audio.play1(vo));
 
@@ -347,7 +377,8 @@ export class ResultsScreen {
       const revealAt = countStart + countMs + (r.isFullCombo ? 2400 : 1500);
       const afterGrade = vo ? voiceAt + audio.speechMs(vo) + 160 : 0;
       this.at(Math.max(revealAt, afterGrade), () => {
-        reveal(rec, [{ transform: 'translateY(16px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300 });
+        reveal(rec, [{ transform: 'scale(1.7)', opacity: 0 }, { transform: 'scale(.94)', opacity: 1, offset: 0.6 }, { transform: 'none', opacity: 1 }], { duration: 340, easing: 'ease-out' });
+        if (!still) burst(this.root, rec, 40, 340, [THEME.accent.gold, '#fff6c2', THEME.accent.magenta]);
         audio.play1('vo-new-record');
       });
     }
@@ -420,6 +451,7 @@ export class ResultsScreen {
       ctx.fillRect(Math.round(x(e.time)) - 1, tall ? 0 : h * 0.4, 2, tall ? h : h * 0.6);
     }
     ctx.globalAlpha = 1;
+    if (r.held) drawHeld(ctx, r.held.run, x, w);
 
     const pts = r.lifeHistory;
     if (pts.length < 2) return;

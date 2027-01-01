@@ -1,4 +1,4 @@
-import type { JudgmentGrade, HoldGrade } from '../types';
+import type { JudgmentGrade, HoldGrade, LetterGrade } from '../types';
 
 // ============================================================================
 // Design tokens shared by the WebGL playfield and the DOM HUD.
@@ -94,6 +94,18 @@ export const NIGHT: Palette = {
  */
 export const NIGHT_NOTE_BODY = '#141a33';
 export const NIGHT_NOTE_DARK = 0.5;
+
+/** As [data-grade] in select.css, for what CSS does not draw */
+export const GRADE_COLOR: Record<LetterGrade, string> = {
+  AAAA: '#e8fbff',
+  AAA: THEME.accent.gold,
+  AA: '#d9dde8',
+  A: THEME.accent.success,
+  B: THEME.accent.cyan,
+  C: '#ff8a3d',
+  D: THEME.accent.danger,
+  E: THEME.accent.danger,
+};
 
 export const JUDGMENT_LABEL: Record<JudgmentGrade, string> = {
   marvelous: 'MARVELOUS',

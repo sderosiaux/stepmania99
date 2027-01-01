@@ -37,7 +37,8 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
   background: linear-gradient(105deg, rgb(16 15 47 / .96), rgb(9 9 35 / .82));
   border: 1px solid var(--line-strong); border-radius: 6px 15px;
   transform-origin: right center;
-  transition: transform 0.28s var(--ease-out), opacity 0.28s, background 0.2s, border-color 0.2s, box-shadow 0.2s;
+  /* Position, tilt and opacity are a spring's, frame by frame (SongSelectScreen.placeWheel) */
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
   will-change: transform;
 }
 .wheel-item:hover { border-color: var(--accent-cyan); }
@@ -145,7 +146,7 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 .chart-best { display: flex; align-items: center; gap: 1rem; }
 .best-grade { font: 900 2.2rem var(--font-display); }
 .best-score { font: 800 1.2rem var(--font-display); font-variant-numeric: tabular-nums; }
-.best-sub { color: var(--text-secondary); font-size: 0.85rem; }
+.best-sub { color: var(--text-secondary); font-size: 0.85rem; white-space: nowrap; }
 .best-sub b { color: var(--accent-gold); }
 .best-none { color: var(--text-muted); }
 .my-level { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.3rem 0.7rem; font-size: 0.85rem; color: var(--text-secondary); }
@@ -244,8 +245,10 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 
 /* Density: last-run errors + practice section */
 .chart-best { justify-content: space-between; }
-.density-legend { display: flex; gap: 0.7rem; align-items: center; font-size: 0.72rem; color: var(--text-muted); letter-spacing: 0.08em; text-transform: uppercase; }
-.density-legend i { font-style: normal; color: var(--c); font-weight: 700; }
+.density-legend { display: grid; gap: 0.3rem; justify-items: end; font-size: 0.72rem; color: var(--text-muted); letter-spacing: 0.08em; text-transform: uppercase; }
+.density-legend div { display: flex; flex-wrap: wrap; justify-content: end; gap: 0.1rem 0.7rem; }
+.density-legend i { font-style: normal; color: var(--c, var(--text-secondary)); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.density-legend b { font-weight: 800; }
 .density-wrap { position: relative; cursor: crosshair; touch-action: none; }
 .density-range {
   position: absolute; top: -4px; bottom: -4px; pointer-events: none;

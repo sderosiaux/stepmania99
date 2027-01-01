@@ -38,11 +38,15 @@ Each key press is judged at the timestamp the browser gives the event, mapped on
 
 The meter under the life bar shows how far into the song you are. The pacemaker on the right compares you, point for point, with your personal best (or an AA if you have none yet). The receptors glow like the freeze bodies, in two styles (Neon tube, Hologram).
 
+Under the pacemaker is the best grade you can still get, were every arrow left a Marvelous, and how far you have held it against your best on this chart. AAAA goes with the first Perfect, AAA with the first Great. The results and the song list mark where each one went.
+
 ## Classic or highway
 
 <img src="docs/media/highway.webp" alt="Highway view: arrows coming down a receding lane">
 
 `P` tilts the playfield into a highway that recedes toward the sun. `V` switches to Focus: no bloom, no particles, only arrows.
+
+The line of light on the rail is the music. It leaves waves behind it, over the water and then the city, and the longer your combo, the more of them there are.
 
 ## Results
 

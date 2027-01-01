@@ -1,7 +1,8 @@
-import type { Settings, LetterGrade, ErrorMark } from '../types';
+import type { Settings, LetterGrade, ErrorMark, Held } from '../types';
 import { DEFAULT_SETTINGS, EFFECTS, PAD_DEBOUNCE_OPTIONS, RECEPTOR_STYLES, SCROLL_DIRECTIONS } from '../types';
 import { WHEEL_SORTS, type PlayStat, type Plays, type WheelSort } from '../core/wheel';
 import type { RunLog } from '../core/my-level';
+import { bestHeld, HELD_GRADES } from '../core/held';
 import { parseKeyMapping } from '../input/key-mapping';
 import { parsePadMapping } from '../input/pad-mapping';
 
@@ -78,6 +79,37 @@ export function submitScore(songId: string, difficulty: string, record: ScoreRec
   book[key(songId, difficulty)] = record;
   localStorage.setItem(SCORES_KEY, JSON.stringify(book));
   return true;
+}
+
+const HELD_KEY = 'sm99.held.v1';
+
+function readHeld(): Record<string, unknown> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(HELD_KEY) ?? '{}');
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** How far each grade was ever held on this chart */
+export function getHeld(songId: string, difficulty: string): Held {
+  const raw = (readHeld()[key(songId, difficulty)] ?? {}) as Record<string, unknown>;
+  const held: Held = {};
+  for (const g of HELD_GRADES) {
+    const v = raw[g];
+    // JSON has no Infinity and writes it null
+    if (v === null) held[g] = Infinity;
+    else if (typeof v === 'number' && v >= 0) held[g] = v;
+  }
+  return held;
+}
+
+/** Keep what this run held farther than the ones before */
+export function keepHeld(songId: string, difficulty: string, held: Held): void {
+  const before = getHeld(songId, difficulty);
+  const best = bestHeld(before, held);
+  if (best !== before) localStorage.setItem(HELD_KEY, JSON.stringify({ ...readHeld(), [key(songId, difficulty)]: best }));
 }
 
 const LETTER_GRADES: readonly string[] = ['AAAA', 'AAA', 'AA', 'A', 'B', 'C', 'D', 'E'] satisfies readonly LetterGrade[];

@@ -84,7 +84,7 @@ describe('results', () => {
   it('does not repeat the failure call over the grade', () => {
     stage(true);
     vi.advanceTimersByTime(4000);
-    expect(audio.play1).toHaveBeenCalledWith('grade-slam');
+    expect(audio.play1).toHaveBeenCalledWith('grade-slam', expect.objectContaining({ gain: expect.any(Number) }));
     expect(vi.mocked(audio.play1).mock.calls.some(([id]) => id.startsWith('vo-'))).toBe(false);
   });
 
@@ -131,5 +131,17 @@ describe('results', () => {
     screen.show(run, false, false);
     key('KeyF', { ctrlKey: true });
     expect(marked()).toEqual([]);
+  });
+
+  it('says where each grade went, against the best of it, down to the one held to the end', () => {
+    const held = { run: { AAAA: 4000, AAA: 17_000, AA: Infinity, A: Infinity }, best: { AAAA: 9000, AAA: 15_000, AA: Infinity } };
+    screen.show({ ...run, held }, false, false);
+    const chips = [...document.querySelectorAll('.res-held u')].map((e) => e.textContent!.replace(/\s+/g, ' ').trim());
+    expect(chips).toEqual(['AAAA until 0:04 best 0:09', 'AAA until 0:17 NEW BEST', 'AA to the end']);
+    // A first run has nothing to beat, and a run that does not count says nothing
+    screen.show({ ...run, held: { run: { AAAA: 4000, AAA: 4000, AA: 4000, A: 4000 }, best: {} } }, false, false);
+    expect([...document.querySelectorAll('.res-held u')].map((e) => e.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['AAAA until 0:04']);
+    screen.show(run, false, false);
+    expect(document.querySelector('.res-held')).toBeNull();
   });
 });

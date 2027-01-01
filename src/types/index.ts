@@ -111,6 +111,11 @@ export const GRADE_THRESHOLDS: { grade: LetterGrade; threshold: number }[] = [
   { grade: 'D', threshold: 0 },
 ];
 
+/** The grades worth holding on to */
+export type HeldGrade = 'AAAA' | 'AAA' | 'AA' | 'A';
+/** How far into the song each one stayed possible, song ms; Infinity: to the last arrow (core/held.ts) */
+export type Held = Partial<Record<HeldGrade, number>>;
+
 // ============================================================================
 // Chart data (immutable once parsed)
 // ============================================================================
@@ -275,6 +280,8 @@ export interface ResultsData {
   songOffsetMs?: number;
   /** Arcade Run: shield charges left at the end, when the chart was played with score rules (core/score.ts) */
   shieldsLeft?: number;
+  /** How far each grade was held in this run, and the best of the runs before it. Runs that count only */
+  held?: { run: Held; best: Held };
 }
 
 /**

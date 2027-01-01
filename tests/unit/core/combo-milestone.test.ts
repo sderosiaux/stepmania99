@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Every 100 combo: fireworks and, at 100, 200 and 500, the announcer. No chime: a high
+// Every 100 combo: a crest of gold and, at 100, 200 and 500, the announcer. No chime: a high
 // shimmer every 100 arrows broke the player's focus.
 
 const play1 = vi.hoisted(() => vi.fn());

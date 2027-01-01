@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Perspective, ScrollDirection } from '../types';
 import { Background } from './background';
-import { Playfield, LANE_SPACING } from './playfield';
+import { Playfield, LANE_SPACING, NOTE_HEIGHT } from './playfield';
 
 // ============================================================================
 // WebGL stage: background + playfield → bloom → screen.
@@ -36,9 +36,6 @@ export class Stage {
   private free = false;
   /** Visible world height at z = 0 in flat mode */
   private viewH = FLAT_VIEW_HEIGHT;
-  private shakeAmount = 0;
-  private readonly basePos = new THREE.Vector3();
-  private readonly lookAt = new THREE.Vector3();
   private readonly tmpProj = new THREE.Vector3();
   private readonly tmpProjB = new THREE.Vector3();
   private width = 1;
@@ -95,20 +92,20 @@ export class Stage {
       this.viewH = viewH;
       this.camera.fov = FLAT_FOV;
       const dist = viewH / 2 / Math.tan(THREE.MathUtils.degToRad(FLAT_FOV / 2));
-      this.basePos.set(0, 0, dist);
-      this.lookAt.set(0, 0, 0);
+      this.camera.position.set(0, 0, dist);
+      this.camera.lookAt(0, 0, 0);
       const receptorOffset = viewH / 2 - 0.85;
-      this.playfield.group.position.set(0, this.free ? 0 : this.scroll === 'down' ? -receptorOffset : receptorOffset, 0);
-      this.playfield.group.rotation.set(0, 0, 0);
+      const y = this.free ? 0 : this.scroll === 'down' ? -receptorOffset : receptorOffset;
+      this.playfield.group.position.set(0, y, 0);
+      // The arcade's fields stay as they were: an instrument's history is only comparable on the same picture
+      this.playfield.squareUp(this.free ? 1 : 1 - NOTE_HEIGHT / dist, -y);
     } else {
       this.camera.fov = 52;
-      this.basePos.set(0, -6.0, 5.4);
-      this.lookAt.set(0, 4.0, 0);
+      this.camera.position.set(0, -6.0, 5.4);
+      this.camera.lookAt(0, 4.0, 0);
       this.playfield.group.position.set(0, -1.1, 0);
-      this.playfield.group.rotation.set(0, 0, 0);
+      this.playfield.squareUp(1, 0);
     }
-    this.camera.position.copy(this.basePos);
-    this.camera.lookAt(this.lookAt);
     this.camera.updateProjectionMatrix();
     this.playfield.setPixelScale(h);
   }
@@ -150,19 +147,11 @@ export class Stage {
     return [(a.x + 1) / 2, (b.x + 1) / 2];
   }
 
-  private focus = false;
-
-  /** Focus mode: no bloom, no shake, calm background, bare playfield */
+  /** Focus mode: no bloom, calm background, bare playfield */
   setFocus(on: boolean): void {
-    this.focus = on;
     this.bloom.enabled = !on;
     this.background.setFocus(on);
     this.playfield.setFocus(on);
-    if (on && this.shakeAmount > 0) {
-      this.shakeAmount = 0;
-      this.camera.position.copy(this.basePos);
-      this.camera.lookAt(this.lookAt);
-    }
   }
 
   /** Night mode: the background is not drawn at all, in menus as in play: notes on black */
@@ -173,9 +162,17 @@ export class Stage {
     this.playfield.setNight(on);
   }
 
+  /**
+   * A shock, 0..1. The city takes it: the camera is placed in resize() and nowhere else, because the lanes, the
+   * receptors and the path of the notes are what the player times against, and may not move by a pixel in a song
+   */
   shake(amount: number): void {
-    if (this.focus) return;
-    this.shakeAmount = Math.min(0.6, this.shakeAmount + amount);
+    this.background.shake(amount);
+  }
+
+  /** Where the line of light on the rail hears the music (audio/levels.ts) */
+  listenTo(levels: (out: Float32Array) => boolean): void {
+    this.background.hear = levels;
   }
 
   /** Menus: background only, pulsing on `beat` */
@@ -189,18 +186,6 @@ export class Stage {
   }
 
   render(dt: number): void {
-    if (this.shakeAmount > 1e-4) {
-      this.shakeAmount *= Math.exp(-dt * 8);
-      if (this.shakeAmount <= 1e-4) {
-        this.shakeAmount = 0;
-        this.camera.position.copy(this.basePos);
-        this.camera.lookAt(this.lookAt);
-      } else {
-        const s = this.shakeAmount;
-        this.camera.position.set(this.basePos.x + (Math.random() - 0.5) * s, this.basePos.y + (Math.random() - 0.5) * s, this.basePos.z);
-        this.camera.lookAt(this.lookAt.x + (Math.random() - 0.5) * s * 0.3, this.lookAt.y, this.lookAt.z);
-      }
-    }
     this.composer.render(dt);
   }
 

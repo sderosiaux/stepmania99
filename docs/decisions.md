@@ -49,7 +49,33 @@ Text (judgment, combo, score, menus) is DOM over the canvas: crisp at any DPI, a
 
 Dark theme on purpose: additive neon bloom only reads on a dark background.
 
-The skyline uses a single sRGB texture shared by the menus, gameplay and results. The shader works in linear color. Rail lights move on the beat, while the buildings brighten with combo energy. The note lanes stay darker in play. Reduced motion keeps the harbor still, Focus uses a plain gradient, and Night skips the background pass entirely.
+The skyline uses a single sRGB texture shared by the menus, gameplay and results. The shader works in linear color. The lights on the rail follow the music, and the buildings brighten with combo energy. The note lanes stay darker in play. Reduced motion keeps the harbor still, Focus uses a plain gradient, and Night skips the background pass entirely.
+
+## Feel: a hit is read on the lanes, a run is felt around them
+
+A hit puts two things on the lanes. Its receptor lights up, brighter when the press was exact, inside one ring that stays in the column. It is the same at any combo and any scroll speed.
+
+We tried a lot more: two rings, sparks, the arrow breaking into pieces, all of it growing with the combo and the scroll speed. It was tuned at C500, early in a combo. At C750 with 400 behind you, the same quarter note got 3.5 times the energy and one of its rings was wider than the field. In that situation 24 % of the receptors' row was burnt white, against 14 % before any of it and 6 % now. The better you played, the less you could see. So nothing a hit puts on the lanes may grow with the run.
+
+A hit also has to look like a hit. The pieces of the arrow kept its color and most of its speed, so they carried on past the receptor, which is what a miss looks like: after a good hit, the player thought they had missed. Nothing a hit sets off goes that way any more.
+
+Nothing the player times against moves. The camera was on springs for a day, the receptors bounced on a press, and speed opened the Highway's lens. It looked safe on paper, since the camera moved the whole field at once and a note kept its distance to its receptor. But you aim at a place on the screen, and on a mine or a lost combo that place jumped by about 50 px, against 15 before. The camera is now placed when the window changes size, and left alone: a shock shakes the city. The precision bar stays put too, where it used to hop by 2 px with each FAST or SLOW above it. `tests/unit/render/landmarks.test.ts` sends every event through the real stage and expects the receptors, the lanes and the notes on the same pixels.
+
+What a long combo earns is behind the lanes. The line of light on the rail is the music, and on each half beat it leaves an echo that rises over the water and the city. The combo decides how many there are: 9 at 100, 16 at 400, 24 at 1,600. They hide the city little by little, and fall when the combo does. Each 100 sends a crest of gold up through them. Low notes are at the edges of the screen, high ones next to the lanes, so what moves most is farthest from the eyes. Before that there was a neon dancer beside the lanes, playing the chart with you. A figure that moves gets looked at, however good it is. An abstract shape made of the song can be felt without looking.
+
+None of it reaches the game. `tests/unit/core/effects-neutral.test.ts` plays one chart with everything on, then again in Focus, and expects the same judgments, score and life.
+
+There is one score, and nothing to fire. We had a second score that the combo multiplied, and a gauge on Space that doubled it for a few bars. Space was a fifth key in a game of four arrows, and something to decide while reading the chart. Without it, the second score only mixed what the score and the combo already say.
+
+The music follows the run through how much of the recording gets through, since a song comes without stems: lows and air open with the combo, the top closes near death, a lost combo dulls it for a moment. Only filters are allowed there. A compressor looks ahead, and Chrome's would put the music 6 ms behind the chart. Measured on an `OfflineAudioContext`, the chain is identical to the input sample for sample at rest, and moves a drum hit by 0.3 ms at worst during play. The line on the rail listens on a branch of its own, late by what the output is late, so it moves with what you hear on a Bluetooth headset too.
+
+## Still possible: how long a player holds
+
+A score says how a run went once it is over. During the run, someone who works on precision asks what they can still get, and how long they can keep this up. The grades already answer both. AAAA is only Marvelous and AAA is Perfect or better, so the best grade still possible drops at the first Perfect, then at the first Great, and the place in the song where it drops is how long the player held. One idea covers both questions, in words the player knows.
+
+The farthest hold of each grade is kept per chart (`sm99.held.v1`), under the rule of the records: alone, at normal speed, no autoplay. Runs left or restarted count too. Working on a hold means starting over at the first slip, and a best kept only for finished songs would miss most of that work.
+
+It sits in the right column, off the lanes, and asks for nothing. Passing a best sends the same crest up the skyline as a 100 combo.
 
 ## Simfiles: .sm and .ssc only
 

@@ -23,6 +23,8 @@ const audio = vi.hoisted(() => ({
   scheduleAt: vi.fn(),
   scheduleCountdown: vi.fn(),
   play1: vi.fn(),
+  stun: vi.fn(),
+  mood: vi.fn(),
   songTimeAt: vi.fn(() => 0),
   scheduledSongTimeMs: vi.fn(() => 0),
   scheduleLeadMs: 30,

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/audio', () => ({
   audio: {
     play1: vi.fn(),
+    stun: vi.fn(),
+    mood: vi.fn(),
     unlock: vi.fn(async () => {}),
     stopPreview: vi.fn(),
     stopMenuMusic: vi.fn(),
@@ -211,7 +213,7 @@ describe('new options, persistence, fitCanvas idempotence, Playfield & Quick Res
   it('Playfield renders instanced bursts, compacts particles, and supports 2D Downscroll', () => {
     const pf = new Playfield();
     pf.setPerspective('flat', true);
-    pf.hit(0, 'marvelous');
+    pf.hitAt(0, 0, 'marvelous');
     pf.update({
       songTime: 0,
       beat: 0,

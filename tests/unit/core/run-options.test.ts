@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // The game controller's options for the arcade Run's cards: each one absent leaves the chart as it
 // always played; present, it reaches the score rules, the playfield and the results.
 
-vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn() } }));
+vi.mock('../../../src/audio', () => ({ audio: { play1: vi.fn(), stun: vi.fn(), mood: vi.fn() } }));
 
 import { GameController, chartModsFor, type GameOptions } from '../../../src/core/game';
 import { JudgeEngine, type JudgeEvent } from '../../../src/core/judge';

@@ -4,6 +4,9 @@
   padding: 1.6vh 3vw; overflow: auto; animation: fadein .4s;
   background: linear-gradient(105deg, rgb(7 5 27 / .38) 20%, rgb(5 4 24 / .84) 68%, rgb(8 5 29 / .62));
 }
+/* Sparks thrown by the grade and the record (ui/burst.ts): over the panels, under nothing that can be clicked */
+.burst { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.burst i { position: absolute; width: 10px; height: 4px; border-radius: 2px; background: currentColor; box-shadow: 0 0 8px currentColor; will-change: transform; }
 .results-inner { width: min(1200px, 100%); display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; }
 .res-head { display: flex; align-items: center; gap: .5rem 1.2rem; }
 .res-song { overflow-wrap: anywhere; text-shadow: 0 2px 6px #05031b; }
@@ -226,7 +229,13 @@ body.night .res-fc { box-shadow: none; }
 .res-coach li::before { content: ''; position: absolute; left: 0; top: 0.5em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent-cyan); }
 .res-coach li:first-child { color: var(--text-primary); }
 .res-map-head { display: flex; gap: 1rem; align-items: center; font: 700 0.62rem var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
-.res-map-head span { color: var(--text-primary); margin-right: auto; }
+.res-map-head span { color: var(--text-primary); }
+.res-map-head span + i { margin-left: auto; }
 .res-map-head i { font-style: normal; color: var(--c); }
+.res-held { display: flex; flex-wrap: wrap; gap: .2rem 1.4rem; margin-right: auto; color: var(--text-secondary); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.res-held u { text-decoration: none; white-space: nowrap; }
+.res-held b { font-size: .78rem; font-weight: 800; }
+.res-held small { font-size: inherit; color: var(--text-muted); margin-left: .3em; }
+.res-held em { font-style: normal; color: #120a20; background: var(--accent-gold); padding: .1em .5em; border-radius: 3px; margin-left: .3em; }
 .res-life { height: clamp(36px, 6vh, 56px); }
 @media (max-width: 1000px) { .res-timing-body { grid-template-columns: minmax(0, 1fr); } }

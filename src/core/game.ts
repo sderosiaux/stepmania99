@@ -1,4 +1,4 @@
-import type { Song, Chart, Note, Settings, ResultsData, Direction, DirectionStats, HitSample, ErrorMark, NoteVisibility } from '../types';
+import type { Song, Chart, Note, Settings, ResultsData, Direction, DirectionStats, HitSample, ErrorMark, NoteVisibility, Held, HeldGrade } from '../types';
 import { DIRECTIONS } from '../types';
 import { audio, type SfxId } from '../audio';
 import { assetUrl } from './loader';
@@ -22,10 +22,13 @@ import {
   maxExScore,
   judgedFraction,
   lostPoints,
+  possibleGrade,
+  possibleScore,
   referenceLoss,
   type ScoreRules,
   type ScoreState,
 } from './score';
+import { endHeld, loseGrades, outlasts } from './held';
 import { multiplayerGameManager } from '../multiplayer/game-manager';
 
 // ============================================================================
@@ -46,6 +49,8 @@ const ASSIST_LOOKAHEAD_MS = 250;
 const OUTRO_MS = 1200;
 const PRACTICE_LEAD_MS = 2000;
 const CURVE_SAMPLES = 100;
+/** Rows per real second that count as full speed: 16ths at 180 BPM */
+const FULL_SPEED = 12;
 
 export interface GameOptions {
   autoplay: boolean;
@@ -75,6 +80,10 @@ export interface GameOptions {
   /** Pacemaker reference: personal-best loss curve, or null to pace against `paceTarget` */
   paceCurve?: number[] | null;
   paceTarget?: { label: string; percentage: number };
+  /** Show the best grade still possible */
+  showPossible?: boolean;
+  /** Where the best of how far each grade was held on this chart is read and kept (core/held.ts): only when the run counts */
+  heldBook?: { best: () => Held; keep: (held: Held) => void };
   // Arcade Run's cards (src/arcade/run/cards.ts). Absent, the chart plays by the normal rules
   /** Life and combo rules: shields, Glass, Steady Hands, No Regen, Vampire, Clean Sweep */
   rules?: ScoreRules;
@@ -122,6 +131,8 @@ export class GameController {
   private auto: SyntheticInput[] = [];
   private autoIdx = 0;
   private assistRows: number[] = [];
+  /** Rows in each real second of the song */
+  private rowsAt: number[] = [];
   private assistIdx = 0;
   private jumpRows = new Set<number>();
   private cues: { at: number; run: () => void }[] = [];
@@ -131,6 +142,11 @@ export class GameController {
   private lossCurve: number[] = [];
   private lifeHistory: { time: number; life: number }[] = [];
   private dirStats: Record<Direction, number[]> = { left: [], down: [], up: [], right: [] };
+  /** How far each grade stayed possible in this run, and in the best of the runs before it */
+  private held: Held = {};
+  private heldBest: Held = {};
+  /** The last arrow judged, song ms. Null before the first, and once the run is closed */
+  private judgedTo: number | null = null;
   private outroAt = 0;
   private failed = false;
   /** stop() ran — start() must not resume after its awaits */
@@ -201,14 +217,18 @@ export class GameController {
 
     this.auto = opts.autoplay ? autoplayInputs(this.notes) : [];
     this.assistRows = [...new Set(this.notes.filter((n) => n.type !== 'mine').map((n) => n.time))].sort((a, b) => a - b);
+    this.rowsAt = [];
+    for (const t of this.assistRows) {
+      const s = Math.floor(t / 1000 / this.rate);
+      this.rowsAt[s] = (this.rowsAt[s] ?? 0) + 1;
+    }
     this.resetRun();
 
     // Visuals
     this.musicUnavailable = Boolean(musicUrl && !buffer);
     this.stage.setPerspective(this.settings.perspective, false, this.settings.scroll);
     this.stage.playfield.setReceptorStyle(this.settings.receptorStyle);
-    this.stage.setFocus(this.settings.effects !== 'full');
-    this.hud.setFocus(this.settings.effects !== 'full');
+    this.applyEffects();
     this.stage.background.setImage(assetUrl(song.basePath, song.background));
     this.hud.show(song, chart, this.badgeText());
     const [l, r] = this.stage.laneScreenSpan();
@@ -232,6 +252,7 @@ export class GameController {
     audio.play(this.startMs);
     this.lastPerf = performance.now();
     document.addEventListener('visibilitychange', this.onVisibility);
+    window.addEventListener('pagehide', this.closeHeld);
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -258,6 +279,7 @@ export class GameController {
   /** Instantaneous in-place restart (<2 ms): reuses the already-decoded buffer and parsed chart */
   restart(): boolean {
     if (this.stopped || this.phase === 'done' || this.opts.multiplayer || this.opts.jukebox) return false;
+    this.closeHeld();
     this.loop = 1;
     this.failed = false;
     this.lastSongTime = -Infinity;
@@ -291,7 +313,21 @@ export class GameController {
     this.lossCurve = [0];
     this.lifeHistory = [{ time: this.notes[0]?.time ?? 0, life: this.score.life }];
     this.dirStats = { left: [], down: [], up: [], right: [] };
+    this.held = {};
+    this.heldBest = this.opts.heldBook?.best() ?? {};
+    this.judgedTo = null;
   }
+
+  /**
+   * The run is over, whatever ended it: its last arrow, the life bar, a restart, the way out, the window closed. All
+   * of them count: starting over at the first Perfect is how one learns to hold
+   */
+  private closeHeld = (): void => {
+    if (this.judgedTo === null) return;
+    this.held = endHeld(this.held, this.judge.isComplete() && !this.failed ? Infinity : this.judgedTo);
+    this.judgedTo = null;
+    this.opts.heldBook?.keep(this.held);
+  };
 
   /**
    * A rival's arrow: moved to a lane with no note within ±250 ms (an overlap would turn into a forced miss),
@@ -311,11 +347,14 @@ export class GameController {
   }
 
   stop(): void {
+    this.closeHeld();
     this.stopped = true;
     this.phase = 'done';
     cancelAnimationFrame(this.raf);
     document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('pagehide', this.closeHeld);
     audio.stopSong();
+    audio.mood(null);
     input.stop();
     this.hud.showPause(false, false);
     this.hud.hide();
@@ -331,13 +370,22 @@ export class GameController {
     // The rate is fixed for the run: the audio timeline was built with it
     this.settings = { ...s, rate: this.settings.rate };
     if (this.phase !== 'done') {
-      this.stage.setFocus(s.effects !== 'full');
-      this.hud.setFocus(s.effects !== 'full');
+      this.applyEffects();
       if (s.assistTick !== prevAssist && this.phase === 'playing') {
         audio.clearScheduled();
         if (s.assistTick) this.resetAssistCursor();
       }
     }
+  }
+
+  /** Focus and Night: only notes and receptors */
+  private get bare(): boolean {
+    return this.settings.effects !== 'full';
+  }
+
+  private applyEffects(): void {
+    this.stage.setFocus(this.bare);
+    this.hud.setFocus(this.bare);
   }
 
   /** Live manual per-song offset nudge (Shift+[ / ] mid-song): glides visuals and reschedules Assist Tick */
@@ -493,7 +541,7 @@ export class GameController {
       else this.checkEnd(songNow);
     } else if (this.phase === 'outro') {
       input.drain();
-      if (now >= this.outroAt) this.finish();
+      if (now >= this.outroAt) return this.finish();
     } else if (this.phase === 'resuming') {
       this.tickResume(now);
     } else {
@@ -526,6 +574,7 @@ export class GameController {
       this.score = applyEvent(this.score, e, canFail);
       if ((this.score.shields ?? 0) < (prev.shields ?? 0)) this.opts.onShield?.(this.score.shields ?? 0);
       this.lifeHistory.push({ time: e.time, life: this.score.life });
+      this.trackHeld(e.kind === 'hold' ? e.time : e.note.time);
       this.sampleCurve();
       const lane = e.note.lane;
 
@@ -535,9 +584,9 @@ export class GameController {
           this.offsets.push(e.offset);
           this.hits.push({ offset: e.offset, quant: e.note.quant, jump: this.jumpRows.has(e.note.time), lane });
           this.dirStats[DIRECTIONS[lane]!].push(e.offset);
-          this.stage.playfield.hit(lane, e.grade);
+          this.stage.playfield.hit(lane, e.grade, e.offset);
           if (e.grade === 'marvelous' || e.grade === 'perfect') this.stage.background.hit(THEME.lane[lane]!, 0.12);
-        }
+        } else this.stage.playfield.missed(lane);
         if (e.grade === 'miss' || e.grade === 'boo' || e.grade === 'good') this.errors.push({ time: e.note.time, kind: e.grade });
         this.hud.judgment(e.grade, e.offset, this.score.combo, this.settings.showHitMs, lamp);
       } else if (e.kind === 'hold') {
@@ -550,13 +599,18 @@ export class GameController {
         this.stage.playfield.mine(lane);
         this.stage.shake(0.35);
         this.stage.background.hit(THEME.mine, 1.2);
+        audio.stun(0.8);
         audio.play1('mine-explode');
         this.hud.combo(this.score.combo, lamp);
       }
 
       if (prev.combo >= 20 && this.score.combo === 0) {
-        audio.play1('combo-break', { gain: 0.7 });
-        this.hud.comboBreak();
+        // The longer the combo, the harder the fall: 0.2 at 20, 0.7 at 100
+        const weight = 1 - Math.exp(-prev.combo / 90);
+        this.stage.shake(0.06 + 0.2 * weight);
+        audio.stun(0.7 * weight);
+        audio.play1('combo-break', { gain: 0.5 + 0.35 * weight, rate: 1.12 - 0.34 * weight });
+        this.hud.comboBreak(prev.combo, weight);
       }
       this.milestone(prev.combo, this.score.combo);
 
@@ -567,6 +621,16 @@ export class GameController {
     }
   }
 
+  /** An arrow at `at` was judged: which grades it cost, and whether one still standing has just been held farther than ever */
+  private trackHeld(at: number): void {
+    const from = this.judgedTo ?? -Infinity;
+    const grade = possibleGrade(this.score);
+    this.held = loseGrades(this.held, grade, at);
+    this.judgedTo = Math.max(from, at);
+    const best = this.heldBest[grade as HeldGrade];
+    if (outlasts(this.judgedTo, best) && !outlasts(from, best)) this.celebrate();
+  }
+
   /** Points lost at each 1% of the chart judged — the next run's pacemaker */
   private sampleCurve(): void {
     const upTo = Math.floor(judgedFraction(this.score) * CURVE_SAMPLES);
@@ -574,7 +638,7 @@ export class GameController {
   }
 
   /**
-   * Every 100 combo: fireworks, and the announcer at 100, 200 and 500. No chime: a high shimmer
+   * Every 100 combo: a crest of gold, and the announcer at 100, 200 and 500. No chime: a high shimmer
    * every 100 arrows came back too often and pulled attention off the arrows.
    */
   private milestone(prev: number, combo: number): void {
@@ -582,7 +646,12 @@ export class GameController {
     const VOICE: Record<number, SfxId> = { 100: 'vo-combo-100', 200: 'vo-combo-200', 500: 'vo-combo-500' };
     const vo = VOICE[Math.floor(combo / 100) * 100];
     if (vo && !this.opts.jukebox && !this.opts.practice?.review) audio.play1(vo, { duck: true });
-    this.stage.playfield.fireworks(THEME.accent.gold, 120);
+    this.celebrate();
+  }
+
+  /** Gold runs up the echoes of the music, behind the lanes */
+  private celebrate(): void {
+    this.stage.background.crest();
     this.stage.background.hit(THEME.accent.gold, 1.2);
   }
 
@@ -636,7 +705,7 @@ export class GameController {
       this.hud.message(label, `fc-${tier}`, 2600);
       audio.play1('clear-fanfare', { gain: 0.8 });
       audio.play1(vo, { duck: true });
-      this.stage.playfield.fireworks(tier === 'marvelous' ? '#e8fbff' : tier === 'perfect' ? THEME.accent.gold : THEME.accent.success, 400);
+      this.stage.playfield.fireworks(tier === 'marvelous' ? '#e8fbff' : tier === 'perfect' ? THEME.accent.gold : THEME.accent.success);
     } else {
       this.hud.message('CLEARED', 'cleared', 2200);
       audio.play1('clear-fanfare', { gain: 0.8 });
@@ -661,6 +730,7 @@ export class GameController {
   }
 
   private finish(): void {
+    this.closeHeld();
     const results = this.results();
     if (this.opts.multiplayer && !this.failed) multiplayerGameManager.notifyGameFinished(results.score);
     this.stop();
@@ -676,14 +746,21 @@ export class GameController {
     this.lastSongTime = frozen;
     const beat = this.timing.timeToBeat(frozen);
     const { width, height } = this.stage.size;
+    const danger = this.score.life < 25 && this.phase !== 'done' && !this.opts.practice ? 1 - this.score.life / 25 : 0;
+    const heat = Math.min(1, this.score.combo / 150);
+    // A review is there to judge the mix: it is heard as recorded
+    audio.mood(this.bare || this.opts.practice?.review ? null : { heat, danger });
     this.stage.background.update({
       width,
       height,
       time,
       beat,
-      energy: this.opts.energy ? this.opts.energy(frozen) : Math.min(1, this.score.combo / 150),
-      danger: this.score.life < 25 && this.phase !== 'done' && !this.opts.practice ? 1 - this.score.life / 25 : 0,
+      energy: this.opts.energy ? this.opts.energy(frozen) : heat,
+      danger,
       dt,
+      speed: Math.min(1, (this.rowsAt[Math.floor(frozen / 1000 / this.rate)] ?? 0) / FULL_SPEED),
+      // The echoes are those of the music: a silent chart has none
+      combo: this.songBuffer ? this.score.combo : 0,
     });
     for (let l = 0; l < 4; l++) this.heldSnapshot[l] = this.judge.isHeld(l);
     this.stage.playfield.update({
@@ -723,6 +800,7 @@ export class GameController {
       holds: this.score.holds,
       opponents: this.opts.multiplayer ? multiplayerGameManager.getOpponents() : [],
       pace,
+      possible: this.opts.showPossible && !this.failed ? { grade: possibleGrade(this.score), score: possibleScore(this.score), lost: this.held, heldTo: this.judgedTo ?? 0, best: this.heldBest, end: this.lastNoteEndMs } : null,
     });
     this.stage.render(dt);
   }
@@ -764,6 +842,7 @@ export class GameController {
       handsRemoved: this.handsRemoved,
       globalOffsetMs: this.settings.offsetMs,
       songOffsetMs: this.songOffsetMs,
+      ...(this.opts.heldBook ? { held: { run: this.held, best: this.heldBest } } : {}),
       ...(s.rules ? { shieldsLeft: s.shields ?? 0 } : {}),
     };
   }

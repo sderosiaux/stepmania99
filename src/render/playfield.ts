@@ -19,6 +19,14 @@ import { NIGHT, NIGHT_NOTE_BODY, NIGHT_NOTE_DARK, THEME, type Palette } from './
 // ============================================================================
 
 export const LANE_SPACING = 1.12;
+/** From the middle of the field to the outer edge of the outer columns */
+const FIELD_HALF = LANE_SPACING * 2;
+/** The panel goes a little past the field, so the line that closes each outer column sits exactly on its edge */
+const PANEL_MARGIN = 0.1;
+/** A ring that stays inside its column: it is drawn at 85 % of its size, and a little nearer than the lanes */
+const COLUMN_RING = 1.25;
+/** How far above the receptors' plane a note is at its widest */
+export const NOTE_HEIGHT = 0.2;
 const LANE_X = [-1.5, -0.5, 0.5, 1.5].map((v) => v * LANE_SPACING);
 /** Arrow rotation per lane (shape points up) */
 const LANE_ROT = [Math.PI / 2, Math.PI, 0, -Math.PI / 2];
@@ -218,7 +226,7 @@ void main() {
   float gain = clamp(0.55 / max(dot(tint, vec3(0.2126, 0.7152, 0.0722)), 0.05), 1.0, 1.8);
   // At rest the lines sit just under the bloom threshold (bright, not blinding); the beat and hits push them over.
   // The gain evens out the resting glow only: on a hit every lane flashes alike, else magenta would blow out to white
-  float glow = mix(gain, 1.0, uCalm) * (1.0 + 0.35 * uPulse) + 0.9 * uFlash * (1.0 - 0.6 * uCalm);
+  float glow = mix(gain, 1.0, uCalm) * (1.0 + 0.35 * uPulse) + 0.45 * uFlash * (1.0 - 0.6 * uCalm);
   vec3 col;
   float alpha;
 
@@ -227,7 +235,7 @@ void main() {
     float d = sdArrow(p) - 0.05;
     float line = band(d, 0.028);
     float inside = insideOf(d);
-    col = tint * (line * 0.62 + exp(-abs(d) * 30.0) * 0.08) * glow + hot * band(d, 0.01) * 0.25 * glow + tint * inside * (0.04 + 0.45 * uPress);
+    col = tint * (line * 0.62 + exp(-abs(d) * 30.0) * 0.08) * glow + hot * band(d, 0.01) * 0.25 * glow + tint * inside * (0.04 + 0.34 * uPress);
     alpha = max(inside * 0.6, line);
   } else {
     // Hologram: scanlined glass, chromatic fringe on the edge, a faint flicker
@@ -236,7 +244,7 @@ void main() {
     float scan = 0.55 + 0.45 * sin(p.y * 110.0 - uTime * 6.0);
     float flicker = 0.93 + 0.07 * sin(uTime * 53.0) * sin(uTime * 7.3);
     vec3 fringe = vec3(band(d - 0.012, 0.016), band(d, 0.016), band(d + 0.012, 0.016));
-    col = fringe * mix(vec3(1.0), tint, 0.5) * 0.6 * glow + tint * exp(-abs(d) * 30.0) * 0.05 * glow + tint * inside * (0.04 + 0.07 * scan + 0.4 * uPress) * flicker;
+    col = fringe * mix(vec3(1.0), tint, 0.5) * 0.6 * glow + tint * exp(-abs(d) * 30.0) * 0.05 * glow + tint * inside * (0.04 + 0.07 * scan + 0.32 * uPress) * flicker;
     alpha = max(inside * 0.5, max(fringe.r, max(fringe.g, fringe.b)));
   }
   gl_FragColor = vec4(col, alpha);
@@ -302,15 +310,16 @@ uniform float uPulse;
 uniform float uEnergy;
 uniform vec3 uEdge;
 void main() {
-  float lanes = 4.0;
-  float lx = vUv.x * lanes;
-  float sep = smoothstep(0.03, 0.0, abs(fract(lx + 0.5) - 0.5)) * step(0.5, lx) * step(lx, lanes - 0.5);
-  float border = smoothstep(0.012, 0.0, min(vUv.x, 1.0 - vUv.x));
+  // In field units, so the lines fall on the columns' real limits: a receptor is in the middle of its column
+  float x = (vUv.x - 0.5) * ${(2 * (FIELD_HALF + PANEL_MARGIN)).toFixed(3)};
+  float column = x / ${LANE_SPACING.toFixed(3)};
+  float sep = smoothstep(0.03, 0.0, abs(fract(column + 0.5) - 0.5)) * step(abs(column), 1.5);
+  float border = smoothstep(0.036, 0.0, abs(abs(x) - ${FIELD_HALF.toFixed(3)}));
   float fadeFar = smoothstep(1.0, 0.55, vUv.y);
   vec3 col = vec3(0.012, 0.01, 0.035);
   col += uEdge * border * (0.8 + 0.6 * uPulse + uEnergy);
   col += vec3(0.25, 0.22, 0.45) * sep * 0.3;
-  float alpha = 0.9 * fadeFar + border * 0.9;
+  float alpha = 0.9 * fadeFar * step(abs(x), ${FIELD_HALF.toFixed(3)}) + border * 0.9;
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -658,7 +667,7 @@ export class Playfield {
     this.dir = down ? 1 : -1;
     this.maxDistance = p === 'flat' ? 8.2 : 20;
     const len = this.maxDistance + 1.2;
-    this.lanePanel.scale.set(LANE_SPACING * 4 + 0.2, len, 1);
+    this.lanePanel.scale.set(2 * (FIELD_HALF + PANEL_MARGIN), len, 1);
     this.lanePanel.position.set(0, (this.dir * len) / 2 - this.dir * 0.8, -0.1);
     this.lanePanel.rotation.z = down ? 0 : Math.PI;
     for (const [i, b] of this.beams.entries()) {
@@ -706,6 +715,17 @@ export class Playfield {
     this.beams.forEach((b, i) => (b.mat.uniforms.uColor!.value as THREE.Color).set(this.palette.lane[i]!));
   }
 
+  /**
+   * Notes stand above the receptors' plane, so a camera facing the middle of the screen sees the outer ones lean
+   * outward and the top ones upward: 3 and 4 px on a 1000 px screen. Classic draws them `scale` smaller around the
+   * camera's axis (`axisY`, in field units) and they land exactly on their receptor. 1 on the highway, where height
+   * is what makes them stand.
+   */
+  squareUp(scale: number, axisY: number): void {
+    this.notes.scale.set(scale, scale, 1);
+    this.notes.position.y = axisY * (1 - scale);
+  }
+
   setPixelScale(heightPx: number): void {
     this.pMat.uniforms.uScale!.value = heightPx * (this.perspective === 'flat' ? 2.2 : 0.55);
   }
@@ -733,15 +753,29 @@ export class Playfield {
   press(lane: number): void {
     const r = this.receptors[lane]!;
     r.press = 1;
-    this.beams[lane]!.level = 1;
+    this.beams[lane]!.level = 0.6;
   }
 
-  hit(lane: number, grade: JudgmentGrade): void {
+  /**
+   * The arrow is gone and its receptor lights up in its shape, brighter when the press was exact, inside one ring that
+   * stays in the column. That is all a hit puts on the lanes, whatever the combo: this is where the eyes are. Nothing
+   * flies off it either: an arrow that carries on past its receptor is what a miss looks like
+   */
+  hit(lane: number, grade: JudgmentGrade, offsetMs: number): void {
     if (grade === 'miss') return;
     const r = this.receptors[lane]!;
-    r.flash = 1;
+    const accuracy = 1 / (1 + (offsetMs / 55) ** 2);
+    r.flash = 0.35 + 0.65 * accuracy;
     r.flashColor.set(this.palette.judgment[grade]);
-    this.hitAt(LANE_X[lane]!, 0, grade);
+    this.spawnBurst(LANE_X[lane]!, 0, this.palette.judgment[grade], true, 0.9, COLUMN_RING, 0.16, 0.1 + 0.15 * accuracy);
+  }
+
+  /** An arrow went by this receptor: it reddens, so the eye knows which one without reading a word */
+  missed(lane: number): void {
+    if (this.focus) return;
+    const r = this.receptors[lane]!;
+    r.flash = 0.5;
+    r.flashColor.set(this.palette.judgment.miss);
   }
 
   /** A judged hit at (x, y): ring and sparks in the judgment's color */
@@ -759,10 +793,7 @@ export class Playfield {
   }
 
   holdDone(lane: number, ok: boolean): void {
-    if (!ok) return;
-    const x = LANE_X[lane]!;
-    this.spawnBurst(x, 0, this.palette.hold.body, true, 1.0, 2.4, 0.3, 0.9);
-    this.spray(x, 0, this.palette.hold.body, 20, 0.9);
+    if (ok) this.spawnBurst(LANE_X[lane]!, 0, this.palette.hold.body, true, 0.9, COLUMN_RING, 0.22, 0.5);
   }
 
   mine(lane: number): void {
@@ -776,9 +807,9 @@ export class Playfield {
     this.spray(x, y, THEME.mine, 40, 1.6);
   }
 
-  /** Celebration on milestones / full combo */
-  fireworks(color: string, count = 160): void {
-    for (let lane = 0; lane < 4; lane++) this.spray(LANE_X[lane]!, 0, color, count / 4, 2.2);
+  /** A full combo */
+  fireworks(color: string): void {
+    for (let lane = 0; lane < 4; lane++) this.spray(LANE_X[lane]!, 0, color, 100, 2.2);
   }
 
   private spawnBurst(x: number, y: number, color: string, ring: boolean, from: number, to: number, life = 0.25, intensity = 1): void {
@@ -839,13 +870,11 @@ export class Playfield {
     this.laneMat.uniforms.uPulse!.value = pulse;
     this.laneMat.uniforms.uEnergy!.value = energy;
 
-    // Receptors and beams
+    // Receptors and beams. A receptor is what the player aims at: it answers in light, and its outline never moves or changes size
     this.receptors.forEach((r, i) => {
       const held = f.held[i]!;
       r.press = held ? Math.max(r.press, 0.6) : r.press * Math.exp(-f.dt * 14);
       r.flash *= Math.exp(-f.dt * 10);
-      const s = 1 - 0.12 * r.press + 0.06 * pulse;
-      r.root.scale.setScalar(s);
       // Focus mode: pulse is 0, so the lines stay steady; press and hits still answer
       const u = r.mat.uniforms;
       (u.uFlashColor!.value as THREE.Color).copy(r.flashColor);
@@ -920,10 +949,7 @@ export class Playfield {
           u.uLength!.value = len;
           u.uTime!.value = f.time;
         }
-        if (active) {
-          activeHoldLanes[note.lane] = true;
-          if (Math.random() < f.dt * 40) this.spray(LANE_X[note.lane]!, 0, note.type === 'roll' ? THEME.hold.roll : THEME.hold.body, 1, 0.5);
-        }
+        if (active) activeHoldLanes[note.lane] = true;
         // Head: stays on the receptor while active, hidden once dead and past
         if (hit && (active || hr.result === 'ng')) {
           if (!active) continue;

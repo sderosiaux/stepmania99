@@ -7,14 +7,18 @@ import { audio } from '../audio';
 import { buildTimingData, type TimingData } from '../core/timing-data';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
 import { chartStats, type ChartStats } from './chart-stats';
-import { getBest, getFavorites, getLastRunErrors, getPlays, getSongOffset, getWheelSort, setSongOffset, setWheelSort, toggleFavorite } from './storage';
+import { getBest, getFavorites, getHeld, getLastRunErrors, getPlays, getSongOffset, getWheelSort, setSongOffset, setWheelSort, toggleFavorite } from './storage';
 import { myLevels } from './my-levels';
+import { drawHeld } from './held-marks';
+import { heldStory, heldUntil } from '../core/held';
 import type { PatternFeature } from '../core/patterns';
 import { escapeHtml, fitCanvas, toast } from './dom';
 import { THEME } from '../render/theme';
 import { openMultiplayerModal, roomBarHtml, bindRoomBar } from './multiplayer-ui';
 import { BAR_OPTIONS, OPTIONS, optionForKey, stepOption, type OptionId, type OptionKind } from './options';
+import { activeKeyMapping } from '../input/key-mapping';
 import { openOptionsPanel } from './options-panel';
+import { Spring } from './spring';
 import { keyLabel } from '../arcade/keys';
 import wordmark from '../assets/title/wordmark.svg';
 
@@ -43,6 +47,10 @@ export interface SongSelectCallbacks {
 }
 
 const WHEEL_SPAN = 6;
+/** A trackpad's stream of small steps costs a row per this many px */
+const SCROLL_PER_ROW = 48;
+/** Scroll events further apart than this are a mouse's notches, one row each: on macOS a slow notch is worth 4 px */
+const NOTCH_GAP_MS = 40;
 const SORT_LABELS: Record<WheelSort, { name: string; groups: string }> = {
   pack: { name: 'Pack', groups: 'pack' },
   level: { name: 'Level', groups: 'level' },
@@ -89,7 +97,14 @@ export class SongSelectScreen {
   private query = '';
   private index = 0;
   private diff: Difficulty = 'Medium';
-  private wheelItems = new Map<string, HTMLElement>();
+  /** Rows on screen, each `k` rows below the focused one */
+  private wheelItems = new Map<string, { el: HTMLElement; k: number }>();
+  /** Rows the picture still has to travel to reach the focus. It carries its speed from one press to the next */
+  private readonly slide = new Spring(3.1, 0.78);
+  /** Scrolled and not yet turned into a row, px */
+  private scrolled = 0;
+  private scrolledAt = -Infinity;
+  private readonly reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   private previewTimer = 0;
   private previewTiming: TimingData | null = null;
   private visible = false;
@@ -133,7 +148,13 @@ export class SongSelectScreen {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.move(Math.sign((e as WheelEvent).deltaY));
+        const { deltaY, deltaMode, timeStamp } = e as WheelEvent;
+        const notch = timeStamp - this.scrolledAt > NOTCH_GAP_MS;
+        this.scrolledAt = timeStamp;
+        this.scrolled = notch ? 0 : this.scrolled + deltaY * (deltaMode ? 16 : 1);
+        if (!notch && Math.abs(this.scrolled) < SCROLL_PER_ROW) return;
+        this.scrolled = 0;
+        this.move(Math.sign(deltaY));
       },
       { passive: false }
     );
@@ -280,8 +301,9 @@ export class SongSelectScreen {
     this.index = sortChanged ? rowAfterSortChange(this.list, this.sort, current) : current ? Math.max(0, findRow(this.list, current.songId, current.difficulty)) : 0;
     this.followRow();
     (this.root.querySelector('.search-count') as HTMLElement).textContent = `${this.list.length}`;
-    this.wheelItems.forEach((el) => el.remove());
+    this.wheelItems.forEach((i) => i.el.remove());
     this.wheelItems.clear();
+    this.slide.settle();
     if (render && this.visible) {
       this.renderWheel();
       this.renderDetail();
@@ -361,20 +383,24 @@ export class SongSelectScreen {
           this.stepSongOffset(e.code === 'BracketLeft' ? -5 : 5);
           break;
         }
-        {
-          const opt = optionForKey(e);
-          if (!opt) return;
-          this.runOption(opt.id, opt.dir);
-        }
+        if (!this.optionKey(e)) return;
         break;
-      default: {
-        const opt = optionForKey(e);
-        if (!opt) return;
-        this.runOption(opt.id, opt.dir);
-      }
+      default:
+        if (!this.optionKey(e)) return;
     }
     e.preventDefault();
   };
+
+  /**
+   * An option's key, straight from the list. Not on a key that plays a lane: fingers still press those between two
+   * songs, and D alone would put the arrows at the bottom for good. In the options panel, where it is seen, it works.
+   */
+  private optionKey(e: KeyboardEvent): boolean {
+    const opt = optionForKey(e);
+    if (!opt || activeKeyMapping(this.settings.keyMapping).includes(e.code)) return false;
+    this.runOption(opt.id, opt.dir);
+    return true;
+  }
 
   private focusSearch(): void {
     this.searchInput.focus();
@@ -418,14 +444,33 @@ export class SongSelectScreen {
     if (this.list.length === 0 || this.isGuest) return;
     const next = (((this.index + delta) % this.list.length) + this.list.length) % this.list.length;
     if (next === this.index) return;
-    this.index = next;
+    this.goTo(next);
     this.followRow();
     this.previewArmed = true;
-    audio.play1('ui-move', { gain: 0.6 });
+    // The faster it spins, the higher it ticks
+    audio.play1('ui-move', { gain: 0.6, rate: 1 + Math.min(0.28, Math.abs(this.slide.v) * 0.011) });
     this.renderWheel();
     this.renderDetail();
     this.queuePreview();
     this.broadcast();
+  }
+
+  /** More rows than the screen shows: the list closes on itself, and its end is above its start */
+  private get isWheel(): boolean {
+    return this.list.length > 2 * WHEEL_SPAN + 1;
+  }
+
+  /**
+   * Focus row `i`. The picture stays where it is, with its speed, and has that many rows to travel: the short way
+   * round on a wheel, straight on a list that fits the screen, where a row changing side would jump across it.
+   * Never more than the wheel shows: a jump of 300 songs comes in from the edge.
+   */
+  private goTo(i: number): void {
+    const n = this.list.length;
+    const straight = i - this.index;
+    const way = this.isWheel ? ((((straight + n / 2) % n) + n) % n) - n / 2 : straight;
+    this.index = i;
+    if (this.visible) this.slide.x = Math.max(-WHEEL_SPAN, Math.min(WHEEL_SPAN, this.slide.x + way));
   }
 
   /** PgUp/PgDn: to the first row of the previous/next pack, or level when sorted by one */
@@ -458,7 +503,7 @@ export class SongSelectScreen {
     if (row.chart) {
       const i = this.list.findIndex((r) => r.entry === row.entry && r.chart?.difficulty === d);
       if (i < 0) return;
-      this.index = i;
+      this.goTo(i);
     }
     this.diff = d;
     audio.play1('ui-change', { gain: 0.7 });
@@ -506,7 +551,7 @@ export class SongSelectScreen {
     this.diff = d;
     const i = findRow(this.list, id, target);
     if (i < 0) return false;
-    this.index = i;
+    this.goTo(i);
     this.followRow();
     return true;
   }
@@ -579,6 +624,7 @@ export class SongSelectScreen {
   private async openOptions(): Promise<void> {
     audio.play1('ui-select', { gain: 0.6 });
     window.removeEventListener('keydown', this.onKey);
+    audio.muffle(true);
     await openOptionsPanel({
       settings: () => this.settings,
       inRoom: !!multiplayerClient.getRoom(),
@@ -588,6 +634,7 @@ export class SongSelectScreen {
       keySetup: () => this.cb.onKeySetup?.(),
       songSync: () => this.openSongSync(),
     });
+    audio.muffle(false);
     if (this.visible) window.addEventListener('keydown', this.onKey);
   }
 
@@ -595,7 +642,9 @@ export class SongSelectScreen {
     if (multiplayerClient.getRoom()) return;
     audio.play1('ui-select');
     window.removeEventListener('keydown', this.onKey);
+    audio.muffle(true);
     await openMultiplayerModal();
+    audio.muffle(false);
     if (this.visible) window.addEventListener('keydown', this.onKey);
     this.renderAll();
   }
@@ -732,25 +781,23 @@ export class SongSelectScreen {
     const track = this.root.querySelector('.wheel-track') as HTMLElement;
     const n = this.list.length;
     const keep = new Set<string>();
-    for (let k = -WHEEL_SPAN; k <= WHEEL_SPAN && n > 0; k++) {
-      if (n < 2 * WHEEL_SPAN + 1 && Math.abs(k) > Math.floor(n / 2)) continue;
+    // While it slides, the rows it is leaving are still in the picture, if there are any to spare: each has one place.
+    // A short list shows all of its own
+    const leaving = Math.min(n - 1 - 2 * WHEEL_SPAN, Math.ceil(Math.abs(this.slide.x)));
+    const first = this.isWheel ? -WHEEL_SPAN - (this.slide.x > 0 ? leaving : 0) : -this.index;
+    const last = this.isWheel ? WHEEL_SPAN + (this.slide.x < 0 ? leaving : 0) : n - 1 - this.index;
+    for (let k = first; k <= last; k++) {
       const i = (((this.index + k) % n) + n) % n;
       const row = this.list[i]!;
-      if (keep.has(row.key)) continue;
       keep.add(row.key);
-      let el = this.wheelItems.get(row.key);
-      if (!el) {
-        el = this.wheelItem(row);
-        track.appendChild(el);
-        this.wheelItems.set(row.key, el);
-        // enter from the edge it scrolls in from
-        el.style.transform = this.wheelTransform(k + Math.sign(k || 1));
-        el.style.opacity = '0';
-        void el.offsetWidth;
+      let item = this.wheelItems.get(row.key);
+      if (!item) {
+        item = { el: this.wheelItem(row), k };
+        track.appendChild(item.el);
+        this.wheelItems.set(row.key, item);
       }
-      el.style.transform = this.wheelTransform(k);
-      el.style.opacity = String(Math.max(0, 1 - Math.abs(k) * 0.14));
-      el.style.zIndex = String(100 - Math.abs(k));
+      item.k = k;
+      const { el } = item;
       el.classList.toggle('active', k === 0);
       el.classList.toggle('fav', this.favorites.has(row.entry.id));
       const meta = this.chartFor(row);
@@ -769,21 +816,36 @@ export class SongSelectScreen {
       offEl.textContent = off !== 0 ? ` · ${off > 0 ? '+' : ''}${off}ms` : '';
       offEl.classList.toggle('hidden', off === 0);
     }
-    for (const [id, el] of this.wheelItems) {
+    for (const [id, item] of this.wheelItems) {
       if (!keep.has(id)) {
-        el.remove();
+        item.el.remove();
         this.wheelItems.delete(id);
       }
     }
+    if (this.reducedMotion?.matches) this.slide.settle();
+    this.placeWheel();
   }
 
-  private wheelTransform(k: number): string {
-    // The focused item sits flush in the track; neighbours recede to the left along an arc
-    const angle = k * 9;
-    const y = k * 78;
-    const x = -Math.abs(k) * Math.abs(k) * 4;
-    const s = 1 - Math.min(0.24, Math.abs(k) * 0.035);
-    return `translate3d(${x}px, ${y}px, 0) rotateX(${-angle}deg) scale(${s})`;
+  /** One frame of the menu (main.ts): the wheel glides to the focused row. Costs nothing once it is there */
+  tick(dt: number): void {
+    if (this.slide.x === 0 && this.slide.v === 0) return;
+    this.slide.step(dt);
+    this.placeWheel();
+  }
+
+  /** The focused item sits flush in the track; neighbours recede to the left along an arc, and lean with the speed */
+  private placeWheel(): void {
+    const { x: lag, v } = this.slide;
+    const lean = Math.max(-14, Math.min(14, v * 0.7));
+    for (const { el, k } of this.wheelItems.values()) {
+      const at = k + lag;
+      const far = Math.abs(at);
+      const x = -far * far * 4 - Math.min(14, Math.abs(v) * 0.5);
+      const s = 1 - Math.min(0.24, far * 0.035);
+      el.style.transform = `translate3d(${x.toFixed(2)}px, ${(at * 78).toFixed(2)}px, 0) rotateX(${(-at * 9 + lean).toFixed(2)}deg) scale(${s.toFixed(4)})`;
+      el.style.opacity = Math.max(0, 1 - far * 0.14).toFixed(3);
+      el.style.zIndex = String(100 - Math.round(far * 4));
+    }
   }
 
   private wheelItem(row: WheelRow): HTMLElement {
@@ -1013,7 +1075,7 @@ export class SongSelectScreen {
       ${axes.map((a, i) => { const [x, y] = pt(i, 52).split(','); return `<text x="${x}" y="${y}">${a}</text>`; }).join('')}`;
   }
 
-  /** Density curve + last run's errors + the practice section */
+  /** Density curve + last run's errors + how far each grade was ever held + the practice section */
   private drawDensity(): void {
     const canvas = this.root.querySelector('.density') as HTMLCanvasElement | null;
     const l = this.loaded;
@@ -1048,14 +1110,16 @@ export class SongSelectScreen {
       ctx.fillRect(Math.round(x(e.time)) - 1, tall ? 0 : h * 0.35, 2, tall ? h : h * 0.65);
     }
     ctx.globalAlpha = 1;
+    const held = getHeld(cur.entry.id, cur.meta.difficulty);
+    drawHeld(ctx, held, x, w);
     const legend = this.root.querySelector('.density-legend') as HTMLElement;
     const count = (k: string) => errors.filter((e) => e.kind === k).length;
-    legend.innerHTML = errors.length
-      ? `<span>Last run</span>${['miss', 'ng', 'boo', 'good']
-          .filter((k) => count(k))
-          .map((k) => `<i style="--c:${ERROR_COLORS[k]}">${count(k)} ${k === 'ng' ? 'N.G.' : k}</i>`)
-          .join('')}`
-      : '';
+    const story = heldStory(held).map((h) => `<i><b data-grade="${h.grade}">${h.grade}</b> ${heldUntil(h.until)}</i>`);
+    const last = ['miss', 'ng', 'boo', 'good'].filter((k) => count(k)).map((k) => `<i style="--c:${ERROR_COLORS[k]}">${count(k)} ${k === 'ng' ? 'N.G.' : k}</i>`);
+    legend.innerHTML = [
+      story.length ? `<div title="How far each grade was still possible, in your best run for it. AAAA is only Marvelous, AAA is Perfect or better"><span>Held</span>${story.join('')}</div>` : '',
+      last.length ? `<div><span>Last run</span>${last.join('')}</div>` : '',
+    ].join('');
 
     const range = this.root.querySelector('.density-range') as HTMLElement;
     const key = this.practiceKey();

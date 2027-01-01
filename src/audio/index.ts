@@ -1,4 +1,6 @@
 import { OutputClock } from './clock';
+import { Mood, type MoodState } from './mood';
+import { Levels } from './levels';
 
 /** Lane tones: a Cmaj7 chord, C4 E4 G4 B4, in lane order */
 const LANE_TONE_HZ = [261.63, 329.63, 392.0, 493.88];
@@ -8,7 +10,8 @@ const LANE_TONE_HZ = [261.63, 329.63, 392.0, 493.88];
 //
 // One AudioContext, three buses (music, sfx, voice) and one song timeline:
 //   songMs(ctxTime) = (ctxTime - songStartCtx) * 1000
-// The music source is started *on* that timeline, assist claps and announcer
+// The music bus goes through a tone stage that follows the run (mood.ts) and
+// adds no latency. The music source is started *on* that timeline, assist claps and announcer
 // cues are scheduled on it too, so they are sample-aligned with the music.
 // The game reads it through the output clock, i.e. as heard by the player.
 // ============================================================================
@@ -76,6 +79,8 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private clock: OutputClock | null = null;
   private buses: { master: GainNode; music: GainNode; duck: GainNode; sfx: GainNode; voice: GainNode } | null = null;
+  private moodStage: Mood | null = null;
+  private meter: Levels | null = null;
 
   private musicCache = new Map<string, Promise<AudioBuffer>>();
   private sfx = new Map<string, Sample>();
@@ -112,7 +117,11 @@ export class AudioEngine {
       const duck = this.ctx.createGain();
       const sfx = this.ctx.createGain();
       const voice = this.ctx.createGain();
-      music.connect(duck).connect(master);
+      this.moodStage = new Mood(this.ctx);
+      music.connect(this.moodStage.input);
+      this.meter = new Levels(this.ctx);
+      music.connect(this.meter.input);
+      this.moodStage.output.connect(duck).connect(master);
       sfx.connect(master);
       voice.connect(master);
       master.connect(this.ctx.destination);
@@ -142,6 +151,26 @@ export class AudioEngine {
     this.buses.sfx.gain.value = v.sfx;
     this.buses.voice.gain.value = v.voice;
     if (v.voice === 0) this.stopVoice();
+  }
+
+  /** What is being heard of the music, 0..1 per band into `out` (levels.ts). False when nothing plays */
+  levels(out: Float32Array): boolean {
+    return this.ready && this.meter !== null && this.meter.read(out);
+  }
+
+  /** Gameplay, once per frame: the music's tone follows the run. Null: the recording as it is */
+  mood(m: MoodState | null): void {
+    this.moodStage?.set(m);
+  }
+
+  /** A blow to the ears, 0..1 (a mine, a long combo lost): the music goes dull and comes back */
+  stun(depth: number): void {
+    this.moodStage?.stun(depth);
+  }
+
+  /** A panel is open over the menu */
+  muffle(on: boolean): void {
+    this.moodStage?.muffle(on);
   }
 
   // --------------------------------------------------------------------------

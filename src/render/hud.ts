@@ -1,7 +1,8 @@
-import type { JudgmentGrade, HoldGrade, Song, Chart } from '../types';
+import type { JudgmentGrade, HoldGrade, Song, Chart, Held, HeldGrade, LetterGrade } from '../types';
 import { JUDGMENT_GRADES, TIMING_WINDOWS } from '../types';
 import { JUDGMENT_LABEL, THEME } from './theme';
 import { escapeHtml, fitCanvas } from '../ui/dom';
+import { HELD_GRADES, heldClock, heldUntil, outlasts } from '../core/held';
 import { assetUrl } from '../core/loader';
 
 // ============================================================================
@@ -37,6 +38,11 @@ export interface HudFrame {
   opponents: OpponentView[];
   /** Pacemaker: points ahead (+) or behind (−) the reference */
   pace: { label: string; delta: number } | null;
+  /**
+   * What the run can still end with, every arrow left a Marvelous. `lost`: where each better grade went; `heldTo`: the
+   * last arrow judged, so how far `grade` has been held; `best`: how far it ever was; `end`: the last arrow of the chart
+   */
+  possible?: { grade: LetterGrade; score: number; lost: Held; heldTo: number; best: Held; end: number } | null;
 }
 
 const ERROR_TICKS = 40;
@@ -63,13 +69,14 @@ export class Hud {
   /** Fading animations hold their end state (fill: forwards): cancel before showing again */
   private comboFade: Animation | null = null;
   private fastslowFade: Animation | null = null;
+  private readonly reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
     this.root.className = 'hud hidden';
     this.root.innerHTML = `
       <div class="hud-top">
-        <div class="hud-life"><div class="hud-life-fill"></div><div class="hud-life-glint"></div><span class="hud-life-label">LIFE</span></div>
+        <div class="hud-life"><div class="hud-life-ghost"></div><div class="hud-life-fill"></div><div class="hud-life-glint"></div><span class="hud-life-label">LIFE</span></div>
         <div class="hud-meter"><div class="hud-meter-fill"></div><span class="hud-time"></span></div>
       </div>
       <aside class="hud-left">
@@ -93,6 +100,12 @@ export class Hud {
         <div class="hud-score">0</div>
         <div class="hud-pct">0.00%</div>
         <div class="hud-pace"><span class="hud-pace-label"></span><b class="hud-pace-delta"></b></div>
+        <div class="hud-possible hidden">
+          <span class="hud-possible-label">STILL POSSIBLE</span>
+          <div class="hud-possible-grade"><b></b><span></span></div>
+          <div class="hud-held"><i class="hud-held-bar"><i></i></i><span class="hud-held-text"></span></div>
+          <div class="hud-held-lost"></div>
+        </div>
         <div class="hud-opponents"></div>
       </aside>
       <div class="hud-center">
@@ -129,8 +142,16 @@ export class Hud {
       badge: q('.hud-badge'),
       keys: q('.hud-keys'),
       pace: q('.hud-pace'),
+      possible: q('.hud-possible'),
+      possibleGrade: q('.hud-possible-grade b'),
+      possibleScore: q('.hud-possible-grade span'),
+      held: q('.hud-held'),
+      heldBar: q('.hud-held-bar i'),
+      heldText: q('.hud-held-text'),
+      heldLost: q('.hud-held-lost'),
       paceLabel: q('.hud-pace-label'),
       paceDelta: q('.hud-pace-delta'),
+      lifeGhost: q('.hud-life-ghost'),
     };
     this.root.querySelectorAll<HTMLElement>('[data-count]').forEach((e) => (this.el[`count-${e.dataset.count}`] = e));
     this.errorCanvas = q('.hud-error') as unknown as HTMLCanvasElement;
@@ -211,11 +232,20 @@ export class Hud {
     apply(value);
   }
 
+  /** No text that jumps about: Focus and Night, or the system's reduced motion */
+  private get still(): boolean {
+    return this.root.classList.contains('focus') || this.reducedMotion?.matches === true;
+  }
+
   update(f: HudFrame): void {
     const life = Math.round(f.life * 2) / 2;
+    const lost = Number(this.last.life ?? life) - life;
     this.set('life', life, () => {
       this.el.lifeFill!.style.transform = `scaleX(${life / 100})`;
       this.el.life!.dataset.state = life >= 100 ? 'full' : life < 25 ? 'danger' : 'normal';
+      // What was just lost stays lit a moment, then drains: how much it cost, seen without reading the bar
+      this.el.lifeGhost!.classList.toggle('draining', lost > 0);
+      this.el.lifeGhost!.style.transform = `scaleX(${life / 100})`;
     });
     this.set('score', f.score, () => (this.el.score!.textContent = f.score.toLocaleString('en-US')));
     const pct100 = Math.round(f.percentage * 100);
@@ -262,7 +292,31 @@ export class Hud {
       this.el.pace!.dataset.side = d >= 0 ? 'ahead' : 'behind';
     });
 
+    this.updatePossible(f.possible ?? null);
     this.drawErrorBar(performance.now());
+  }
+
+  /** Nothing here asks to be read in a stream: a grade, how far it has been held, and a bar that fills toward the best of it */
+  private updatePossible(p: NonNullable<HudFrame['possible']> | null): void {
+    this.set('possible-on', p ? 1 : 0, () => this.el.possible!.classList.toggle('hidden', !p));
+    if (!p) return;
+    this.set('possible', p.grade, () => {
+      const g = this.el.possibleGrade!;
+      g.textContent = g.dataset.grade = this.el.held!.dataset.grade = p.grade;
+      g.animate?.([{ opacity: 0.15 }, { opacity: 1 }], { duration: 250, easing: 'ease-out' });
+      this.el.heldLost!.innerHTML = HELD_GRADES.filter((l) => p.lost[l] !== undefined && l !== p.grade)
+        .map((l) => `<span><b data-grade="${l}">${l}</b> ${heldUntil(p.lost[l]!)}</span>`)
+        .join('');
+    });
+    this.set('possible-score', p.score, () => (this.el.possibleScore!.textContent = p.score.toLocaleString('en-US')));
+    const best = p.best[p.grade as HeldGrade];
+    const beaten = outlasts(p.heldTo, best);
+    this.set('held', `${p.grade}|${heldClock(p.heldTo)}|${beaten ? 1 : 0}`, () => {
+      this.el.held!.dataset.state = beaten ? 'beaten' : best === undefined ? 'first' : 'chasing';
+      this.el.heldText!.textContent = `held ${heldClock(p.heldTo)}${beaten ? ' · NEW BEST' : best === undefined ? '' : ` · best ${best === Infinity ? 'to the end' : heldClock(best)}`}`;
+    });
+    const share = best === undefined ? 0 : Math.min(1, p.heldTo / Math.max(1, Math.min(best, p.end)));
+    this.set('held-bar', Math.round(share * 200), () => (this.el.heldBar!.style.transform = `scaleX(${share})`));
   }
 
   judgment(grade: JudgmentGrade, offset: number, combo: number, showMs = false, lamp?: ComboLamp): void {
@@ -307,8 +361,8 @@ export class Hud {
     const c = this.el.combo!;
     if (lamp !== undefined) c.dataset.lamp = lamp ?? 'none';
     if (combo < 4) {
+      // The number stays: after a break it is still falling
       c.style.opacity = '0';
-      this.el.comboNum!.textContent = '';
       return;
     }
     this.comboFade?.cancel();
@@ -324,9 +378,18 @@ export class Hud {
     }
   }
 
-  comboBreak(): void {
+  /** `lost`: how high the combo was; `weight` 0..1: a heavy one falls farther and longer, tumbling */
+  comboBreak(lost: number, weight: number): void {
+    const f = this.still ? 0 : weight;
     this.comboFade?.cancel();
-    this.comboFade = this.el.combo!.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(30px)', opacity: 0 }], { duration: 350, easing: 'ease-in', fill: 'forwards' });
+    this.el.comboNum!.textContent = String(lost);
+    this.comboFade = this.el.combo!.animate(
+      [
+        { transform: 'translateY(0)', opacity: 1 },
+        { transform: `translateY(${30 + 110 * f}px) rotate(${(22 * f * (Math.random() * 2 - 1)).toFixed(1)}deg)`, opacity: 0 },
+      ],
+      { duration: 350 + 350 * f, easing: 'cubic-bezier(.5,0,1,.7)', fill: 'forwards' }
+    );
   }
 
   holdResult(grade: HoldGrade): void {

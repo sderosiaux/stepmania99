@@ -13,7 +13,7 @@ const mp = vi.hoisted(() => ({
 
 vi.mock('../../../src/audio', () => ({
   audio: {
-    play1: vi.fn(), playMenuMusic: vi.fn(), stopMenuMusic: vi.fn(), playPreview: vi.fn(async () => true),
+    play1: vi.fn(), muffle: vi.fn(), playMenuMusic: vi.fn(), stopMenuMusic: vi.fn(), playPreview: vi.fn(async () => true),
     stopPreview: vi.fn(), cancelPreviewLoad: vi.fn(), previewTimeAt: vi.fn(() => 1000),
   },
 }));
@@ -37,7 +37,7 @@ vi.mock('../../../src/ui/multiplayer-ui', () => ({ openMultiplayerModal: vi.fn()
 import { audio } from '../../../src/audio';
 import { SongSelectScreen } from '../../../src/ui/song-select';
 import { resetKeyLabels } from '../../../src/arcade/keys';
-import { DEFAULT_SETTINGS, type Difficulty } from '../../../src/types';
+import { DEFAULT_SETTINGS, type Difficulty, type Settings } from '../../../src/types';
 import type { ChartMeta, SongEntry } from '../../../src/core/manifest';
 
 const chart = (difficulty: Difficulty, level: number): ChartMeta => ({ difficulty, level, steps: 100 });
@@ -428,5 +428,46 @@ describe('song select: hotkey labels follow the keyboard layout', () => {
     screen = open();
     expect([label('[data-act="arcade"]'), label('[data-act="demo"]'), label('[data-act="mp"]'), label('[data-act="practice"]')]).toEqual(['A', 'Q', ',', 'S']);
     screen.hide();
+  });
+});
+
+describe('a key that plays a lane never flips a setting from the list', () => {
+  const press = (keyMapping: Settings['keyMapping'], code: string, panel = false) => {
+    const onSettings = vi.fn();
+    const onKeySetup = vi.fn();
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const settings = { ...DEFAULT_SETTINGS, keyMapping };
+    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onKeySetup, onJukebox: vi.fn(), onArcade: vi.fn() });
+    screen.show(library, settings);
+    const key = (c: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code: c, cancelable: true }));
+    if (panel) key('KeyO');
+    key(code);
+    // Or it would keep the keyboard for itself
+    if (panel) key('Escape');
+    screen.hide();
+    return { saved: onSettings.mock.calls.at(-1)?.[0] as Settings | undefined, onKeySetup };
+  };
+
+  it('D is the down arrow: pressed between two songs, the arrows stay where they are', () => {
+    expect(press(null, 'KeyD').saved).toBeUndefined();
+  });
+
+  it('from the options panel, where its effect is in front of the player, D still turns the field over', () => {
+    expect(press(null, 'KeyD', true).saved?.scroll).toBe('down');
+  });
+
+  it('it follows the keys the player chose, and the others keep working from the list', () => {
+    const fghj: Settings['keyMapping'] = ['KeyF', 'KeyG', 'KeyH', 'KeyJ'];
+    expect(press(fghj, 'KeyH').saved).toBeUndefined();
+    expect(press(fghj, 'KeyD').saved?.scroll).toBe('down');
+    expect(press(null, 'KeyH').saved?.showHitMs).toBe(!DEFAULT_SETTINGS.showHitMs);
+  });
+
+  it('whatever the option: No mines, the rate, a screen of its own', () => {
+    const zxcv: Settings['keyMapping'] = ['KeyZ', 'KeyX', 'Comma', 'Period'];
+    for (const code of zxcv!) expect(press(zxcv, code).saved).toBeUndefined();
+    expect(press(null, 'KeyK').onKeySetup).not.toHaveBeenCalled();
+    expect(press(null, 'KeyK', true).onKeySetup).toHaveBeenCalledOnce();
   });
 });
