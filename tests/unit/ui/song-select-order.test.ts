@@ -471,3 +471,96 @@ describe('a key that plays a lane never flips a setting from the list', () => {
     expect(press(null, 'KeyK', true).onKeySetup).toHaveBeenCalledOnce();
   });
 });
+
+describe('practice: one key, then how precise to be', () => {
+  const open = (song = library[0]!) => {
+    const [onPlay, onDrill] = [vi.fn(), vi.fn()];
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const screen = new SongSelectScreen(parent, DEFAULT_SETTINGS, { onPlay, onDrill, onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn() });
+    screen.show(library, DEFAULT_SETTINGS);
+    screen.focusSong(song.id, song.charts[0]!.difficulty);
+    const { entry, meta } = screen.current!;
+    const chart = `${entry.id}::${meta.difficulty}`;
+    const pick = (section: { from: number; to: number }) => (screen as unknown as { practice: Map<string, unknown> }).practice.set(chart, section);
+    return { screen, onPlay, onDrill, entry, difficulty: meta.difficulty, chart, pick };
+  };
+  const press = async (...codes: string[]) => {
+    for (const code of codes) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true }));
+      // The picker answers through a promise
+      await Promise.resolve().then(() => {});
+    }
+  };
+  const focused = () => (document.activeElement as HTMLElement).dataset.mode;
+  afterEach(() => localStorage.removeItem('sm99.practice.v1'));
+
+  it('S opens it on Perfect the first time, then on the last choice; Enter starts', async () => {
+    const s = open();
+    await press('KeyS');
+    expect(focused()).toBe('AAA');
+    await press('ArrowRight', 'ArrowRight');
+    expect(focused()).toBe('AAAA');
+    await press('Enter');
+    expect(s.onDrill).toHaveBeenCalledWith(s.entry, s.difficulty, 'AAAA', undefined);
+    expect(document.querySelector('.practice')).toBeNull();
+    const section = { from: 5000, to: 20_000 };
+    s.pick(section);
+    await press('KeyS', 'Enter');
+    expect(s.onDrill).toHaveBeenLastCalledWith(s.entry, s.difficulty, 'AAAA', section);
+    await press('KeyS', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
+    expect(focused()).toBe('loop');
+    await press('Enter');
+    expect(s.onPlay).toHaveBeenCalledWith(s.entry, s.difficulty, false, section);
+    expect(s.onDrill).toHaveBeenCalledTimes(2);
+    s.screen.hide();
+  });
+
+  it('a click beside the cards does not change the choice', async () => {
+    const s = open();
+    await press('KeyS', 'ArrowDown');
+    (document.activeElement as HTMLElement).blur();
+    await press('Enter');
+    expect(s.onDrill).toHaveBeenCalledWith(s.entry, s.difficulty, 'AAAA', undefined);
+    s.screen.hide();
+  });
+
+  it('says what each one does, what will be played, and the longest hold so far', async () => {
+    const s = open();
+    localStorage.setItem('sm99.drill.v1', JSON.stringify({ [`${s.chart}::AAA`]: { best: { arrows: 200, ms: 31_000 }, last: null } }));
+    s.pick({ from: 41_000, to: 57_000 });
+    await press('KeyS');
+    const cards = [...document.querySelectorAll('.practice-mode')].map((c) => [...c.children].map((x) => x.textContent));
+    expect(cards).toEqual([
+      ['Loop', 'No stop', 'Plays it over and over, whatever you hit.'],
+      ['Perfect', '±45 ms · AAA', 'A Great stops the song, says by how much, and takes you back.', 'Longest hold 31.0 s'],
+      ['Marvelous', '±22.5 ms · AAAA', 'A Perfect stops the song, says by how much, and takes you back.'],
+    ]);
+    expect(document.querySelector('.practice header p')!.textContent).toBe('0:41–0:57');
+    await press('Escape');
+    s.screen.hide();
+    localStorage.removeItem('sm99.drill.v1');
+  });
+
+  it('Esc closes it and starts nothing, and the list hears the keyboard again; while it is open, it does not', async () => {
+    const s = open();
+    const at = () => s.screen.current!.entry.id;
+    const before = at();
+    await press('KeyS', 'ArrowDown');
+    expect(at()).toBe(before);
+    await press('Escape');
+    expect([s.onPlay.mock.calls.length, s.onDrill.mock.calls.length, localStorage.getItem('sm99.practice.v1')]).toEqual([0, 0, null]);
+    await press('ArrowDown');
+    expect(at()).not.toBe(before);
+    s.screen.hide();
+  });
+
+  it('not in a battle room', async () => {
+    const s = open();
+    mp.room = {};
+    await press('KeyS');
+    expect(document.querySelector('.practice')).toBeNull();
+    mp.room = null;
+    s.screen.hide();
+  });
+});

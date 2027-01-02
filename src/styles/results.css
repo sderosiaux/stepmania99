@@ -239,3 +239,16 @@ body.night .res-fc { box-shadow: none; }
 .res-held em { font-style: normal; color: #120a20; background: var(--accent-gold); padding: .1em .5em; border-radius: 3px; margin-left: .3em; }
 .res-life { height: clamp(36px, 6vh, 56px); }
 @media (max-width: 1000px) { .res-timing-body { grid-template-columns: minmax(0, 1fr); } }
+
+/* Hold drill: three numbers, and the map of the slips (ui/drill-results.ts) */
+.drill-goal { margin-left: auto; font: 800 .9rem var(--font-display); letter-spacing: .18em; color: var(--text-secondary); white-space: nowrap; }
+.drill-goal b { font-size: 1.5rem; letter-spacing: 0; }
+.drill-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-block: 2vh; }
+.drill-nums div { display: grid; justify-items: start; align-content: start; gap: .35rem; text-shadow: 0 2px 6px #05031b; }
+.drill-nums span { font: 700 .72rem var(--font-display); letter-spacing: .2em; text-transform: uppercase; color: var(--text-secondary); }
+.drill-nums b { font: 900 clamp(2.6rem, 6vw, 5rem)/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.drill-nums small { font-size: .95rem; color: var(--text-secondary); }
+.drill-nums em { font: 800 .8rem var(--font-display); letter-spacing: .1em; color: #120a20; background: var(--accent-gold); padding: .25em .7em; border-radius: 4px; }
+.drill-map { height: clamp(70px, 14vh, 130px); }
+.drill-tip { color: var(--text-primary); font-size: 1.05rem; }
+.drill-tip:empty { display: none; }

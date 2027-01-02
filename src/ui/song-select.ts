@@ -7,10 +7,12 @@ import { audio } from '../audio';
 import { buildTimingData, type TimingData } from '../core/timing-data';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
 import { chartStats, type ChartStats } from './chart-stats';
-import { getBest, getFavorites, getHeld, getLastRunErrors, getPlays, getSongOffset, getWheelSort, setSongOffset, setWheelSort, toggleFavorite } from './storage';
+import { getBest, getDrill, getFavorites, getHeld, getLastRunErrors, getPlays, getPracticeMode, getSongOffset, getWheelSort, setPracticeMode, setSongOffset, setWheelSort, toggleFavorite } from './storage';
 import { myLevels } from './my-levels';
 import { drawHeld } from './held-marks';
-import { heldStory, heldUntil } from '../core/held';
+import { heldClock, heldStory, heldUntil, shortClock } from '../core/held';
+import type { DrillGrade } from '../core/drill';
+import { pickPractice } from './practice-picker';
 import type { PatternFeature } from '../core/patterns';
 import { escapeHtml, fitCanvas, toast } from './dom';
 import { THEME } from '../render/theme';
@@ -35,6 +37,8 @@ export interface PracticeRange {
 
 export interface SongSelectCallbacks {
   onPlay: (entry: SongEntry, difficulty: Difficulty, autoplay: boolean, practice?: PracticeRange) => void;
+  /** Hold `grade` on the chart, or on the section picked on it */
+  onDrill?: (entry: SongEntry, difficulty: Difficulty, grade: DrillGrade, section?: PracticeRange) => void;
   onCalibrate: () => void;
   onSongSync?: (entry: SongEntry, difficulty: Difficulty) => void;
   onPadSetup: () => void;
@@ -356,7 +360,7 @@ export class SongSelectScreen {
         if (!e.repeat && solo) this.play(true);
         break;
       case 'KeyS':
-        if (!e.repeat && solo) this.startPractice();
+        if (!e.repeat && solo) void this.openPractice();
         break;
       case 'Backspace':
       case 'Delete':
@@ -574,15 +578,34 @@ export class SongSelectScreen {
     return cur ? `${cur.entry.id}::${cur.meta.difficulty}` : null;
   }
 
-  /** Loop the selected section, or the whole chart when nothing is selected */
-  private startPractice(): void {
+  /** How precise to be, then the selected section, or the whole chart when nothing is selected */
+  private async openPractice(): Promise<void> {
     const cur = this.current;
     const key = this.practiceKey();
     if (!cur || !key) return;
-    const range = this.practice.get(key) ?? (this.loaded?.key === key ? { from: this.loaded.stats.startMs, to: this.loaded.stats.endMs } : null);
-    if (!range) return;
+    const { entry, meta } = cur;
+    const section = this.practice.get(key);
+    audio.play1('ui-select', { gain: 0.6 });
+    window.removeEventListener('keydown', this.onKey);
+    audio.muffle(true);
+    const mode = await pickPractice({
+      last: getPracticeMode(),
+      where: section ? `${heldClock(section.from)}–${heldClock(section.to)}` : 'The whole song. Drag across its graph to keep a section',
+      best: (grade) => {
+        const best = getDrill(entry.id, meta.difficulty, grade)?.best;
+        return best ? shortClock(best.ms) : null;
+      },
+    });
+    audio.muffle(false);
+    if (!this.visible) return;
+    window.addEventListener('keydown', this.onKey);
+    if (!mode) return;
+    setPracticeMode(mode);
+    const whole = this.loaded?.key === key ? { from: this.loaded.stats.startMs, to: this.loaded.stats.endMs } : null;
+    if (mode !== 'loop') this.cb.onDrill?.(entry, meta.difficulty, mode, section);
+    else if (section ?? whole) this.cb.onPlay(entry, meta.difficulty, false, (section ?? whole)!);
+    else return;
     audio.play1('ui-start');
-    this.cb.onPlay(cur.entry, cur.meta.difficulty, false, range);
   }
 
   private clearPractice(): void {
@@ -943,7 +966,7 @@ export class SongSelectScreen {
     el.querySelector('[data-act="play"]')?.addEventListener('click', () => this.play(false));
     el.querySelector('[data-act="demo"]')?.addEventListener('click', () => this.play(true));
     el.querySelector('[data-act="link"]')?.addEventListener('click', () => void this.copyLink());
-    el.querySelector('[data-act="practice"]')?.addEventListener('click', () => this.startPractice());
+    el.querySelector('[data-act="practice"]')?.addEventListener('click', () => void this.openPractice());
     el.querySelector('[data-act="sync"]')?.addEventListener('click', () => this.openSongSync());
     el.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
     this.renderSongOffset();
@@ -1129,7 +1152,7 @@ export class SongSelectScreen {
       range.style.left = `${(x(r.from) / w) * 100}%`;
       range.style.width = `${((x(r.to) - x(r.from)) / w) * 100}%`;
       const secs = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms / 1000) % 60)).padStart(2, '0')}`;
-      range.dataset.label = `${secs(r.from)}–${secs(r.to)} · S to loop`;
+      range.dataset.label = `${secs(r.from)}–${secs(r.to)} · S to practice`;
     }
   }
 

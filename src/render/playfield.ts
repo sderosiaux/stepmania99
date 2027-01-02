@@ -382,6 +382,8 @@ export interface PlayfieldFrame {
   combo: number;
   /** Arcade Run: where notes are drawn (Sudden, Hidden); absent, everywhere */
   visibility?: NoteVisibility;
+  /** Hold drill, stopped: the arrow that cost the grade. The others fade */
+  slipped?: Note | null;
 }
 
 /** Distances from the receptors, in field units, between which notes are drawn: everything without `v` */
@@ -966,7 +968,7 @@ export class Playfield {
       this.tmpM.compose(this.tmpV.set(LANE_X[note.lane]!, this.dir * headD, 0.0), this.laneQ[note.lane]!, this.tmpS.setScalar(1));
       this.outlines.setMatrixAt(n, this.tmpM);
       this.notes.setColorAt(n, note.attackFrom !== undefined ? this.attackColor(f.time) : this.quantColor(note.quant));
-      this.fade.setX(n, missed ? 0.25 : 1);
+      this.fade.setX(n, missed || (f.slipped && f.slipped !== note) ? 0.25 : 1);
       n++;
     }
     for (let i = h; i < this.prevHolds; i++) this.holdPool[i]!.mesh.visible = false;

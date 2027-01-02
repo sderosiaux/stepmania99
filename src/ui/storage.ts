@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, EFFECTS, PAD_DEBOUNCE_OPTIONS, RECEPTOR_STYLES, SCROL
 import { WHEEL_SORTS, type PlayStat, type Plays, type WheelSort } from '../core/wheel';
 import type { RunLog } from '../core/my-level';
 import { bestHeld, HELD_GRADES } from '../core/held';
+import { PRACTICE_MODES, type DrillGrade, type PracticeMode, type Streak } from '../core/drill';
 import { parseKeyMapping } from '../input/key-mapping';
 import { parsePadMapping } from '../input/pad-mapping';
 
@@ -81,20 +82,21 @@ export function submitScore(songId: string, difficulty: string, record: ScoreRec
   return true;
 }
 
-const HELD_KEY = 'sm99.held.v1';
-
-function readHeld(): Record<string, unknown> {
+/** A saved book, one entry per chart; empty when it cannot be read as one */
+function readBook(storageKey: string): Record<string, unknown> {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(HELD_KEY) ?? '{}');
+    const raw: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
     return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   } catch {
     return {};
   }
 }
 
+const HELD_KEY = 'sm99.held.v1';
+
 /** How far each grade was ever held on this chart */
 export function getHeld(songId: string, difficulty: string): Held {
-  const raw = (readHeld()[key(songId, difficulty)] ?? {}) as Record<string, unknown>;
+  const raw = (readBook(HELD_KEY)[key(songId, difficulty)] ?? {}) as Record<string, unknown>;
   const held: Held = {};
   for (const g of HELD_GRADES) {
     const v = raw[g];
@@ -109,7 +111,40 @@ export function getHeld(songId: string, difficulty: string): Held {
 export function keepHeld(songId: string, difficulty: string, held: Held): void {
   const before = getHeld(songId, difficulty);
   const best = bestHeld(before, held);
-  if (best !== before) localStorage.setItem(HELD_KEY, JSON.stringify({ ...readHeld(), [key(songId, difficulty)]: best }));
+  if (best !== before) localStorage.setItem(HELD_KEY, JSON.stringify({ ...readBook(HELD_KEY), [key(songId, difficulty)]: best }));
+}
+
+const DRILL_KEY = 'sm99.drill.v1';
+
+/** Hold drills of one chart and grade: the longest streak ever, and how the last drill went, to compare the next one with */
+export interface DrillRecord {
+  best: Streak;
+  last: { arrows: number; slips: number } | null;
+}
+
+const drillKey = (songId: string, difficulty: string, grade: DrillGrade) => `${key(songId, difficulty)}::${grade}`;
+/** An object whose `names` are all counts or lengths of time */
+const measures = (o: unknown, ...names: string[]): boolean => names.every((n) => Number.isFinite((o as Record<string, unknown> | null | undefined)?.[n]) && Number((o as Record<string, unknown>)[n]) >= 0);
+
+export function getDrill(songId: string, difficulty: string, grade: DrillGrade): DrillRecord | null {
+  const r = readBook(DRILL_KEY)[drillKey(songId, difficulty, grade)] as DrillRecord | undefined;
+  return r && measures(r.best, 'arrows', 'ms') ? { best: r.best, last: measures(r.last, 'arrows', 'slips') ? r.last : null } : null;
+}
+
+export function saveDrill(songId: string, difficulty: string, grade: DrillGrade, r: DrillRecord): void {
+  localStorage.setItem(DRILL_KEY, JSON.stringify({ ...readBook(DRILL_KEY), [drillKey(songId, difficulty, grade)]: r }));
+}
+
+const PRACTICE_KEY = 'sm99.practice.v1';
+
+/** What practice was last opened for. Perfect to begin with: AAA comes before AAAA */
+export function getPracticeMode(): PracticeMode {
+  const v = localStorage.getItem(PRACTICE_KEY);
+  return PRACTICE_MODES.find((m) => m === v) ?? 'AAA';
+}
+
+export function setPracticeMode(mode: PracticeMode): void {
+  localStorage.setItem(PRACTICE_KEY, mode);
 }
 
 const LETTER_GRADES: readonly string[] = ['AAAA', 'AAA', 'AA', 'A', 'B', 'C', 'D', 'E'] satisfies readonly LetterGrade[];

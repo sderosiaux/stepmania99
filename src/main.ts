@@ -19,12 +19,14 @@ import { GameController, type GameOptions } from './core/game';
 import { loadManifest, loadSong } from './core/loader';
 import { closestChart, type SongEntry } from './core/manifest';
 import { Jukebox, jukeboxAction } from './core/jukebox';
+import type { DrillGrade } from './core/drill';
 import { readReview, reviewKey, type Review } from './core/review';
 import { Stage } from './render/stage';
 import { Hud } from './render/hud';
 import { applyThemeVars, NIGHT, THEME } from './render/theme';
-import { SongSelectScreen } from './ui/song-select';
+import { SongSelectScreen, type PracticeRange } from './ui/song-select';
 import { ResultsScreen, unsavedReasons } from './ui/results';
+import { DrillResultsScreen } from './ui/drill-results';
 import { CalibrationScreen } from './ui/calibration';
 import { SongSyncScreen } from './ui/song-sync';
 import { PadSetupScreen } from './ui/pad-setup';
@@ -39,12 +41,14 @@ import { reviewBadge, reviewKeys, reviewPicker } from './ui/review';
 import {
   applyAudioOutputOffset,
   getBest,
+  getDrill,
   getForgotten,
   getHeld,
   getSongOffset,
   keepHeld,
   loadSettings,
   recordPlay,
+  saveDrill,
   saveLastRunErrors,
   saveSettings,
   setDeviceOffset,
@@ -68,12 +72,19 @@ const JUKEBOX_MAX_FAILURES = 5;
 /** Hold Tab: menus run this many times faster, StepMania's fast-forward */
 const TAB_WARP = 4;
 
+/** The grade to hold, on a section of the chart or the whole of it */
+interface DrillChoice {
+  grade: DrillGrade;
+  section: PracticeRange | undefined;
+}
+
 class App {
   private readonly ui: HTMLElement;
   private readonly stage: Stage;
   private readonly hud: Hud;
   private readonly select: SongSelectScreen;
   private readonly results: ResultsScreen;
+  private readonly drillResults: DrillResultsScreen;
   private readonly calibration: CalibrationScreen;
   private readonly songSync: SongSyncScreen;
   private readonly padSetup: PadSetupScreen;
@@ -87,7 +98,7 @@ class App {
   private settings: Settings = loadSettings();
   private songs: SongEntry[] = [];
   private syncSongId: string | null = null;
-  private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: GameOptions['practice'] } | null = null;
+  private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: GameOptions['practice']; drill?: DrillChoice | undefined } | null = null;
   private review: Review | null = null;
   private multiplayer = false;
   private escArmedUntil = 0;
@@ -109,6 +120,7 @@ class App {
     this.hud = new Hud(this.ui);
     this.select = new SongSelectScreen(this.ui, this.settings, {
       onPlay: (entry, difficulty, autoplay, practice) => void this.play(entry, difficulty, autoplay, false, practice),
+      onDrill: (entry, difficulty, grade, section) => void this.play(entry, difficulty, false, false, undefined, { grade, section }),
       onCalibrate: () => this.showCalibration(),
       onSongSync: (entry, difficulty) => this.showSongSync(entry, difficulty),
       onPadSetup: () => this.showPadSetup(),
@@ -122,6 +134,13 @@ class App {
       onRetry: () => this.retry(),
       onSlam: (weight, color) => this.stage.background.slam(weight, color),
       onApplySongOffset: (songId, offsetMs) => setSongOffset(songId, offsetMs),
+    });
+    this.drillResults = new DrillResultsScreen(this.ui, {
+      onBack: () => this.showSelect(),
+      onDrill: (section) => {
+        const l = this.last!;
+        void this.play(l.entry, l.difficulty, false, false, undefined, { grade: l.drill!.grade, section });
+      },
     });
     this.calibration = new CalibrationScreen(this.ui, {
       onDone: (offset) => {
@@ -299,6 +318,7 @@ class App {
     this.loading.classList.add('hidden');
     this.multiplayer = false;
     this.results.hide();
+    this.drillResults.hide();
     void this.audioOutputs.refresh();
     this.select.show(this.songs, this.settings);
     if (this.review) {
@@ -356,13 +376,14 @@ class App {
     void this.play(b?.entry ?? review.primary, b?.chart.difficulty ?? review.difficulty, false, false, { ...review.passages[review.index]!, review: true });
   }
 
-  private async play(entry: SongEntry, difficulty: Difficulty, autoplay: boolean, multiplayer = false, practice?: GameOptions['practice']): Promise<void> {
+  private async play(entry: SongEntry, difficulty: Difficulty, autoplay: boolean, multiplayer = false, practice?: GameOptions['practice'], drill?: DrillChoice): Promise<void> {
     this.game?.stop();
     this.select.hide();
     this.results.hide();
+    this.drillResults.hide();
     this.screen = 'gameplay';
     this.multiplayer = multiplayer;
-    this.last = practice ? { entry, difficulty, autoplay, practice } : { entry, difficulty, autoplay };
+    this.last = practice ? { entry, difficulty, autoplay, practice } : { entry, difficulty, autoplay, drill };
     document.body.classList.add('in-game');
     const review = this.review;
     this.hud.setKeys(review ? reviewKeys(review) : this.jukebox ? JUKEBOX_KEYS : null);
@@ -370,7 +391,7 @@ class App {
     this.game = game;
     this.loading.dataset.song = entry.title;
     this.loading.classList.remove('hidden');
-    game.onFinish = (r) => (this.jukebox ? this.jukeboxPlay(this.jukebox.box.next()) : this.showResults(r));
+    game.onFinish = (r) => (this.jukebox ? this.jukeboxPlay(this.jukebox.box.next()) : game.drillReport ? this.showDrill(game.drillReport) : this.showResults(r));
     try {
       const song = await loadSong(entry);
       if (this.game !== game) return;
@@ -387,7 +408,7 @@ class App {
         ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,
         paceTarget: best ? { label: 'PB', percentage: best.percentage } : { label: 'AA', percentage: 93 },
-        ...(multiplayer || practice || autoplay || this.jukebox ? {} : this.possible(song.id, chart.difficulty)),
+        ...(drill ? this.drillOptions(song.id, chart.difficulty, drill) : multiplayer || practice || autoplay || this.jukebox ? {} : this.possible(song.id, chart.difficulty)),
       });
       if (this.game !== game) return;
       this.loading.classList.add('hidden');
@@ -535,19 +556,46 @@ class App {
     setTimeout(() => this.screen === 'results' && audio.playMenuMusic(2500), 3600);
   }
 
-  /** Same chart, same mode (practice section, autoplay), from the top. Fast in-place restart when already loaded. */
+  /** What a hold drill needs to know and keep. At another rate it is another exercise: nothing is saved */
+  private drillOptions(songId: string, difficulty: Difficulty, { grade, section }: DrillChoice): Pick<GameOptions, 'drill' | 'section'> {
+    const saved = () => (this.settings.rate === 1 ? getDrill(songId, difficulty, grade) : null);
+    return {
+      ...(section ? { section } : {}),
+      drill: {
+        grade,
+        best: () => saved()?.best ?? null,
+        keep: (best) => this.settings.rate === 1 && saveDrill(songId, difficulty, grade, { last: saved()?.last ?? null, best }),
+      },
+    };
+  }
+
+  private showDrill(report: NonNullable<GameController['drillReport']>): void {
+    const { song, chart, drill } = report;
+    this.game = null;
+    document.body.classList.remove('in-game');
+    this.screen = 'results';
+    const saved = this.settings.rate === 1;
+    const last = saved ? (getDrill(song.id, chart.difficulty, drill.grade)?.last ?? null) : null;
+    if (saved) saveDrill(song.id, chart.difficulty, drill.grade, { best: drill.best, last: { arrows: drill.arrows, slips: drill.slips.length } });
+    this.drillResults.show({ ...report, section: this.last?.drill?.section, last, saved });
+    audio.playMenuMusic(2500);
+  }
+
+  /** Same chart, same mode (practice section, autoplay, drill), from the top. Fast in-place restart when already loaded. */
   private retry(): void {
     if (this.game?.restart()) return;
     const l = this.last;
-    if (l) void this.play(l.entry, l.difficulty, l.autoplay, false, l.practice);
+    if (l) void this.play(l.entry, l.difficulty, l.autoplay, false, l.practice, l.drill);
   }
 
   private quitGame(): void {
     if (this.multiplayer) multiplayerGameManager.notifyDeath();
     this.game?.stop();
+    audio.play1('ui-back');
+    const report = this.game?.drillReport;
+    if (report?.drill.arrows) return this.showDrill(report);
     this.game = null;
     document.body.classList.remove('in-game');
-    audio.play1('ui-back');
     this.showSelect();
   }
 

@@ -55,6 +55,30 @@ describe('HUD', () => {
     expect(q('.hud-life-ghost').classList.contains('draining')).toBe(false);
   });
 
+  it('a slip says how many ms and which way, in place of the judgment; with no ms to tell, what happened', async () => {
+    let end = () => {};
+    HTMLElement.prototype.animate = () => ({ finished: new Promise<void>((r) => (end = r)) }) as unknown as Animation;
+    try {
+      const said = (offset: number | null, kind: 'tap' | 'miss' | 'freeze' | 'mine' = 'tap') => {
+        hud.slip({ time: 0, lane: 0, offset, kind });
+        const el = q('.hud-slip');
+        const text = [...el.children].map((c) => c.textContent).join(' ');
+        return [text, el.dataset.side];
+      };
+      expect(said(61.6)).toEqual(['62 ms LATE', 'slow']);
+      expect(hud.root.classList.contains('slipped')).toBe(true);
+      end();
+      await Promise.resolve().then(() => {});
+      expect([q('.hud-slip'), hud.root.classList.contains('slipped')]).toEqual([null, false]);
+      expect(said(-51)).toEqual(['51 ms EARLY', 'fast']);
+      end();
+      await Promise.resolve().then(() => {});
+      expect(said(null, 'miss')).toEqual(['MISSED', 'off']);
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
+    }
+  });
+
   describe('the best grade still possible', () => {
     const possible = (over: Partial<NonNullable<HudFrame['possible']>> = {}) => ({ possible: { grade: 'AAA', score: 999_570, lost: { AAAA: 18_000 }, heldTo: 31_000, best: { AAA: 62_000 }, end: 120_000, ...over } as NonNullable<HudFrame['possible']> });
 
@@ -83,6 +107,23 @@ describe('HUD', () => {
       hud.update(frame(possible({ best: { AAA: Infinity }, heldTo: 30_000 })));
       expect(q('.hud-held-text').textContent).toBe('held 0:30 · best to the end');
       expect(q('.hud-held-bar i').style.transform).toBe('scaleX(0.25)');
+    });
+
+    it('in a hold drill the streak takes the place of the score, with the try it is', () => {
+      const drill = (over = {}) => ({ drill: { grade: 'AAA', ms: 12_000, best: 31_000, tries: 14, passed: 0.25, ...over } as NonNullable<HudFrame['drill']> });
+      hud.update(frame(drill()));
+      expect(hud.root.classList.contains('drill')).toBe(true);
+      expect(['.hud-possible-label', '.hud-possible-grade b', '.hud-possible-grade span'].map((s) => q(s).textContent)).toEqual(['HOLD PERFECT', 'AAA', 'try 14']);
+      expect(q('.hud-held-text').textContent).toBe('held 0:12 · best 0:31');
+      // Where a slip goes back to, on the meter and nowhere near the arrows
+      expect(q('.hud-meter-mark').style.left).toBe('25%');
+      hud.update(frame(drill({ ms: 32_000 })));
+      expect(q('.hud-held-text').textContent).toBe('held 0:32 · NEW BEST');
+      // Nothing to chase yet
+      hud.update(frame(drill({ best: 400 })));
+      expect(q('.hud-held-text').textContent).toBe('held 0:12');
+      hud.update(frame(possible()));
+      expect([hud.root.classList.contains('drill'), q('.hud-possible-label').textContent]).toEqual([false, 'STILL POSSIBLE']);
     });
 
     it('gone where a run has none, and from one song to the next', () => {

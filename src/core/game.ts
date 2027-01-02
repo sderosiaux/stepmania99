@@ -29,10 +29,11 @@ import {
   type ScoreState,
 } from './score';
 import { endHeld, loseGrades, outlasts } from './held';
+import { Drill, type DrillGrade, type Streak } from './drill';
 import { multiplayerGameManager } from '../multiplayer/game-manager';
 
 // ============================================================================
-// Game controller — one song (or one practice section), start to results.
+// Game controller — one song (or one practice section, or a hold drill), start to results.
 //
 // Time flow: performance.now() → output clock → song time (as heard) − user
 // offset. Inputs are judged at their own timestamps through the same mapping,
@@ -48,6 +49,11 @@ const RESUME_COUNTDOWN_MS = 1500;
 const ASSIST_LOOKAHEAD_MS = 250;
 const OUTRO_MS = 1200;
 const PRACTICE_LEAD_MS = 2000;
+/** Hold drill, real ms: the field stands still on the slip, long enough to read a number, then runs back to the checkpoint */
+const STOP_MS = 480;
+const REWIND_MS = 340;
+/** Every judgment is known this long after its arrow: the widest window, and the grace */
+const KNOWN_MS = 250;
 const CURVE_SAMPLES = 100;
 /** Rows per real second that count as full speed: 16ths at 180 BPM */
 const FULL_SPEED = 12;
@@ -84,6 +90,8 @@ export interface GameOptions {
   showPossible?: boolean;
   /** Where the best of how far each grade was held on this chart is read and kept (core/held.ts): only when the run counts */
   heldBook?: { best: () => Held; keep: (held: Held) => void };
+  /** Hold this grade, back to the last checkpoint on a slip (core/drill.ts). Fail off, no record but the longest hold */
+  drill?: { grade: DrillGrade; best: () => Streak | null; keep: (best: Streak) => void };
   // Arcade Run's cards (src/arcade/run/cards.ts). Absent, the chart plays by the normal rules
   /** Life and combo rules: shields, Glass, Steady Hands, No Regen, Vampire, Clean Sweep */
   rules?: ScoreRules;
@@ -95,8 +103,11 @@ export interface GameOptions {
   onShield?: (left: number) => void;
 }
 
-/** resuming = frozen field with a 3-2-1 countdown, then play from the exact pause point */
-type Phase = 'playing' | 'paused' | 'resuming' | 'outro' | 'done';
+/**
+ * resuming = frozen field with a 3-2-1 countdown, then play from the exact pause point.
+ * halted, rewinding = a drill stopped on a slip, then on its way back to the checkpoint
+ */
+type Phase = 'playing' | 'paused' | 'resuming' | 'halted' | 'rewinding' | 'outro' | 'done';
 
 export class GameController {
   private song!: Song;
@@ -147,6 +158,11 @@ export class GameController {
   private heldBest: Held = {};
   /** The last arrow judged, song ms. Null before the first, and once the run is closed */
   private judgedTo: number | null = null;
+  private drill: Drill | null = null;
+  /** The highest hundred of combo this drill has celebrated */
+  private crossed = 0;
+  /** Where and when the drill stopped: song ms, and performance.now() */
+  private halt: { song: number; at: number; note: Note | null } = { song: 0, at: 0, note: null };
   private outroAt = 0;
   private failed = false;
   /** stop() ran — start() must not resume after its awaits */
@@ -222,6 +238,7 @@ export class GameController {
       const s = Math.floor(t / 1000 / this.rate);
       this.rowsAt[s] = (this.rowsAt[s] ?? 0) + 1;
     }
+    this.openDrill();
     this.resetRun();
 
     // Visuals
@@ -252,7 +269,7 @@ export class GameController {
     audio.play(this.startMs);
     this.lastPerf = performance.now();
     document.addEventListener('visibilitychange', this.onVisibility);
-    window.addEventListener('pagehide', this.closeHeld);
+    window.addEventListener('pagehide', this.onLeave);
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -280,6 +297,7 @@ export class GameController {
   restart(): boolean {
     if (this.stopped || this.phase === 'done' || this.opts.multiplayer || this.opts.jukebox) return false;
     this.closeHeld();
+    this.closeDrill();
     this.loop = 1;
     this.failed = false;
     this.lastSongTime = -Infinity;
@@ -287,6 +305,7 @@ export class GameController {
     this.hud.show(this.song, this.chart, this.badgeText());
     const [l, r] = this.stage.laneScreenSpan();
     this.hud.layout(this.stage.receptorScreenY(), [l, r], this.settings.perspective === 'tilted');
+    this.openDrill();
     this.resetRun();
     input.stop();
     input.start();
@@ -298,15 +317,24 @@ export class GameController {
     return true;
   }
 
-  /** Fresh judge and score for a run (or a practice loop) */
+  private openDrill(): void {
+    const d = this.opts.drill;
+    this.drill = d ? new Drill(this.notes, d.grade, this.timing, this.rate, d.best()) : null;
+    this.crossed = 0;
+  }
+
+  /** Fresh judge and score for a run, a practice loop, or a drill's next try from its checkpoint */
   private resetRun(): void {
     const noBoo = !this.opts.multiplayer && !this.opts.asWritten && this.settings.noBoo;
-    this.judge = new JudgeEngine(this.notes, this.rate, noBoo ? { noBoo: true } : undefined);
+    const notes = this.drill?.ahead ?? this.notes;
+    this.judge = new JudgeEngine(notes, this.rate, noBoo ? { noBoo: true } : undefined);
     this.lastNoteEndMs = computeLastNoteEnd(this.notes);
     const totals = chartTotals({ notes: this.notes });
-    this.score = createScoreState(totals.steps, totals.freezes, this.opts.initialLife, this.opts.rules);
+    this.score = createScoreState(totals.steps, totals.freezes, this.drill ? 100 : this.opts.initialLife, this.opts.rules);
+    // Back at a checkpoint with the combo and the judgments it was passed with
+    for (const e of this.drill?.take ?? []) this.score = applyEvent(this.score, e, false);
     this.autoIdx = 0;
-    this.assistIdx = 0;
+    this.assistIdx = this.assistRows.findIndex((t) => t >= (notes[0]?.time ?? 0));
     this.offsets = [];
     this.hits = [];
     this.errors = [];
@@ -322,12 +350,12 @@ export class GameController {
    * The run is over, whatever ended it: its last arrow, the life bar, a restart, the way out, the window closed. All
    * of them count: starting over at the first Perfect is how one learns to hold
    */
-  private closeHeld = (): void => {
+  private closeHeld(): void {
     if (this.judgedTo === null) return;
     this.held = endHeld(this.held, this.judge.isComplete() && !this.failed ? Infinity : this.judgedTo);
     this.judgedTo = null;
     this.opts.heldBook?.keep(this.held);
-  };
+  }
 
   /**
    * A rival's arrow: moved to a lane with no note within ±250 ms (an overlap would turn into a forced miss),
@@ -348,11 +376,12 @@ export class GameController {
 
   stop(): void {
     this.closeHeld();
+    this.closeDrill();
     this.stopped = true;
     this.phase = 'done';
     cancelAnimationFrame(this.raf);
     document.removeEventListener('visibilitychange', this.onVisibility);
-    window.removeEventListener('pagehide', this.closeHeld);
+    window.removeEventListener('pagehide', this.onLeave);
     audio.stopSong();
     audio.mood(null);
     input.stop();
@@ -436,11 +465,16 @@ export class GameController {
   }
 
   get canPause(): boolean {
-    return this.phase === 'playing' && !this.opts.multiplayer;
+    return (this.phase === 'playing' || this.phase === 'halted' || this.phase === 'rewinding') && !this.opts.multiplayer;
   }
 
   get isPractice(): boolean {
     return !!this.opts.practice;
+  }
+
+  /** A drill, as far as it went: for its summary */
+  get drillReport(): { song: Song; chart: Chart; drill: Drill } | null {
+    return this.drill && { song: this.song, chart: this.chart, drill: this.drill };
   }
 
   /** Life right now (an arcade run carries it to its next chart) */
@@ -461,13 +495,17 @@ export class GameController {
     }
     if (!this.canPause) return;
     const now = performance.now();
-    const raw = audio.songTimeAt(now);
+    if (this.phase === 'halted') this.rewind();
+    const raw = this.phase === 'rewinding' ? this.drill!.start : audio.songTimeAt(now);
     this.pausedAt = raw;
     // Lanes are released at the pause instant: holds drain from there if not re-pressed after resume
     input.releaseAll(now);
-    this.processInputs(raw - this.offset);
-    // Those releases may have finished the run (fail): never pause over it
-    if (this.phase !== 'playing') return;
+    if (this.phase === 'rewinding') this.lastSongTime = raw - this.offset;
+    else {
+      this.processInputs(raw - this.offset);
+      // Those releases may have finished the run (fail) or stopped the drill: never pause over it
+      if (this.phase !== 'playing') return;
+    }
     audio.pause(raw);
     this.phase = 'paused';
     this.hud.showPause(true, false, this.opts.quitLabel);
@@ -502,6 +540,12 @@ export class GameController {
     audio.play(this.pausedAt, 120);
   }
 
+  /** The window closes */
+  private onLeave = () => {
+    this.closeHeld();
+    this.closeDrill();
+  };
+
   private onVisibility = () => {
     if (document.hidden && this.canPause) this.pause();
   };
@@ -532,6 +576,7 @@ export class GameController {
         }
       }
       this.handle(this.judge.advance(songNow - INPUT_GRACE_MS * this.rate));
+      if (this.phase === 'playing' && this.drill?.reach(songNow - KNOWN_MS * this.rate)) this.stage.background.hit(THEME.accent.gold, 0.8);
       this.runCues(songNow);
       this.scheduleAssist();
       if (this.opts.multiplayer) {
@@ -539,6 +584,12 @@ export class GameController {
       }
       if (this.opts.practice) this.checkLoop(songNow);
       else this.checkEnd(songNow);
+    } else if (this.phase === 'halted') {
+      input.drain();
+      if (now >= this.halt.at + STOP_MS) this.rewind();
+    } else if (this.phase === 'rewinding') {
+      input.drain();
+      if (now >= this.halt.at + REWIND_MS) this.phase = 'playing';
     } else if (this.phase === 'outro') {
       input.drain();
       if (now >= this.outroAt) return this.finish();
@@ -550,7 +601,13 @@ export class GameController {
 
     if (Math.abs(this.songOffsetMs - this.visualSongOffsetMs) < 0.25) this.visualSongOffsetMs = this.songOffsetMs;
     else this.visualSongOffsetMs += (this.songOffsetMs - this.visualSongOffsetMs) * (1 - Math.exp(-dt * 12));
-    const visualNow = rawSong - (this.settings.offsetMs * this.rate + this.visualSongOffsetMs);
+    let visualNow = rawSong - (this.settings.offsetMs * this.rate + this.visualSongOffsetMs);
+    if (this.phase === 'halted') visualNow = this.halt.song;
+    else if (this.phase === 'rewinding') {
+      // Into the music, which is running already: no jump where the two meet
+      const k = Math.min(1, (now - this.halt.at) / REWIND_MS);
+      visualNow = this.halt.song + (visualNow - this.halt.song) * k * k * (3 - 2 * k);
+    }
     this.render(visualNow, now / 1000, dt);
   };
 
@@ -568,8 +625,16 @@ export class GameController {
   }
 
   private handle(events: JudgeEvent[]): void {
-    const canFail = !this.opts.autoplay && !this.opts.practice;
+    const canFail = !this.opts.autoplay && !this.opts.practice && !this.drill;
+    // The drill stopped on an arrow of this same frame: what came after it is not played
+    if (this.phase === 'halted') return;
     for (const e of events) {
+      if (this.drill) {
+        const { streak, best } = this.drill;
+        // A slip is not scored: the take goes on from the checkpoint as if it had not been
+        if (this.drill.judge(e)) return this.stopOn(e);
+        if (best.ms > 0 && streak.ms <= best.ms && this.drill.streak.ms > best.ms) this.celebrate();
+      }
       const prev = this.score;
       this.score = applyEvent(this.score, e, canFail);
       if ((this.score.shields ?? 0) < (prev.shields ?? 0)) this.opts.onShield?.(this.score.shields ?? 0);
@@ -621,6 +686,42 @@ export class GameController {
     }
   }
 
+  /** The streak ends here: on a slip, or wherever the player leaves */
+  private closeDrill(): void {
+    if (!this.drill) return;
+    this.drill.end();
+    this.opts.drill!.keep(this.drill.best);
+  }
+
+  /** The drill's grade is gone. Everything stands still on the arrow that cost it, and the player reads by how much */
+  private stopOn(e: JudgeEvent): void {
+    this.phase = 'halted';
+    // The arrow is left where it was when the key went down: its distance to the receptor is the error. One that was
+    // never hit stands on its receptor
+    this.halt = { song: e.kind === 'tap' && e.grade === 'miss' ? e.note.time : e.time, at: performance.now(), note: e.note };
+    if (e.kind === 'tap') {
+      delete this.judge.get(e.note).grade;
+      // For its tick on the precision bar: the words give way to the number
+      this.hud.judgment(e.grade, e.offset, this.score.combo);
+    }
+    this.stage.playfield.missed(e.note.lane);
+    this.hud.slip(this.drill!.slips.at(-1)!);
+    audio.clearScheduled();
+    audio.tapeStop(STOP_MS / 1000);
+    this.closeDrill();
+  }
+
+  /** The drill's next try: the field runs back to where it starts, while the music comes up again from there */
+  private rewind(): void {
+    this.phase = 'rewinding';
+    this.halt.at = performance.now();
+    this.drill!.retry();
+    this.resetRun();
+    this.hud.combo(this.score.combo);
+    audio.play1('whoosh', { gain: 0.5, rate: 1.4 });
+    audio.play(this.drill!.start, REWIND_MS);
+  }
+
   /** An arrow at `at` was judged: which grades it cost, and whether one still standing has just been held farther than ever */
   private trackHeld(at: number): void {
     const from = this.judgedTo ?? -Infinity;
@@ -643,6 +744,9 @@ export class GameController {
    */
   private milestone(prev: number, combo: number): void {
     if (combo <= prev || Math.floor(combo / 100) === Math.floor(prev / 100)) return;
+    // A drill goes through the same hundred again after a slip: once is enough
+    if (this.drill && combo <= this.crossed) return;
+    this.crossed = combo;
     const VOICE: Record<number, SfxId> = { 100: 'vo-combo-100', 200: 'vo-combo-200', 500: 'vo-combo-500' };
     const vo = VOICE[Math.floor(combo / 100) * 100];
     if (vo && !this.opts.jukebox && !this.opts.practice?.review) audio.play1(vo, { duck: true });
@@ -686,18 +790,27 @@ export class GameController {
   }
 
   private checkEnd(songNow: number): void {
+    if (this.phase !== 'playing') return;
     const done = this.judge.isComplete() && songNow >= this.lastNoteEndMs + 600 * this.rate;
     if (!done && songNow < this.endMs) return;
+    if (this.drill && this.opts.section && !this.drill.whole) {
+      // A section held in pieces: again from its top, until it holds in one go
+      this.hud.message('AGAIN', 'ready', 900);
+      this.halt = { song: songNow, at: 0, note: null };
+      this.closeDrill();
+      return this.rewind();
+    }
     this.phase = 'outro';
     if (this.opts.jukebox) {
       audio.fadeOut(1.6);
       this.outroAt = performance.now() + 1800;
       return;
     }
-    const tier = fullComboTier(this.score);
+    const tier = this.drill && !this.drill.whole ? null : fullComboTier(this.score);
     if (tier) {
-      const [label, vo]: [string, SfxId] =
-        tier === 'marvelous'
+      const [label, vo]: [string, SfxId] = this.drill
+        ? [this.drill.grade, this.drill.grade === 'AAAA' ? 'vo-grade-aaaa' : 'vo-grade-aaa']
+        : tier === 'marvelous'
           ? ['MARVELOUS FULL COMBO', 'vo-marvelous-full-combo']
           : tier === 'perfect'
             ? ['PERFECT FULL COMBO', 'vo-perfect-full-combo']
@@ -774,6 +887,7 @@ export class GameController {
       runtime: (n: Note) => this.judge.get(n),
       held: this.heldSnapshot,
       combo: this.score.combo,
+      slipped: this.phase === 'halted' ? this.halt.note : null,
       ...(this.opts.visibility ? { visibility: this.opts.visibility } : {}),
     });
     const review = this.opts.practice?.review ? this.opts.practice : undefined;
@@ -800,6 +914,9 @@ export class GameController {
       holds: this.score.holds,
       opponents: this.opts.multiplayer ? multiplayerGameManager.getOpponents() : [],
       pace,
+      drill: this.drill
+        ? { grade: this.drill.grade, ms: this.drill.streak.ms, best: this.drill.best.ms, tries: this.drill.slips.length + 1, passed: (this.drill.passed - first) / Math.max(1, last - first) }
+        : null,
       possible: this.opts.showPossible && !this.failed ? { grade: possibleGrade(this.score), score: possibleScore(this.score), lost: this.held, heldTo: this.judgedTo ?? 0, best: this.heldBest, end: this.lastNoteEndMs } : null,
     });
     this.stage.render(dt);

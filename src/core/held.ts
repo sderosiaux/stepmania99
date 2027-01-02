@@ -43,6 +43,9 @@ export function heldClock(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** For holds that are often a few seconds: "5.1 s", then "1:12" */
+export const shortClock = (ms: number): string => (ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : heldClock(ms));
+
 /** "until 0:41", or "to the end" for a grade that was never lost */
 export const heldUntil = (ms: number): string => (ms === Infinity ? 'to the end' : `until ${heldClock(ms)}`);
 

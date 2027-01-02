@@ -28,7 +28,7 @@ The [music generator and scores](music/README.md) include both arrangements of *
 
 Point it at a StepMania or OutFox `Songs` folder and every pack shows up: 945 songs in 18 packs here. The desktop app rescans the folder in about 120 ms once it has a cache. `.sm` and `.ssc` files are read with the game's own parser, so a song in the list is a song you can play.
 
-On the density graph, red and blue ticks mark where your last run broke (misses, N.G. freezes, boos, goods). Drag across the graph to pick a section, press `S`, and it loops that stretch until you have it. The groove radar and the stats beside it tell you what kind of chart you're about to face before the music starts.
+On the density graph, red and blue ticks mark where your last run broke (misses, N.G. freezes, boos, goods). Drag across the graph to pick a section, and `S` opens it in Practice. The groove radar and the stats beside it tell you what kind of chart you're about to face before the music starts.
 
 ## Judged on the key press, not the frame
 
@@ -54,6 +54,12 @@ The line of light on the rail is the music. It leaves waves behind it, over the 
 
 The grade is the least interesting part. You get the timing spread, your early/late tendency per arrow direction, your accuracy on singles, jumps, 4ths, 8ths and 16ths, and a run map showing where the life bar dipped. If your hits lean one way consistently, the screen offers to fix your offset.
 
+## Practice
+
+`S` asks how precise you want to be, on the whole song or on the section you dragged across the graph. Loop plays it over and over, whatever you hit. Perfect and Marvelous hold you to that judgment, the way to AAA and AAAA: the first arrow below it stops everything and tells you by how many milliseconds you missed it. The chart runs back to the last checkpoint, with the combo you had there, and you play the passage again, as many times as it takes. Hold one at the first try and the next checkpoint is twice as far; get stuck and it comes closer.
+
+At the end you see your longest hold, how often an arrow gets away and the 8 bars where most of them do. `Enter` drills those.
+
 ## Battle royale
 
 Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs show up on your field flashing red and white. Last one standing wins; if several make it to the end, the highest score does. Rooms are joined by code or by link.
@@ -70,7 +76,7 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 |---|---|
 | Playing | Arrows or `S` `D` `K` `L`. USB dance pads and gamepads work too. |
 | In a song | `Esc` pause, then `Enter` resume after a 3-2-1 or `R` restart from the top · `V` effects on/off |
-| Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level, most played (the songs played, once there is one) or favorites (`Shift+G` from pack) · `F` mark a favorite · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice |
+| Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level, most played (the songs played, once there is one) or favorites (`Shift+G` from pack) · `F` mark a favorite · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice (loop, Perfect or Marvelous) |
 | Options | `O` options panel · `-` `=` speed · `,` `.` rate · `[` `]` offset · `C` calibrate · `P` view · `T` assist clap · `N` no hands · `X` no mines · `R` receptors · `H` hit ms · `B` dance pad setup |
 | Elsewhere | `F` on the results screen marks the song a favorite · `J` jukebox · `M` multiplayer · `L` copy a link to this chart · hold `Tab` to fast-forward the menus |
 

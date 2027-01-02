@@ -3,6 +3,7 @@ import { JUDGMENT_GRADES, TIMING_WINDOWS } from '../types';
 import { JUDGMENT_LABEL, THEME } from './theme';
 import { escapeHtml, fitCanvas } from '../ui/dom';
 import { HELD_GRADES, heldClock, heldUntil, outlasts } from '../core/held';
+import { DRILL_JUDGMENT, type DrillGrade, type Slip } from '../core/drill';
 import { assetUrl } from '../core/loader';
 
 // ============================================================================
@@ -43,9 +44,16 @@ export interface HudFrame {
    * last arrow judged, so how far `grade` has been held; `best`: how far it ever was; `end`: the last arrow of the chart
    */
   possible?: { grade: LetterGrade; score: number; lost: Held; heldTo: number; best: Held; end: number } | null;
+  /**
+   * Hold drill, in place of the score: how long the grade has been held, real ms, and the longest ever (0: none yet).
+   * `passed`: the last checkpoint, 0..1 on the song meter
+   */
+  drill?: { grade: DrillGrade; ms: number; best: number; tries: number; passed: number } | null;
 }
 
 const ERROR_TICKS = 40;
+/** A slip's number stays this long: over the stop and the way back, and off the lanes before the first arrow */
+const SLIP_MS = 1300;
 const ERROR_BANDS: readonly [number, string][] = [
   [TIMING_WINDOWS.good, THEME.judgment.good],
   [TIMING_WINDOWS.great, THEME.judgment.great],
@@ -77,7 +85,7 @@ export class Hud {
     this.root.innerHTML = `
       <div class="hud-top">
         <div class="hud-life"><div class="hud-life-ghost"></div><div class="hud-life-fill"></div><div class="hud-life-glint"></div><span class="hud-life-label">LIFE</span></div>
-        <div class="hud-meter"><div class="hud-meter-fill"></div><span class="hud-time"></span></div>
+        <div class="hud-meter"><div class="hud-meter-fill"></div><i class="hud-meter-mark"></i><span class="hud-time"></span></div>
       </div>
       <aside class="hud-left">
         <div class="hud-song">
@@ -137,12 +145,14 @@ export class Hud {
       combo: q('.hud-combo'),
       comboNum: q('.hud-combo-num'),
       progressFill: q('.hud-meter-fill'),
+      meterMark: q('.hud-meter-mark'),
       time: q('.hud-time'),
       message: q('.hud-banner-msg'),
       badge: q('.hud-badge'),
       keys: q('.hud-keys'),
       pace: q('.hud-pace'),
       possible: q('.hud-possible'),
+      possibleLabel: q('.hud-possible-label'),
       possibleGrade: q('.hud-possible-grade b'),
       possibleScore: q('.hud-possible-grade span'),
       held: q('.hud-held'),
@@ -292,14 +302,55 @@ export class Hud {
       this.el.pace!.dataset.side = d >= 0 ? 'ahead' : 'behind';
     });
 
-    this.updatePossible(f.possible ?? null);
+    this.set('possible-on', f.drill ? 2 : f.possible ? 1 : 0, (on) => {
+      this.el.possible!.classList.toggle('hidden', on === 0);
+      this.root.classList.toggle('drill', on === 2);
+      this.el.possibleLabel!.textContent = f.drill ? `HOLD ${JUDGMENT_LABEL[DRILL_JUDGMENT[f.drill.grade].keeps]}` : 'STILL POSSIBLE';
+    });
+    if (f.drill) this.updateDrill(f.drill);
+    else if (f.possible) this.updatePossible(f.possible);
     this.drawErrorBar(performance.now());
   }
 
+  private updateDrill(d: NonNullable<HudFrame['drill']>): void {
+    this.set('drill-grade', d.grade, () => {
+      this.el.possibleGrade!.textContent = this.el.possibleGrade!.dataset.grade = this.el.held!.dataset.grade = d.grade;
+      this.el.heldLost!.innerHTML = '';
+    });
+    this.set('drill-passed', d.passed, () => (this.el.meterMark!.style.left = `${Math.max(0, d.passed) * 100}%`));
+    this.set('drill-tries', d.tries, () => (this.el.possibleScore!.textContent = `try ${d.tries}`));
+    // Under a second there is no clock to show, nor much to beat
+    const first = d.best < 1000;
+    const beaten = !first && d.ms > d.best;
+    this.set('drill-held', `${heldClock(d.ms)}|${heldClock(d.best)}|${beaten ? 1 : 0}`, () => {
+      this.el.held!.dataset.state = beaten ? 'beaten' : first ? 'first' : 'chasing';
+      this.el.heldText!.textContent = `held ${heldClock(d.ms)}${beaten ? ' · NEW BEST' : first ? '' : ` · best ${heldClock(d.best)}`}`;
+    });
+    const share = first ? 0 : Math.min(1, d.ms / d.best);
+    this.set('drill-bar', Math.round(share * 200), () => (this.el.heldBar!.style.transform = `scaleX(${share})`));
+  }
+
+  /** Hold drill: by how much the arrow that cost the grade was off. Gone before the next one is due */
+  slip(s: Slip): void {
+    const [what, side] =
+      s.offset === null
+        ? [{ tap: '', miss: 'MISSED', freeze: 'LET GO', mine: 'MINE' }[s.kind], 'off']
+        : [s.offset < 0 ? 'EARLY' : 'LATE', s.offset < 0 ? 'fast' : 'slow'];
+    const el = document.createElement('div');
+    el.className = 'hud-slip';
+    el.dataset.side = side;
+    el.innerHTML = s.offset === null ? `<b>${what}</b>` : `<b>${Math.round(Math.abs(s.offset))} ms</b><span>${what}</span>`;
+    this.el.message!.appendChild(el);
+    this.root.classList.add('slipped');
+    const done = () => {
+      el.remove();
+      this.root.classList.remove('slipped');
+    };
+    el.animate([{ opacity: 1 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], { duration: SLIP_MS, fill: 'forwards' }).finished.then(done, done);
+  }
+
   /** Nothing here asks to be read in a stream: a grade, how far it has been held, and a bar that fills toward the best of it */
-  private updatePossible(p: NonNullable<HudFrame['possible']> | null): void {
-    this.set('possible-on', p ? 1 : 0, () => this.el.possible!.classList.toggle('hidden', !p));
-    if (!p) return;
+  private updatePossible(p: NonNullable<HudFrame['possible']>): void {
     this.set('possible', p.grade, () => {
       const g = this.el.possibleGrade!;
       g.textContent = g.dataset.grade = this.el.held!.dataset.grade = p.grade;

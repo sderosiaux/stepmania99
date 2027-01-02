@@ -77,6 +77,20 @@ The farthest hold of each grade is kept per chart (`sm99.held.v1`), under the ru
 
 It sits in the right column, off the lanes, and asks for nothing. Passing a best sends the same crest up the skyline as a 100 combo.
 
+## Hold drill: back to the passage that got away
+
+Someone who starts a song over at each slip practices its first ten seconds. The drill goes back to a checkpoint, so the tries go where the arrows get away.
+
+The checkpoints had to follow the player. At one slip every 63 arrows, the best of the player this was made for on a 12, a whole song takes about five minutes and 35 tries, six of them at the hardest place. At one slip every 12 arrows, a fixed passage of 4 bars would take more than fifty. So a passage held at the first try makes the next one twice as long, 8 bars at most, and three slips halve it, down to half a bar. These figures come from playing the rules against real charts with random slips.
+
+Going back gives back what the run had at the checkpoint, combo and judgments included. The first version started each try from zero, and losing a combo of 200 to one slip read as losing the whole run. What adds up now is one clean take of the song, and a slip costs its passage and no more. The time held on the right still starts from zero: it is how long the player really went without a slip.
+
+The checkpoint is a mark on the song meter. It was a gold line across the lanes at first, scrolling with the arrows, and it broke the player's focus each time it went by: only arrows belong there.
+
+It stops dead. A first version kept the music going and looped it on the bar line, and we dropped it before it reached the game: what helps at that moment is to read by how much the press was off. The field stands still at the time of the press, so the arrow is as far from its receptor as the press was from the beat. The music starts again while the field runs back, which leaves 1.7 s between a slip and the next arrow.
+
+Only the longest hold is saved, per chart and grade (`sm99.drill.v1`), at normal speed. Records, play counts and personal levels never see a drill.
+
 ## Simfiles: .sm and .ssc only
 
 The custom `.stp` format was dropped; nothing loaded it. `.ssc` is preferred when a folder has both, because it carries per-chart timing and delays.

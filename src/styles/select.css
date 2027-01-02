@@ -298,3 +298,20 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
   .opt-k { display: none; }
   .opt-l { letter-spacing: .08em; }
 }
+
+/* Practice: loop, or how precise to be (ui/practice-picker.ts) */
+.practice { width: min(780px, 94vw); }
+.practice-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+.practice-mode {
+  display: grid; align-content: start; gap: .5rem; padding: 1.1rem 1.1rem 1.3rem; text-align: left; cursor: pointer; outline: none;
+  font-family: var(--font-ui); color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line-strong); border-radius: 12px;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.practice-mode b { font: 900 1.3rem var(--font-display); }
+.practice-mode span { font: 700 .85rem var(--font-display); color: var(--text-secondary); }
+.practice-mode p { font-size: .92rem; line-height: 1.45; color: var(--text-secondary); }
+.practice-mode em { font-style: normal; font-size: .88rem; color: var(--accent-gold); font-variant-numeric: tabular-nums; }
+.practice-mode:hover { border-color: var(--accent-cyan); }
+.practice-mode:focus { border-color: var(--lemon); background: rgba(255, 210, 63, 0.07); box-shadow: 0 0 0 3px rgba(255, 210, 63, 0.14); }
+@media (max-width: 720px) { .practice-modes { grid-template-columns: 1fr; } }

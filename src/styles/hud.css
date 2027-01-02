@@ -181,6 +181,20 @@
 .hud-msg-fc-great { --face: linear-gradient(#e3ffef, var(--accent-success)); --edge: #086e77; }
 .hud-msg-fc-marvelous { --face: linear-gradient(100deg, #fff, #9ff5ff, #ffd6fb, #fff, #b7fff0); --edge: #a324bb; }
 
+/* Hold drill: the streak takes the place of the score, and a slip that of the judgment and the combo */
+.hud.drill :is(.hud-score-label, .hud-score, .hud-pct, .hud-pace) { display: none; }
+/* The checkpoint a slip goes back to. On the meter: across the lanes it scrolled under the eyes and pulled them off the arrows */
+.hud-meter-mark { display: none; position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; border-radius: 1px; background: var(--accent-gold); }
+.hud.drill .hud-meter-mark { display: block; }
+.hud.drill .hud-possible { margin-top: 0; }
+.hud.drill .hud-possible-grade b { font-size: clamp(2.4rem, 4vw, 3.6rem); }
+.hud.slipped :is(.hud-judgment, .hud-combo) { visibility: hidden; }
+.hud-slip { grid-area: 1 / 1; display: grid; justify-items: center; gap: .1em; font: 900 clamp(1.1rem, 2.2vw, 1.8rem)/1 var(--font-display); letter-spacing: .3em; text-shadow: 0 .05em 0 #090622, 0 0 .5em #090622, 0 0 .5em #090622; }
+.hud-slip b { font-size: 3.6em; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hud-slip[data-side='fast'] { color: var(--accent-cyan); }
+.hud-slip[data-side='slow'] { color: #ff8a3d; }
+.hud-slip[data-side='off'] { color: var(--accent-danger); }
+
 /* Pause */
 .hud-pause { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(3, 2, 10, 0.55); backdrop-filter: blur(6px); pointer-events: auto; animation: fadein 0.15s; }
 .hud-pause-card { text-align: center; padding: 2.4rem 3rem; background: var(--glass-strong); border: 1px solid var(--line-strong); border-radius: 18px; display: grid; gap: 0.8rem; }
