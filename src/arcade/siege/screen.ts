@@ -8,6 +8,8 @@ import { assetUrl, loadSong } from '../../core/loader';
 import type { SongEntry } from '../../core/manifest';
 import { buildTimingData, type TimingData } from '../../core/timing-data';
 import { escapeHtml } from '../../ui/dom';
+import { getSongOffset } from '../../ui/storage';
+import { syncedSongs } from '../../ui/synced-songs';
 import { emptyHistoryHtml, recentHtml } from '../history';
 import { actionsHtml, bigNumberHtml, cardHtml, tagHtml } from '../ui';
 import { SiegeArena, type ArenaTail } from './arena';
@@ -106,6 +108,8 @@ interface Attempt {
   lastEnd: number;
   startMs: number;
   endMs: number;
+  /** This song's sync offset, ms */
+  songOffset: number;
   cues: { at: number; run: () => void }[];
   assistRows: number[];
   assistIdx: number;
@@ -333,8 +337,13 @@ export class SiegeScreen {
     this.draw(now, dt);
   }
 
+  /** The global offset and the song's own, as in any other song */
+  private get offset(): number {
+    return (this.settings?.offsetMs ?? 0) + (this.attempt?.songOffset ?? 0);
+  }
+
   private songNow(perf: number): number {
-    return audio.songTimeAt(perf) - (this.settings?.offsetMs ?? 0);
+    return audio.songTimeAt(perf) - this.offset;
   }
 
   /**
@@ -344,7 +353,7 @@ export class SiegeScreen {
   private feed(inputs: readonly LaneInput[], rawNow: number): void {
     const a = this.attempt!;
     const s = a.session;
-    const offset = this.settings?.offsetMs ?? 0;
+    const { offset } = this;
     const events: (LaneInput | { shock: number })[] = [...inputs, ...a.shocks.splice(0).map((shock) => ({ shock }))];
     const at = (e: LaneInput | { shock: number }) => ('shock' in e ? e.shock : e.timestamp);
     events.sort((x, y) => at(x) - at(y));
@@ -376,7 +385,7 @@ export class SiegeScreen {
     if (!this.settings?.assistTick) return;
     // Horizon from the audio clock itself (see GameController.scheduleAssist)
     const until = audio.scheduledSongTimeMs() + ASSIST_LOOKAHEAD_MS;
-    while (a.assistIdx < a.assistRows.length && a.assistRows[a.assistIdx]! <= until) audio.scheduleAt('assist-clap', a.assistRows[a.assistIdx++]!, 0.8);
+    while (a.assistIdx < a.assistRows.length && a.assistRows[a.assistIdx]! + a.songOffset <= until) audio.scheduleAt('assist-clap', a.assistRows[a.assistIdx++]! + a.songOffset, 0.8);
   }
 
   /** What the session's events look like and sound like */
@@ -582,7 +591,7 @@ export class SiegeScreen {
     for (let lane = 0; lane < 4; lane++) a.session.setHeld(lane, this.lanes.isLaneHeld(lane));
     this.phase = 'play';
     document.body.classList.add('in-game');
-    a.assistIdx = a.assistRows.findIndex((t) => t >= a.pausedAt);
+    a.assistIdx = a.assistRows.findIndex((t) => t + a.songOffset >= a.pausedAt);
     if (a.assistIdx < 0) a.assistIdx = a.assistRows.length;
     audio.play(a.pausedAt, 120);
   }
@@ -652,6 +661,8 @@ export class SiegeScreen {
         }
         if (token !== this.token) return;
       }
+      await syncedSongs.read(song);
+      if (token !== this.token) return;
       this.begin(offer, song, chart, buffer);
       // Focus lost while the song loaded: no blur comes now, so the song starts paused
       if (document.hidden || !document.hasFocus()) this.pause(this.now());
@@ -688,6 +699,7 @@ export class SiegeScreen {
       lastEnd,
       startMs,
       endMs,
+      songOffset: getSongOffset(song.id),
       cues: [
         { at: startMs + 250, run: () => this.message('READY?', 'ready', 1100) },
         { at: goAt, run: () => this.message('GO!', 'go', 800) },

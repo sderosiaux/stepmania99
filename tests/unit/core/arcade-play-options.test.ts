@@ -43,11 +43,14 @@ const song = (chart: Chart): Song => ({ id: 's', title: 'S', artist: 'A', bpm: 1
 describe('GameController section and play options', () => {
   let frameCb: FrameRequestCallback | null;
   let hud: Record<'show' | 'showPause' | 'update' | 'holdResult', ReturnType<typeof vi.fn>>;
+  const drawn = vi.fn();
+  /** How long an arrow is in sight, on a field that is laid out when a song starts */
+  let inSight = 0;
   let game: GameController;
 
   const start = async (notes: Note[], opts: Partial<GameOptions> = {}, settings: Partial<Settings> = {}, track: Partial<Song> = {}) => {
-    const stage = fake<Stage>({ laneScreenSpan: () => [0.3, 0.7], receptorScreenY: () => 0.2, size: { width: 800, height: 600 } });
-    game = new GameController(stage, fake<Hud>(hud), { ...DEFAULT_SETTINGS, ...settings });
+    const stage = fake<Stage>({ laneScreenSpan: () => [0.3, 0.7], receptorScreenY: () => 0.2, size: { width: 800, height: 600 }, setPerspective: (p: string) => (inSight = p === 'flat' ? 567 : 200), inSightMs: () => inSight, playfield: fake({ update: drawn, wayMs: () => 700 }) });
+    game = new GameController(stage, fake<Hud>(hud), { ...DEFAULT_SETTINGS, arrowsAhead: false, ...settings });
     const chart = chartOf(notes);
     await game.start({ ...song(chart), ...track }, chart, { autoplay: false, multiplayer: false, ...opts });
     return game as unknown as { notes: readonly Note[] };
@@ -119,6 +122,32 @@ describe('GameController section and play options', () => {
     expect(audio.play.mock.calls).toEqual([[3000]]);
     frame(6600);
     expect(audio.play.mock.calls).toEqual([[3000], [3000]]);
+  });
+
+  it('hidden practice is the same loop, its arrows gone before they arrive', async () => {
+    await start(notes, { practice: { from: 4000, to: 7000, hidden: true }, rate: 0.5 });
+    expect(hud.show.mock.calls[0]![2]).toBe('HIDDEN · 0.5×');
+    frame(4000);
+    expect(drawn.mock.lastCall![0]).toMatchObject({ visibility: { vanishAt: 100 / 700 } });
+    expect(hud.update.mock.lastCall![0]).toMatchObject({ hidden: { ms: 100, best: 0, beaten: false } });
+    // At half speed, half as much of the song goes by before a change shows
+    expect((game as unknown as { blind: { rate: number } }).blind.rate).toBe(0.5);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    frame(6300);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('hidden practice leaves time to read an arrow on the field this run is played on', async () => {
+    await start(notes, { practice: { from: 4000, to: 7000, hidden: true } }, { perspective: 'tilted' });
+    frame(4000);
+    expect(hud.update.mock.lastCall![0]).toMatchObject({ hidden: { ms: 50, best: 0, beaten: false } });
+  });
+
+  it('a loop shows its arrows to the end', async () => {
+    await start(notes, { practice: { from: 4000, to: 7000 } });
+    frame(4000);
+    expect(drawn.mock.lastCall![0]).not.toHaveProperty('visibility');
+    expect(hud.update.mock.lastCall![0]).toMatchObject({ hidden: null });
   });
 
   it('review waits for both freezes crossing the cut and ignores new notes after it', async () => {

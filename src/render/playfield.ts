@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Note, JudgmentGrade, NoteVisibility, Perspective, ReceptorStyle } from '../types';
 import { RECEPTOR_STYLES } from '../types';
 import type { NoteRuntime } from '../core/judge';
+import { waiting } from './display-delay';
 import { NIGHT, NIGHT_NOTE_BODY, NIGHT_NOTE_DARK, THEME, type Palette } from './theme';
 
 // ============================================================================
@@ -14,8 +15,8 @@ import { NIGHT, NIGHT_NOTE_BODY, NIGHT_NOTE_DARK, THEME, type Palette } from './
 // Free mode (reflex drill): no lanes, no receptors, nothing scrolls; arrows
 // stand anywhere on the plane (updateFree), with the same look and effects.
 //
-// An arcade Run card can hide part of the field (Sudden, Hidden: the frame's
-// `visibility`); without it every note is drawn, as always.
+// An arcade Run card or a hidden practice can hide part of the field (the
+// frame's `visibility`); without it every note is drawn, as always.
 // ============================================================================
 
 export const LANE_SPACING = 1.12;
@@ -370,6 +371,11 @@ interface HoldVisual {
 
 export interface PlayfieldFrame {
   songTime: number;
+  /**
+   * How far ahead of the judge `songTime` is, song ms (render/display-delay.ts). An arrow drawn ahead is on its receptor
+   * before the press that hits it can show: it waits there that long. It is gone on the spot when hit, and only leaves when late
+   */
+  ahead?: number;
   beat: number;
   time: number;
   dt: number;
@@ -679,6 +685,11 @@ export class Playfield {
     }
   }
 
+  /** How long an arrow is on the field before its time, real ms, or on its last `units` */
+  wayMs(cmod: number, units = Infinity): number {
+    return (Math.min(this.maxDistance, units) / (cmod * UNITS_PER_CMOD)) * 1000;
+  }
+
   /** Free mode on: lanes, beams and receptors go; updateFree draws the arrows */
   setFree(on: boolean): void {
     this.lanePanel.visible = !on;
@@ -897,7 +908,10 @@ export class Playfield {
     }
     this.lastSongTime = f.songTime;
     const msPerUnit = (1000 * f.rate) / Math.max(1e-6, speed);
-    const cullBeforeMs = f.songTime - 2.5 * msPerUnit;
+    const ahead = Math.max(0, f.ahead ?? 0);
+    const cullBeforeMs = f.songTime - ahead - 2.5 * msPerUnit;
+    /** Units left to the receptors for what is due at `time`, negative past them */
+    const distance = (time: number) => waiting(time - f.songTime, ahead) / msPerUnit;
     while (this.firstNoteIdx < f.notes.length) {
       const cand = f.notes[this.firstNoteIdx]!;
       if ((cand.endTime ?? cand.time) >= cullBeforeMs) break;
@@ -912,9 +926,9 @@ export class Playfield {
     const mineQuat = this.tmpQ.setFromEuler(this.tmpE.set(f.time * 1.3, f.time * 2.1, 0));
     for (let idx = this.firstNoteIdx; idx < f.notes.length; idx++) {
       const note = f.notes[idx]!;
-      const d = ((note.time - f.songTime) / 1000 / f.rate) * speed;
+      const d = distance(note.time);
       const isLong = note.type === 'hold' || note.type === 'roll';
-      const tailD = isLong ? ((note.endTime! - f.songTime) / 1000 / f.rate) * speed : d;
+      const tailD = isLong ? distance(note.endTime!) : d;
       if (d > this.maxDistance) break;
       if (tailD < -2.5) continue;
       const rt = f.runtime(note);

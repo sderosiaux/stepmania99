@@ -98,6 +98,24 @@ describe('nothing the player times against ever moves', () => {
     expect(shaken).toBeGreaterThan(0.01);
   });
 
+  it.each([['up', 1600, 900], ['down', 1600, 900], ['up', 700, 1200]] as const)('an arrow comes on the screen when hidden practice thinks it does (scroll %s, %i x %i)', (scroll, width, height) => {
+    const canvas = document.createElement('canvas');
+    Object.defineProperties(canvas, { clientWidth: { value: width }, clientHeight: { value: height } });
+    const stage = new Stage(canvas);
+    stage.setPerspective('flat', false, scroll);
+    const { notes } = (stage as unknown as Inner).playfield;
+    /** Is its center on the screen this long before its time? */
+    const inSight = (ms: number) => {
+      stage.playfield.update({ songTime: 1000 - ms, beat: -1, time: 0, dt: 0.01, cmod: 750, rate: 1, notes: [note(0, 1000)], runtime: () => ({ resolved: false }), held: [false, false, false, false], combo: 0 });
+      const m = new THREE.Matrix4();
+      notes.getMatrixAt(0, m);
+      const [, y] = stage.worldToScreen(0, m.elements[13]!);
+      return notes.count === 1 && y >= 0 && y <= 1;
+    };
+    const ms = stage.inSightMs(750);
+    expect([inSight(ms + 3), inSight(ms - 3)]).toEqual([false, true]);
+  });
+
   it('in the arcade’s own field too', () => {
     const { stage, frame } = setup('flat', 'up', true);
     const at = stage.worldToScreen(1, 1);

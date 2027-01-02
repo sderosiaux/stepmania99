@@ -276,6 +276,8 @@ export interface ResultsData {
   handsRemoved: number;
   /** Global hardware offset (real ms) active during this run */
   globalOffsetMs?: number;
+  /** Where the judge was centered during this run (Settings.judgeMs) */
+  judgeMs?: number;
   /** Per-song sync offset (song ms) active during this run */
   songOffsetMs?: number;
   /** Arcade Run: shield charges left at the end, when the chart was played with score rules (core/score.ts) */
@@ -329,9 +331,18 @@ export const EFFECTS = ['full', 'focus', 'night'] as const;
 export type Effects = (typeof EFFECTS)[number];
 export const EFFECTS_LABELS: Record<Effects, string> = { full: 'Full', focus: 'Focus', night: 'Night' };
 
+/** How far from the arrows the judge may be centered, ms */
+export const JUDGE_LIMIT_MS = 100;
+
 export interface Settings {
   /** Global offset in ms: + means you hear the music later than the game assumes */
   offsetMs: number;
+  /** Arrows drawn ahead by the time a frame takes to be seen (render/display-delay.ts), to meet the receptors with the beat */
+  arrowsAhead: boolean;
+  /** What the player's eyes call for on top of it, ms: + means sooner */
+  eyeMs: number;
+  /** Where a press counts as exact, real ms after the arrow (before it: negative). Only the judge moves: not the arrows, not the music */
+  judgeMs: number;
   /** Constant scroll speed, StepMania C-mod units (arrow pixels per second at 480p) */
   cmod: number;
   perspective: Perspective;
@@ -369,6 +380,9 @@ export const CMOD_OPTIONS = Array.from({ length: 37 }, (_, i) => 300 + i * 25);
 
 export const DEFAULT_SETTINGS: Settings = {
   offsetMs: 0,
+  arrowsAhead: true,
+  eyeMs: 0,
+  judgeMs: 0,
   cmod: 500,
   perspective: 'flat',
   scroll: 'up',

@@ -27,9 +27,9 @@ An in-page bot sending key events at computed times got 165/165 Marvelous with a
 
 ## Global hardware offset and per-song chart offset
 
-A global `offsetMs` (real ms) compensates for the audio/input setup and applies to judging and drawing, never to Assist Tick (the music and claps share the same audio output pipe). Because players switch between built-in speakers, wired headphones/DACs and Bluetooth earbuds (AirPods), `AudioOutputTracker` detects the active default audio output (via CoreAudio `SPAudioDataType` in Electron and `MediaDevices` enumeration/`devicechange` events), remembers a separate offset per device in `sm99.device-offsets.v1`, and swaps `offsetMs` + snaps `OutputClock` automatically whenever the output changes. The calibration screen measures it audio-only first — claps on the audio clock, taps on their event timestamps, median after IQR rejection — so display latency never biases the tap test. Once 24 taps land (or via visual check), the claps keep playing while arrows scroll onto receptors using the exact gameplay clock (`songTimeAt - offset`), letting the player confirm sync with their eyes open and nudge ±5 ms before applying.
+A global `offsetMs` (real ms) compensates for the audio/input setup and applies to judging and drawing, never to Assist Tick (the music and claps share the same audio output pipe). Because players switch between built-in speakers, wired headphones/DACs and Bluetooth earbuds (AirPods), `AudioOutputTracker` detects the active default audio output (via CoreAudio `SPAudioDataType` in Electron and `MediaDevices` enumeration/`devicechange` events), remembers a separate offset per device in `sm99.device-offsets.v1`, and swaps `offsetMs` + snaps `OutputClock` automatically whenever the output changes. The calibration screen measures it audio-only first — claps on the audio clock, taps on their event timestamps, median after IQR rejection — so display latency never biases the tap test. The visual check that follows moves the arrows and leaves the offset alone. It used to move both: a player who lined the arrows up with the claps put the delay of the screen into the judge.
 
-Community simfiles also disagree with each other on `#OFFSET` and MP3 padding by tens of milliseconds, so a second per-song offset (`sm99.song-offsets.v1`, song ms) shifts judging, drawing and Assist Tick for that song alone. When 40 or more hits are off by 8 ms or more, the results screen suggests adjusting that song's offset instead of drifting the global hardware offset. During solo play, `T` toggles Assist Tick and `Shift+[` / `Shift+]` nudges the song offset live without automatic drift.
+Community simfiles also disagree with each other on `#OFFSET` and MP3 padding by tens of milliseconds, so a second per-song offset (`sm99.song-offsets.v1`, song ms) shifts judging, drawing and Assist Tick for that song alone. During solo play, `T` toggles Assist Tick and `Shift+[` / `Shift+]` nudges the song offset live without automatic drift.
 
 `U` on song select opens Sync song, which finds that offset on a loop of about 8 seconds, in three steps.
 
@@ -37,9 +37,57 @@ Community simfiles also disagree with each other on `#OFFSET` and MP3 padding by
 - Tap: the player taps the beat they hear, 24 times, through the gameplay input queue. The median of 24 taps spread 15 ms apart is good to about ±4 ms. The screen shows nothing that follows the grid while they tap, not even where each tap landed. The correction is proposed and the player applies it.
 - Check: red quarter notes scroll on the gameplay clock at the new offset and are judged like in a song. It confirms the offset and proposes none.
 
-The tap is blind because a player who sees the grid taps partly to it. If a share `w` of their timing comes from the music and the rest from the arrows, a pass reads `w` times the real error, and a constant personal bias `b` ends up in the offset as `b / w`. With `w` near zero the offset keeps moving. The live Auto-sync did that: it moved the arrows every 16 hits and the player followed them. With nothing to look at, `w` is 1 and one pass is enough. When a pass with arrows disagrees with a centered blind pass at the same offset, the song is in sync and the difference comes from the eyes: that is for the global offset. `w` is a model, it was not measured on a player, and the 20 to 30 ms and ±4 ms figures come from published work on hearing and tapping, not from a measurement made here.
+The tap is blind because a player who sees the grid taps partly to it. If a share `w` of their timing comes from the music and the rest from the arrows, a pass reads `w` times the real error, and a constant personal bias `b` ends up in the offset as `b / w`. With `w` near zero the offset keeps moving. The live Auto-sync did that: it moved the arrows every 16 hits and the player followed them. With nothing to look at, `w` is 1 and one pass is enough. When a pass with arrows disagrees with a centered blind pass at the same offset, the song is in sync and the difference comes from the eyes: that is for the judge, not for the song. `w` was a model until we measured it on one player, at 0.09 ("The judge goes to the player", below). The 20 to 30 ms and ±4 ms figures come from published work on hearing and tapping, not from a measurement made here.
 
 The loop is a whole number of measures long and restarts on the scheduling clock, 30 ms early (the lead `play()` starts with), so the next lap begins where the last one ends. The restart can still be one frame late: taps in the first 600 ms of a lap stay out of the pass.
+
+## In sync with its own audio
+
+Charts are off their music all by themselves. In a library of 877 songs, 606 gave a steady reading, and their sound comes from 36 ms before the arrows to 15 ms after them (10th to 90th percentile). For nearly one in four that is further than the Marvelous window. A player who goes by ear is judged early or late for it, differently on each song, and no global offset can follow.
+
+So the game listens (`core/sync-reading.ts`). It lays the arrows of a chart over one another and looks for the place where the sound jumps. It knows within a millisecond, or it says nothing: 457 songs out of the 877 get the ✓. Three things say it is right. Charts generated along with their music read 0 ± 1 ms. Packs timed for In The Groove read +9, a bias that community knows well. And the eighth notes, left out of the reading, agree with it on 429 songs out of 434.
+
+A song is played with the player's offset if they gave one, else with the measured one, else with what its file calls for. That last rule is for MP3s. StepMania plays the silence an encoder puts before the music, and at a constant bit rate an empty first frame as well. Chrome skips both, and 78 files of that library ran 25 to 51 ms ahead of their charts. We did not put the silence back into the audio: charts written with recent tools do not count it, and nine songs of ours that were in sync would have moved by 51 ms. The sound decides, and the rule serves only when it is too blurred to tell.
+
+A song whose tempo is slightly off drifts, and one offset cannot fix that. It is left as it is, without the mark. This is not the live Auto-sync coming back: that one followed the player, this one reads the file.
+
+## Arrows drawn ahead of the screen
+
+A frame is seen 16 to 43 ms after it is drawn, and the delay changes from one run to the next. Arrows were that late on the music. They are now drawn for the moment they will be seen. The delay is read from the player's own presses (`render/display-delay.ts`), and the visual check in Calibrate adds what their eyes call for.
+
+The answer to a press cannot be drawn ahead. An arrow would cross its receptor and already be past it when the hit takes it away, and a hit must not look like a miss. So it waits on the receptor for those two or three frames. Hit early or on time, it disappears there. Hit late, it has left by what it is late.
+
+Against the delay itself, a `desynchronized` canvas is refused on macOS. Chrome's queue of frames can stay one or two frames longer after a hitch, and starting frames one at a time keeps it short (`electron/main.ts`). All these figures were read in a hidden window. The hit log records what they are in real play.
+
+The arcade games with a field of their own keep drawing it as they did: their histories are compared on the same picture.
+
+## Every hit is kept
+
+The results screen knew every hit of a run, then forgot them. They go to a small database on the machine, with what they were measured against: offsets, audio output, delay of the screen, lead of the arrows (`ui/hit-log.ts`). It is there for what one run cannot tell: how spread a player's hits usually are, and where they usually land.
+
+## The judge goes to the player
+
+A player hits a little early or late, always by about as much. The results screen used to offer to move the song's offset for it. That takes the arrows along with the judge. Whoever goes by the arrows follows them, and lands just as early as before.
+
+We asked one player which it was, in a blind test: 484 arrows, with the music secretly moved by up to 40 ms against them. The hits moved by 9 % of what the music did, give or take 13. With no music at all they landed in the same place, 11 ms before the arrow.
+
+So the screen offers to move the judge and nothing else (`judgeMs`). What the player sees and hears stays as it was, which leaves nothing to follow, and the offer is right whether they go by the music or by the arrows. It comes past 20 ms only. That far off it is a screen, a keyboard or a headset, and no practice undoes it. Closer, it is a habit. On the hits of that test the judge would have turned 76 % of Marvelous into 87, and the player said no: they want to lose the habit, and a judge that follows it would keep it. The center is the median of the last five runs on the same output, three at least. One song that is off does not move it, and it goes back on the arrows once the hits do.
+
+The same test settled Sync song. Moving a click until it fell on the beat, by ear alone, the player was within 3 ms of what the game reads in the file, on average over six songs. Tapping, they were on time on a bare clap and 18 ms late on music, on each of the six (13 to 25). Calibration plays claps, so Sync song counted the hand as an error of the song, in every song. A pass on a ✓ song now measures the hand, and it comes off the others.
+
+Hand and eyes then pull 29 ms apart, so we tried the music 30 and 60 ms sooner against the arrows, 18 passages in all. It made nobody clearly steadier, and the arrows stay on the beat of the file. Asked to use the music as much as the arrows, the player lost 9 points of Marvelous.
+
+## Hidden practice: help that goes away in steps
+
+The player of the blind test felt stuck, and the records agreed: in two months the share of Marvelous had not moved, while big mistakes went down by a third each month. They put it down to watching the arrows instead of feeling the beat, and the test said the same. When an arrow shows the exact moment to press, there is nothing to learn to do without it.
+
+So Hidden takes the arrows away a little at a time (`core/blind.ts`): 50 ms more for 16 arrows in a row at Perfect or better, 50 ms back for three slips within 16, and nothing in between. The first rule came from a model of that player, and the model was too kind. On a whole song they missed one arrow in ten, twice what it expected, and the rule kept them on the first step. This one was chosen by replaying those 2430 arrows. It settles where one arrow in ten gets away, and moves every 4 seconds or so.
+
+An arrow stays in sight for 150 ms at least. That is counted from the edge of the screen: the flat field goes on past it, and counting from its far end left a third of the time promised.
+
+The place where arrows vanish glides to its new value more slowly than they travel, or one already gone would come back to sight. The time without arrows takes the place of the score, as in the hold drill.
+
+Whether it makes anyone steadier with the arrows in sight, we do not know yet. The hit log keeps these runs apart, with how long the arrows were gone, to compare ordinary runs from before and after.
 
 ## Rendering: Three.js stage, DOM HUD
 

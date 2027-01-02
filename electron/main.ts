@@ -34,6 +34,9 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+// Chrome starts a frame before the last one is on its way. After a hitch the queue can stay longer for the rest of the
+// song: from a key to the image, 5 readings out of 18 were at 32 ms or more, against none out of 18 one frame at a time
+app.commandLine.appendSwitch('disable-main-frame-before-activation');
 
 if (BACKGROUND) {
   app.setPath('userData', path.join(app.getPath('temp'), 'stepmania99-background'));

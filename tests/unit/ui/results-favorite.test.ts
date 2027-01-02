@@ -47,7 +47,7 @@ const key = (code: string, init: KeyboardEventInit = {}) => window.dispatchEvent
 
 describe('results', () => {
   let screen: ResultsScreen;
-  const cb = { onContinue: vi.fn(), onRetry: vi.fn(), onApplySongOffset: vi.fn() };
+  const cb = { onContinue: vi.fn(), onRetry: vi.fn(), onApplySongOffset: vi.fn(), onCenterJudge: vi.fn() };
 
   beforeEach(() => {
     localStorage.clear();

@@ -8,9 +8,11 @@ import {
   RECEPTOR_STYLES,
   RECEPTOR_STYLE_LABELS,
   SCROLL_DIRECTION_LABELS,
+  JUDGE_LIMIT_MS,
 } from '../types';
 import { keyLabel } from '../arcade/keys';
 import { activeAudioOutputName } from '../audio/output-device';
+import { arrowLead, displayDelay } from '../render/display-delay';
 import { activeKeyMapping } from '../input/key-mapping';
 
 // ============================================================================
@@ -23,6 +25,8 @@ import { activeKeyMapping } from '../input/key-mapping';
 export type OptionKind =
   | 'speed'
   | 'offset'
+  | 'ahead'
+  | 'judge'
   | 'perspective'
   | 'scroll'
   | 'assist'
@@ -76,6 +80,18 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
     },
     repeats: true,
   },
+  ahead: {
+    label: 'Arrows ahead',
+    keys: [],
+    hint: 'Your screen shows arrows late. They are drawn that much sooner, to land with the music. The delay is measured as you press keys; Calibrate adjusts it to your eyes',
+    value: (s) => (s.arrowsAhead ? `${Math.round(arrowLead(s))} ms${s.eyeMs ? ` (screen ${Math.round(displayDelay.ms)})` : ''}` : s.eyeMs ? `Off (eyes ${s.eyeMs} ms)` : 'Off'),
+  },
+  judge: {
+    label: 'Judge',
+    keys: [],
+    hint: 'Where a press counts as exact, against its arrow. The results screen offers to move it when your hits are far off. Arrows and music do not move',
+    value: (s) => (s.judgeMs ? `${s.judgeMs > 0 ? '+' : ''}${s.judgeMs} ms` : 'On the arrow'),
+  },
   pad: {
     label: 'Dance pad',
     keys: ['B'],
@@ -96,7 +112,7 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
     value: (s) => activeKeyMapping(s.keyMapping).map(keyLabel).join(' '),
     solo: true,
   },
-  calibrate: { label: 'Calibrate', keys: ['C'], hint: 'Tap along to a metronome to measure the offset', value: () => 'Tap test', solo: true },
+  calibrate: { label: 'Calibrate', keys: ['C'], hint: 'Tap along to a metronome to measure the offset, then line the arrows up with the claps', value: () => 'Tap test', solo: true },
   songsync: {
     label: 'Sync song',
     keys: ['U'],
@@ -147,7 +163,7 @@ export const OPTIONS: Record<OptionId, OptionDef> = {
 export const BAR_OPTIONS: OptionKind[] = ['speed', 'rate'];
 
 export const PANEL_GROUPS: { title: string; ids: OptionId[] }[] = [
-  { title: 'Timing', ids: ['offset', 'calibrate', 'songsync', 'assist', 'hitms', 'windows'] },
+  { title: 'Timing', ids: ['offset', 'ahead', 'judge', 'calibrate', 'songsync', 'assist', 'hitms', 'windows'] },
   { title: 'Display', ids: ['perspective', 'scroll', 'receptors', 'effects'] },
   { title: 'Chart', ids: ['nohands', 'nomines'] },
   { title: 'Controller', ids: ['pad', 'debounce', 'keys'] },
@@ -225,6 +241,12 @@ export function stepOption(settings: Settings, kind: OptionKind, dir: number): S
       break;
     case 'offset':
       s.offsetMs = Math.max(-300, Math.min(300, s.offsetMs + dir * 5));
+      break;
+    case 'ahead':
+      s.arrowsAhead = !s.arrowsAhead;
+      break;
+    case 'judge':
+      s.judgeMs = Math.max(-JUDGE_LIMIT_MS, Math.min(JUDGE_LIMIT_MS, s.judgeMs + dir));
       break;
     case 'rate':
       s.rate = step(RATE_OPTIONS, s.rate, RATE_OPTIONS.indexOf(1));

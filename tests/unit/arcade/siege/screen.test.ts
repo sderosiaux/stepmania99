@@ -43,6 +43,7 @@ import { SiegeScreen, type SiegeInput, type SiegeStage } from '../../../../src/a
 import { SiegeArena } from '../../../../src/arcade/siege/arena';
 import { siegeAttempts, type SiegeAttempt } from '../../../../src/arcade/siege/rules';
 import { siege } from '../../../../src/arcade/siege';
+import { setSongOffset } from '../../../../src/ui/storage';
 import type { SongEntry } from '../../../../src/core/manifest';
 import type { LaneInput } from '../../../../src/input';
 import { DEFAULT_SETTINGS, DIRECTIONS, type Chart, type Difficulty, type Note, type NoteType, type Settings, type Song } from '../../../../src/types';
@@ -279,6 +280,23 @@ describe('Siege screen', () => {
     // Ignored: the next note is missed, judged 180 ms after its time
     runTo(perfAt(5000) + 220);
     expect(screen.session!.summary().counts.miss).toBe(1);
+  });
+
+  it('a song plays with its own offset, as everywhere else: presses, enemies and claps follow the sound', async () => {
+    setSongOffset('a', 100);
+    charts.set('a', [note(0, 4000), note(1, 5000)]);
+    library = [entry('a')];
+    open({ offsetMs: 40, assistTick: true });
+    await play();
+    // Heard 100 ms after where the chart has it
+    runTo(perfAt(4100));
+    press(0, perfAt(4100));
+    frame(perfAt(4100) + 5);
+    expect(screen.session!.summary().counts.marvelous).toBe(1);
+    vi.mocked(audio.scheduledSongTimeMs).mockReturnValue(5000);
+    frame(perfAt(4100) + 10);
+    expect(vi.mocked(audio.scheduleAt).mock.calls.map(([, at]) => at)).toEqual([4100, 5100]);
+    localStorage.removeItem('sm99.song-offsets.v1');
   });
 
   it('level-up: the clock stops, three upgrades on ← ↑ →, a press in the first moment does not pick, a 3-2-1 brings the song back where it stopped', async () => {

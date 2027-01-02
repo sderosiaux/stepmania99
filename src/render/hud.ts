@@ -49,6 +49,8 @@ export interface HudFrame {
    * `passed`: the last checkpoint, 0..1 on the song meter
    */
   drill?: { grade: DrillGrade; ms: number; best: number; tries: number; passed: number } | null;
+  /** Hidden practice, in place of the score too: how long before their time arrows vanish, real ms, and the longest ever (0: none yet) */
+  hidden?: { ms: number; best: number; beaten: boolean } | null;
 }
 
 const ERROR_TICKS = 40;
@@ -302,12 +304,14 @@ export class Hud {
       this.el.pace!.dataset.side = d >= 0 ? 'ahead' : 'behind';
     });
 
-    this.set('possible-on', f.drill ? 2 : f.possible ? 1 : 0, (on) => {
+    this.set('possible-on', f.drill ? 2 : f.hidden ? 3 : f.possible ? 1 : 0, (on) => {
       this.el.possible!.classList.toggle('hidden', on === 0);
       this.root.classList.toggle('drill', on === 2);
-      this.el.possibleLabel!.textContent = f.drill ? `HOLD ${JUDGMENT_LABEL[DRILL_JUDGMENT[f.drill.grade].keeps]}` : 'STILL POSSIBLE';
+      this.root.classList.toggle('blind', on === 3);
+      this.el.possibleLabel!.textContent = f.drill ? `HOLD ${JUDGMENT_LABEL[DRILL_JUDGMENT[f.drill.grade].keeps]}` : f.hidden ? 'HIDDEN FOR' : 'STILL POSSIBLE';
     });
     if (f.drill) this.updateDrill(f.drill);
+    else if (f.hidden) this.updateHidden(f.hidden);
     else if (f.possible) this.updatePossible(f.possible);
     this.drawErrorBar(performance.now());
   }
@@ -328,6 +332,23 @@ export class Hud {
     });
     const share = first ? 0 : Math.min(1, d.ms / d.best);
     this.set('drill-bar', Math.round(share * 200), () => (this.el.heldBar!.style.transform = `scaleX(${share})`));
+  }
+
+  private updateHidden(h: NonNullable<HudFrame['hidden']>): void {
+    this.set('hidden-ms', h.ms, () => {
+      const el = this.el.possibleGrade!;
+      el.textContent = `${Math.round(h.ms)} ms`;
+      delete el.dataset.grade;
+      this.el.possibleScore!.textContent = '';
+      this.el.heldLost!.innerHTML = '';
+      el.animate?.([{ opacity: 0.15 }, { opacity: 1 }], { duration: 250, easing: 'ease-out' });
+    });
+    this.set('hidden-best', `${h.best}|${h.beaten ? 1 : 0}`, () => {
+      delete this.el.held!.dataset.grade;
+      // No bar: there is nothing to fill
+      this.el.held!.dataset.state = h.beaten ? 'beaten' : 'first';
+      this.el.heldText!.textContent = h.best ? `${h.beaten ? 'NEW BEST' : 'best'} ${Math.round(h.best)} ms` : '';
+    });
   }
 
   /** Hold drill: by how much the arrow that cost the grade was off. Gone before the next one is due */

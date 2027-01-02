@@ -14,7 +14,7 @@ import './styles/select.css';
 import './styles/results.css';
 import type { Difficulty, GameScreen, ResultsData, Settings } from './types';
 import { audio } from './audio';
-import { AudioOutputTracker, setActiveAudioOutputName, type AudioOutputDevice } from './audio/output-device';
+import { activeAudioOutputName, AudioOutputTracker, setActiveAudioOutputName, type AudioOutputDevice } from './audio/output-device';
 import { GameController, type GameOptions } from './core/game';
 import { loadManifest, loadSong } from './core/loader';
 import { closestChart, type SongEntry } from './core/manifest';
@@ -22,6 +22,7 @@ import { Jukebox, jukeboxAction } from './core/jukebox';
 import type { DrillGrade } from './core/drill';
 import { readReview, reviewKey, type Review } from './core/review';
 import { Stage } from './render/stage';
+import { displayDelay } from './render/display-delay';
 import { Hud } from './render/hud';
 import { applyThemeVars, NIGHT, THEME } from './render/theme';
 import { SongSelectScreen, type PracticeRange } from './ui/song-select';
@@ -44,11 +45,15 @@ import {
   getDrill,
   getForgotten,
   getHeld,
+  getHidden,
+  getPlays,
   getSongOffset,
   keepHeld,
   loadSettings,
+  offsetFrom,
   recordPlay,
   saveDrill,
+  saveHidden,
   saveLastRunErrors,
   saveSettings,
   setDeviceOffset,
@@ -58,6 +63,8 @@ import {
   toggleFavorite,
 } from './ui/storage';
 import { myLevels } from './ui/my-levels';
+import { syncedSongs } from './ui/synced-songs';
+import { keepRun, type HitRun } from './ui/hit-log';
 import { stepOption } from './ui/options';
 import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from './multiplayer';
 
@@ -134,6 +141,7 @@ class App {
       onRetry: () => this.retry(),
       onSlam: (weight, color) => this.stage.background.slam(weight, color),
       onApplySongOffset: (songId, offsetMs) => setSongOffset(songId, offsetMs),
+      onCenterJudge: (judgeMs) => this.updateSettings({ ...this.settings, judgeMs }),
     });
     this.drillResults = new DrillResultsScreen(this.ui, {
       onBack: () => this.showSelect(),
@@ -143,8 +151,8 @@ class App {
       },
     });
     this.calibration = new CalibrationScreen(this.ui, {
-      onDone: (offset) => {
-        if (offset !== null) this.updateSettings({ ...this.settings, offsetMs: offset }, true);
+      onDone: (result) => {
+        if (result) this.updateSettings({ ...this.settings, ...result }, true);
         this.showSelect();
       },
     });
@@ -206,6 +214,12 @@ class App {
       this.songs = await loadManifest();
       // Personal levels come in behind the menus: the wheel does not wait for them
       void myLevels.load(this.songs).catch((e) => console.warn('Personal levels unavailable', e));
+      // On the web each song is a download: there, only those picked are read
+      if (location.protocol === 'app:') {
+        const plays = getPlays();
+        const playedFirst = [...this.songs].sort((a, b) => Number(b.id in plays) - Number(a.id in plays));
+        void syncedSongs.readLibrary(playedFirst, () => this.screen === 'song-select');
+      }
     } catch (e) {
       console.error(e);
     }
@@ -340,7 +354,7 @@ class App {
     this.select.hide();
     audio.stopMenuMusic(300);
     void this.audioOutputs.refresh().then(() => {
-      if (this.screen === 'calibration') void this.calibration.show(this.settings.offsetMs, this.settings.cmod, this.settings.keyMapping);
+      if (this.screen === 'calibration') void this.calibration.show(this.settings, this.settings.cmod, this.settings.keyMapping);
     });
   }
 
@@ -349,7 +363,7 @@ class App {
     this.syncSongId = entry.id;
     this.select.hide();
     audio.stopMenuMusic(300);
-    void this.songSync.show(entry, difficulty, getSongOffset(entry.id), this.settings.offsetMs, this.settings.cmod, this.settings.keyMapping);
+    void this.songSync.show(entry, difficulty, this.settings);
   }
 
   private showPadSetup(): void {
@@ -386,6 +400,7 @@ class App {
     this.last = practice ? { entry, difficulty, autoplay, practice } : { entry, difficulty, autoplay, drill };
     document.body.classList.add('in-game');
     const review = this.review;
+    const mode: HitRun['mode'] = multiplayer ? 'battle' : drill ? 'drill' : practice?.hidden ? 'hidden' : practice ? 'practice' : 'song';
     this.hud.setKeys(review ? reviewKeys(review) : this.jukebox ? JUKEBOX_KEYS : null);
     const game = new GameController(this.stage, this.hud, this.settings);
     this.game = game;
@@ -399,12 +414,31 @@ class App {
       if (review && !matching) throw new Error('Review chart unavailable.');
       const chart = matching ?? song.charts[0]!;
       const best = getBest(song.id, chart.difficulty);
+      await syncedSongs.read(song);
+      if (this.game !== game) return;
       await game.start(song, chart, {
         autoplay,
         multiplayer,
         jukebox: this.jukebox !== null,
         songOffsetMs: getSongOffset(song.id),
+        ownOffset: offsetFrom(song.id) === 'player',
+        keepHits: (hits, leadMs, hiddenMs) =>
+          void keepRun(hits, {
+            songId: song.id,
+            difficulty: chart.difficulty,
+            mode,
+            rate: multiplayer ? 1 : this.settings.rate,
+            offsetMs: this.settings.offsetMs,
+            songOffsetMs: getSongOffset(song.id),
+            judgeMs: this.settings.judgeMs,
+            output: activeAudioOutputName(),
+            screenMs: displayDelay.ms,
+            leadMs,
+            hiddenMs,
+          }),
         ...(practice ? { practice } : {}),
+        // At another rate it is another exercise
+        ...(practice?.hidden && this.settings.rate === 1 ? { hiddenBook: { best: () => getHidden(song.id, chart.difficulty), keep: (ms: number) => saveHidden(song.id, chart.difficulty, ms) } } : {}),
         ...(review ? { badge: reviewBadge(review) } : {}),
         paceCurve: best?.lossCurve ?? null,
         paceTarget: best ? { label: 'PB', percentage: best.percentage } : { label: 'AA', percentage: 93 },

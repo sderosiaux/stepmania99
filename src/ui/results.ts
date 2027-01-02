@@ -1,6 +1,8 @@
 import type { ResultsData, JudgmentGrade, LetterGrade } from '../types';
-import { DIRECTIONS, TIMING_WINDOWS } from '../types';
+import { DIRECTIONS, JUDGE_LIMIT_MS, TIMING_WINDOWS } from '../types';
+import { median } from '../arcade/history';
 import { audio, type SfxId } from '../audio';
+import { activeAudioOutputName } from '../audio/output-device';
 import { GRADE_COLOR, JUDGMENT_LABEL, THEME } from '../render/theme';
 import { escapeHtml, fitCanvas } from './dom';
 import { burst } from './burst';
@@ -8,12 +10,17 @@ import { breakdown, coach } from './precision';
 import { drawHeld } from './held-marks';
 import { heldClock, heldStory, heldUntil } from '../core/held';
 import { chartStats } from './chart-stats';
-import { getFavorites, getSongOffset, SONG_OFFSET_LIMIT_MS, toggleFavorite } from './storage';
+import { lastRuns } from './hit-log';
+import { getFavorites, getSongOffset, offsetFrom, toggleFavorite } from './storage';
 
 // ============================================================================
 // Results: staged reveal (judgments → score → grade slam → badges), then the
-// timing breakdown that tells the player what to fix — including an offset
-// suggestion when their hits are consistently early or late.
+// timing breakdown that tells the player what to fix.
+//
+// A few ms early or late run after run is a habit, and habits are worked on: the
+// screen says it and leaves it there. Far more is a screen, a keyboard or a
+// headset, and it offers to center the judge, then to bring it back once that is
+// gone. Nothing the player sees or hears moves, so they have nothing to follow.
 // ============================================================================
 
 /**
@@ -31,8 +38,10 @@ export interface ResultsCallbacks {
   onRetry: () => void;
   /** The grade lands, 0..1, in its color: the skyline behind takes it too */
   onSlam?: (weight: number, color: string) => void;
-  /** Save a new per-song sync offset (song ms) without changing the global hardware offset */
-  onApplySongOffset: (songId: string, offsetMs: number) => void;
+  /** Save a new per-song sync offset (song ms) without changing the global one. Null: back to the one its audio calls for */
+  onApplySongOffset: (songId: string, offsetMs: number | null) => void;
+  /** Center the judge on where the player hits (Settings.judgeMs) */
+  onCenterJudge: (judgeMs: number) => void;
 }
 
 const GRADE_VO: Record<LetterGrade, SfxId | null> = {
@@ -49,17 +58,39 @@ const GRADE_VO: Record<LetterGrade, SfxId | null> = {
 /** How hard each grade lands on the screen, 0..1: the shock, its sparks, its sound and the city behind it */
 const WEIGHT: Record<LetterGrade, number> = { AAAA: 1, AAA: 0.88, AA: 0.72, A: 0.56, B: 0.42, C: 0.3, D: 0.22, E: 0.45 };
 
-/** Minimum hits before an offset suggestion is trustworthy */
-const MIN_SAMPLES_FOR_SUGGESTION = 40;
-const SUGGESTION_THRESHOLD_MS = 8;
-
-export function offsetStats(offsets: number[]): { mean: number; sd: number; median: number } {
-  if (offsets.length === 0) return { mean: 0, sd: 0, median: 0 };
+export function offsetStats(offsets: number[]): { mean: number; sd: number } {
+  if (offsets.length === 0) return { mean: 0, sd: 0 };
   const mean = offsets.reduce((a, b) => a + b, 0) / offsets.length;
-  const sd = Math.sqrt(offsets.reduce((a, b) => a + (b - mean) ** 2, 0) / offsets.length);
-  const sorted = [...offsets].sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)]!;
-  return { mean, sd, median };
+  return { mean, sd: Math.sqrt(offsets.reduce((a, b) => a + (b - mean) ** 2, 0) / offsets.length) };
+}
+
+/** Fewer arrows than this say little of a player */
+const MIN_ARROWS = 100;
+/** Runs the usual spread rests on, and how many it takes to speak of one */
+const USUAL_RUNS = 20;
+const MIN_USUAL_RUNS = 5;
+/** Runs the center of the judge rests on, and how many it takes: a player gets used to a screen, and one song may be off */
+const CENTER_RUNS = 5;
+const MIN_CENTER_RUNS = 3;
+/** Closer to the arrows than this it is the player's own habit. A judge that followed it would keep it for good */
+const HABIT_MS = 20;
+
+/** The arrows that were hit: a missed one says nothing of where the player lands */
+const landed = (offsets: Iterable<number>): number[] => [...offsets].filter(Number.isFinite);
+
+/** The player's spread in the middle one of their last whole songs, ms. Null when there are too few */
+async function usualSpread(): Promise<number | null> {
+  const runs = await lastRuns(USUAL_RUNS, (r) => r.mode === 'song' && r.rate === 1 && landed(r.offsets).length >= MIN_ARROWS);
+  if (runs.length < MIN_USUAL_RUNS) return null;
+  return median(runs.map((r) => offsetStats(landed(r.offsets)).sd));
+}
+
+/** Where the player hits against the arrows on this output, ms: the middle one of the last runs, this one included. Null when there are too few */
+async function usualCenter(): Promise<number | null> {
+  const output = activeAudioOutputName();
+  const runs = await lastRuns(CENTER_RUNS, (r) => r.judgeMs !== undefined && r.mode !== 'hidden' && r.output === output && landed(r.offsets).length >= MIN_ARROWS);
+  if (runs.length < MIN_CENTER_RUNS) return null;
+  return Math.round(median(runs.map((r) => r.judgeMs + median(landed(r.offsets))!))!);
 }
 
 const fmtOffset = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
@@ -79,9 +110,9 @@ export class ResultsScreen {
   private readonly root: HTMLElement;
   private timers: number[] = [];
   private visible = false;
-  /** Suggested song-ms shift from the run's median hit offset */
-  private suggestion = 0;
-  private suggestionReal = 0;
+  /** Where the last runs put the center of the judge, when it is not there already */
+  private center: number | null = null;
+  private judgeMs = 0;
   private songId = '';
   private songOffset = 0;
   private globalOffset: number | undefined = undefined;
@@ -101,12 +132,9 @@ export class ResultsScreen {
     this.songId = r.song.id;
     this.songOffset = r.songOffsetMs ?? getSongOffset(r.song.id);
     this.globalOffset = r.globalOffsetMs;
+    this.judgeMs = r.judgeMs ?? 0;
+    this.center = null;
     const stats = offsetStats(r.offsets);
-    const hasSuggestion = !r.autoplay && r.offsets.length >= MIN_SAMPLES_FOR_SUGGESTION && Math.abs(stats.median) >= SUGGESTION_THRESHOLD_MS;
-    const deltaSong = hasSuggestion ? Math.round(stats.median * r.rate) : 0;
-    const targetSong = Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, this.songOffset + deltaSong));
-    this.suggestion = deltaSong !== 0 && targetSong !== this.songOffset ? targetSong - this.songOffset : 0;
-    this.suggestionReal = hasSuggestion ? Math.round(stats.median) : 0;
     const grades: JudgmentGrade[] = ['marvelous', 'perfect', 'great', 'good', 'boo', 'miss'];
     const fcLabel = r.isFullCombo
       ? r.judgmentCounts.great > 0
@@ -152,7 +180,7 @@ export class ResultsScreen {
           <div class="res-timing-head">
             <h3>Timing</h3>
             <span>mean <b>${stats.mean >= 0 ? '+' : ''}${stats.mean.toFixed(1)} ms</b></span>
-            <span>σ <b>${stats.sd.toFixed(1)} ms</b></span>
+            <span>σ <b>${stats.sd.toFixed(1)} ms</b><span class="res-usual"></span></span>
             <span class="res-offset-meta"></span>
             <span class="res-early-late">${stats.mean < -2 ? 'You tend to hit <b>early</b>' : stats.mean > 2 ? 'You tend to hit <b>late</b>' : 'Centered'}</span>
           </div>
@@ -176,9 +204,7 @@ export class ResultsScreen {
             <ul class="res-coach">${coach(r.hits).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>
           </div>
           </div>
-          ${this.suggestion
-            ? `<div class="res-suggest">Your hits sit <b>${Math.abs(this.suggestionReal)} ms ${this.suggestionReal > 0 ? 'late' : 'early'}</b> <button class="btn" data-act="offset"><kbd>O</kbd> Set this song’s offset to ${fmtOffset(this.songOffset + this.suggestion)} (${this.suggestion > 0 ? '+' : ''}${this.suggestion} ms)</button>${this.globalOffset !== undefined ? `<span class="res-suggest-note">global stays ${fmtOffset(this.globalOffset)}</span>` : ''}</div>`
-            : ''}
+          <div class="res-suggest hidden"></div>
           <div class="res-map-head"><span>Run map</span>${r.held ? `<div class="res-held" title="AAAA is only Marvelous, AAA is Perfect or better. Each one lasts until the first arrow that costs it">${heldChips(r.held)}</div>` : ''}<i style="--c:var(--judge-miss)">miss / N.G.</i><i style="--c:var(--judge-boo)">boo</i><i style="--c:var(--judge-good)">good</i><i style="--c:var(--accent-success)">life</i></div>
           <canvas class="res-life"></canvas>
         </section>
@@ -193,12 +219,17 @@ export class ResultsScreen {
 
     this.root.querySelector('[data-act="continue"]')!.addEventListener('click', () => this.leave('continue'));
     this.root.querySelector('[data-act="retry"]')?.addEventListener('click', () => this.leave('retry'));
-    this.root.querySelector('[data-act="offset"]')?.addEventListener('click', () => this.applyOffset());
     this.root.querySelector('[data-act="fav"]')!.addEventListener('click', () => this.markFavorite());
     this.renderOffsetMeta();
     this.renderFavorite();
     window.addEventListener('keydown', this.onKey);
 
+    if (!r.autoplay) {
+      void usualSpread().then((ms) => {
+        if (ms !== null) this.root.querySelector('.res-usual')!.textContent = ` usually ${ms.toFixed(1)}`;
+      });
+      void usualCenter().then((ms) => ms !== null && this.offerCenter(ms));
+    }
     this.drawHistogram(r.offsets);
     this.drawLife(r);
     this.stage(r, newRecord);
@@ -216,45 +247,58 @@ export class ResultsScreen {
     if (!this.visible || e.repeat) return;
     if (e.code === 'Enter' || e.code === 'Escape') this.leave('continue');
     else if (e.code === 'KeyR' && this.root.querySelector('[data-act="retry"]')) this.leave('retry');
-    else if (e.code === 'KeyO') this.applyOffset();
+    else if (e.code === 'KeyO') this.centerJudge();
     else if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey) this.markFavorite();
     else return;
     e.preventDefault();
   };
 
-  private applyOffset(): void {
-    if (!this.suggestion) return;
-    const next = Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, this.songOffset + this.suggestion));
-    this.songOffset = next;
-    this.cb.onApplySongOffset(this.songId, next);
-    const s = this.root.querySelector('.res-suggest');
-    const globalNote = this.globalOffset !== undefined ? ` (global stays ${fmtOffset(this.globalOffset)})` : '';
-    if (s) s.innerHTML = `Song offset set to <b>${fmtOffset(next)}</b>${globalNote}. Retry to feel the difference.`;
+  /** `ms`: where the player lately hits, from the arrows */
+  private offerCenter(ms: number): void {
+    const to = Math.abs(ms) < HABIT_MS ? 0 : Math.max(-JUDGE_LIMIT_MS, Math.min(JUDGE_LIMIT_MS, ms));
+    const off = ms - this.judgeMs;
+    if (!this.visible || Math.abs(to - this.judgeMs) < HABIT_MS) return;
+    this.center = to;
+    this.tell(`Lately you hit <b>${Math.abs(off)} ms ${off > 0 ? 'late' : 'early'}</b> <button class="btn" data-act="center"><kbd>O</kbd> ${to ? 'Center the judge there' : 'Put the judge back on the arrows'}</button><span class="res-suggest-note">arrows and music stay where they are</span>`);
+    this.root.querySelector('[data-act="center"]')!.addEventListener('click', () => this.centerJudge());
+  }
+
+  private centerJudge(): void {
+    if (this.center === null) return;
+    this.judgeMs = this.center;
+    this.center = null;
+    this.cb.onCenterJudge(this.judgeMs);
+    this.tell(`Judge centered ${this.judgeMs ? `at <b>${fmtOffset(this.judgeMs)}</b>` : 'on the arrows'}. Retry to feel the difference.`);
     this.renderOffsetMeta();
     audio.play1('ui-select');
-    this.suggestion = 0;
   }
 
   private resetSongOffset(): void {
-    if (this.songOffset === 0) return;
-    this.songOffset = 0;
-    this.suggestion = 0;
-    this.cb.onApplySongOffset(this.songId, 0);
-    const s = this.root.querySelector('.res-suggest');
-    if (s) s.innerHTML = 'Song offset reset to <b>0 ms</b>. Retry to test.';
+    this.cb.onApplySongOffset(this.songId, null);
+    this.songOffset = getSongOffset(this.songId);
+    this.tell(`Song offset back to <b>${fmtOffset(this.songOffset)}</b>. Retry to test.`);
     this.renderOffsetMeta();
     audio.play1('ui-back', { gain: 0.6 });
+  }
+
+  private tell(html: string): void {
+    const s = this.root.querySelector('.res-suggest')!;
+    s.innerHTML = html;
+    s.classList.remove('hidden');
   }
 
   private renderOffsetMeta(): void {
     const el = this.root.querySelector('.res-offset-meta') as HTMLElement | null;
     if (!el) return;
-    if (this.songOffset !== 0) {
+    const from = offsetFrom(this.songId);
+    const judge = this.judgeMs ? ` · judge <b>${fmtOffset(this.judgeMs)}</b>` : '';
+    if (from || this.songOffset !== 0) {
       const globalPart = this.globalOffset !== undefined ? `global <b>${fmtOffset(this.globalOffset)}</b> · ` : '';
-      el.innerHTML = `${globalPart}song <b class="res-song-off">${fmtOffset(this.songOffset)}</b> <button class="chip" data-act="reset-song-offset" title="Reset this song’s offset to 0 ms">Reset</button>`;
-      el.querySelector('[data-act="reset-song-offset"]')!.addEventListener('click', () => this.resetSongOffset());
+      const mark = from === 'heard' ? ' ✓ synced' : from === 'player' ? ' <button class="chip" data-act="reset-song-offset" title="Back to the offset its audio calls for">Reset</button>' : '';
+      el.innerHTML = `${globalPart}song <b class="res-song-off">${fmtOffset(this.songOffset)}</b>${mark}${judge}`;
+      el.querySelector('[data-act="reset-song-offset"]')?.addEventListener('click', () => this.resetSongOffset());
     } else if (this.globalOffset !== undefined) {
-      el.innerHTML = `offset <b>${fmtOffset(this.globalOffset)}</b>`;
+      el.innerHTML = `offset <b>${fmtOffset(this.globalOffset)}</b>${judge}`;
     } else {
       el.innerHTML = '';
     }

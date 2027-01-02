@@ -4,20 +4,28 @@ import { JUDGMENT_LABEL } from '../render/theme';
 
 // ============================================================================
 // Practice: one key, then how precise to be. Loop plays the section over and
-// over, whatever is hit. Perfect and Marvelous are hold drills (core/drill.ts):
-// the first arrow outside the window stops the song and takes it back.
+// over, whatever is hit. Hidden does too, and its arrows vanish, sooner and
+// sooner as long as the player does without them (core/blind.ts). Perfect and
+// Marvelous are hold drills (core/drill.ts): the first arrow outside the window
+// stops the song and takes it back.
 // It opens on the last choice, and owns the keyboard while open.
 // ============================================================================
 
 const word = (j: keyof typeof JUDGMENT_LABEL): string => JUDGMENT_LABEL[j][0]! + JUDGMENT_LABEL[j].slice(1).toLowerCase();
 
-/** `where`: the section, or the whole song; `best`: the longest hold so far, as text. Resolves to null when closed */
-export function pickPractice(ctx: { last: PracticeMode; where: string; best: (grade: DrillGrade) => string | null }): Promise<PracticeMode | null> {
+/**
+ * `where`: the section, or the whole song; `held`: the longest hold so far, as text; `hiddenMs`: the longest without
+ * the arrows, 0 when never. Resolves to null when closed
+ */
+export function pickPractice(ctx: { last: PracticeMode; where: string; held: (grade: DrillGrade) => string | null; hiddenMs: number }): Promise<PracticeMode | null> {
   return new Promise((resolve) => {
     const card = (mode: PracticeMode): string => {
       if (mode === 'loop') return '<b>Loop</b><span>No stop</span><p>Plays it over and over, whatever you hit.</p>';
+      if (mode === 'hidden') {
+        return `<b>Hidden</b><span>No stop</span><p>Arrows vanish sooner and sooner while you stay Perfect. Lose the beat and they come back a little.</p>${ctx.hiddenMs ? `<em>Best ${Math.round(ctx.hiddenMs)} ms unseen</em>` : ''}`;
+      }
       const { keeps, loses } = DRILL_JUDGMENT[mode];
-      const best = ctx.best(mode);
+      const best = ctx.held(mode);
       return `<b data-grade="${mode}">${word(keeps)}</b><span>±${TIMING_WINDOWS[keeps]} ms · ${mode}</span>
         <p>A ${word(loses)} stops the song, says by how much, and takes you back.</p>${best ? `<em>Longest hold ${best}</em>` : ''}`;
     };

@@ -181,13 +181,14 @@
 .hud-msg-fc-great { --face: linear-gradient(#e3ffef, var(--accent-success)); --edge: #086e77; }
 .hud-msg-fc-marvelous { --face: linear-gradient(100deg, #fff, #9ff5ff, #ffd6fb, #fff, #b7fff0); --edge: #a324bb; }
 
-/* Hold drill: the streak takes the place of the score, and a slip that of the judgment and the combo */
-.hud.drill :is(.hud-score-label, .hud-score, .hud-pct, .hud-pace) { display: none; }
+/* Hold drill: the streak takes the place of the score, and a slip that of the judgment and the combo. Hidden practice: the time without arrows does */
+.hud:is(.drill, .blind) :is(.hud-score-label, .hud-score, .hud-pct, .hud-pace) { display: none; }
 /* The checkpoint a slip goes back to. On the meter: across the lanes it scrolled under the eyes and pulled them off the arrows */
 .hud-meter-mark { display: none; position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; border-radius: 1px; background: var(--accent-gold); }
 .hud.drill .hud-meter-mark { display: block; }
-.hud.drill .hud-possible { margin-top: 0; }
-.hud.drill .hud-possible-grade b { font-size: clamp(2.4rem, 4vw, 3.6rem); }
+.hud:is(.drill, .blind) .hud-possible { margin-top: 0; }
+.hud:is(.drill, .blind) .hud-possible-grade b { font-size: clamp(2.4rem, 4vw, 3.6rem); font-variant-numeric: tabular-nums; }
+.hud.blind :is(.hud-possible-grade span, .hud-held-bar) { display: none; }
 .hud.slipped :is(.hud-judgment, .hud-combo) { visibility: hidden; }
 .hud-slip { grid-area: 1 / 1; display: grid; color: var(--accent-danger); justify-items: center; gap: .1em; font: 900 clamp(1.1rem, 2.2vw, 1.8rem)/1 var(--font-display); letter-spacing: .3em; text-shadow: 0 .05em 0 #090622, 0 0 .5em #090622, 0 0 .5em #090622; }
 .hud-slip b { font-size: 3.6em; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -204,12 +205,12 @@
 /* Where the column would reach over the lanes, only the score stays */
 @media (max-width: 900px), (max-aspect-ratio: 6/5) {
   .hud-possible { display: none; }
-  /* A drill has no score to leave there: the try and the time held, in as little room */
-  .hud.drill .hud-possible { display: grid; }
-  .hud.drill .hud-possible-label, .hud.drill .hud-held-bar { display: none; }
-  .hud.drill .hud-possible-grade { display: grid; justify-items: end; gap: .2rem; }
-  .hud.drill .hud-possible-grade b { font-size: 1.8rem; }
-  .hud.drill .hud-held-text { max-width: 8.5rem; white-space: normal; text-align: right; line-height: 1.5; }
+  /* These have no score to leave there: what they have instead, in as little room */
+  .hud:is(.drill, .blind) .hud-possible { display: grid; }
+  .hud:is(.drill, .blind) :is(.hud-possible-label, .hud-held-bar) { display: none; }
+  .hud:is(.drill, .blind) .hud-possible-grade { display: grid; justify-items: end; gap: .2rem; }
+  .hud:is(.drill, .blind) .hud-possible-grade b { font-size: 1.8rem; }
+  .hud:is(.drill, .blind) .hud-held-text { max-width: 8.5rem; white-space: normal; text-align: right; line-height: 1.5; }
 }
 @media (max-width: 900px) {
   .hud-left .hud-counts, .hud-banner { display: none; }

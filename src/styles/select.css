@@ -52,6 +52,7 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 .wi-pack { grid-column: 1; font: 600 0.62rem var(--font-ui); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wi-plays { font-weight: 800; color: var(--accent-magenta); }
 .wi-offset { font-weight: 800; color: var(--accent-gold); letter-spacing: 0.04em; text-transform: none; }
+.wi-offset.heard { color: var(--accent-success); }
 .wi-title { grid-column: 1; font-weight: 700; font-size: 1.12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wi-fav { display: none; font-style: normal; color: var(--accent-gold); margin-right: 0.35em; }
 .wheel-item.fav .wi-fav { display: inline; }
@@ -113,6 +114,9 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 .meta-song-offset b { color: var(--accent-gold); font-size: 0.9rem; margin-right: 0; font-variant-numeric: tabular-nums; }
 .meta-song-offset .chip { padding: 0.05em 0.48em; line-height: 1.25; color: var(--text-primary); }
 .meta-song-offset .chip:hover { border-color: var(--accent-gold); color: var(--accent-gold); }
+.meta-song-offset.heard { background: color-mix(in srgb, var(--accent-success) 10%, transparent); border-color: color-mix(in srgb, var(--accent-success) 35%, transparent); color: var(--accent-success); }
+.meta-song-offset.heard b { color: inherit; }
+.meta-song-offset span { color: var(--text-secondary); }
 
 .ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: min(.45vw, .5rem); }
 .rung {
@@ -299,9 +303,9 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
   .opt-l { letter-spacing: .08em; }
 }
 
-/* Practice: loop, or how precise to be (ui/practice-picker.ts) */
-.practice { width: min(780px, 94vw); }
-.practice-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+/* Practice: a loop, or how precise to be (ui/practice-picker.ts) */
+.practice { width: min(980px, 94vw); }
+.practice-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; }
 .practice-mode {
   display: grid; align-content: start; gap: .5rem; padding: 1.1rem 1.1rem 1.3rem; text-align: left; cursor: pointer; outline: none;
   font-family: var(--font-ui); color: var(--text-primary);
@@ -314,4 +318,5 @@ body.night .select-top .logo { filter: grayscale(.65) brightness(.7); }
 .practice-mode em { font-style: normal; font-size: .88rem; color: var(--accent-gold); font-variant-numeric: tabular-nums; }
 .practice-mode:hover { border-color: var(--accent-cyan); }
 .practice-mode:focus { border-color: var(--lemon); background: rgba(255, 210, 63, 0.07); box-shadow: 0 0 0 3px rgba(255, 210, 63, 0.14); }
-@media (max-width: 720px) { .practice-modes { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .practice-modes { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .practice-modes { grid-template-columns: 1fr; } }

@@ -1,6 +1,7 @@
 import { OutputClock } from './clock';
 import { Mood, type MoodState } from './mood';
 import { Levels } from './levels';
+import { mp3SilenceMs } from './mp3';
 
 /** Lane tones: a Cmaj7 chord, C4 E4 G4 B4, in lane order */
 const LANE_TONE_HZ = [261.63, 329.63, 392.0, 493.88];
@@ -43,6 +44,13 @@ interface Cue {
   gain: GainNode;
 }
 
+export interface MusicFile {
+  /** Bytes: another size is another recording */
+  size: number;
+  /** Silence StepMania would have played first (mp3.ts) */
+  silenceMs: number;
+}
+
 /** Menu loop: title, song select (until a preview takes over) and results */
 const MENU_MUSIC = 'music-menu';
 const TITLE_SAMPLES = new Set([MENU_MUSIC, 'ui-title', 'vo-welcome', 'ui-select']);
@@ -83,6 +91,7 @@ export class AudioEngine {
   private moodStage: Mood | null = null;
   private meter: Levels | null = null;
 
+  private readonly files = new WeakMap<AudioBuffer, MusicFile>();
   /** Oldest first. `bytes` is 0 until it is decoded */
   private musicCache = new Map<string, { load: Promise<AudioBuffer>; bytes: number }>();
   private sfx = new Map<string, Sample>();
@@ -188,7 +197,12 @@ export class AudioEngine {
         await this.unlock();
         const res = await fetch(url);
         if (!res.ok) throw new Error(`Failed to load ${url} (${res.status})`);
-        return this.context.decodeAudioData(await res.arrayBuffer());
+        const file = await res.arrayBuffer();
+        // Read first: decoding takes the bytes away
+        const facts = { size: file.byteLength, silenceMs: mp3SilenceMs(file) };
+        const buffer = await this.context.decodeAudioData(file);
+        this.files.set(buffer, facts);
+        return buffer;
       })();
       const fresh = { load, bytes: 0 };
       load.then(
@@ -202,6 +216,11 @@ export class AudioEngine {
     }
     this.musicCache.set(url, song);
     return song.load;
+  }
+
+  /** The file a song given by loadMusic() came from */
+  fileOf(buffer: AudioBuffer): MusicFile | undefined {
+    return this.files.get(buffer);
   }
 
   private trimMusic(): void {

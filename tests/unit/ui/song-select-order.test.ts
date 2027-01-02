@@ -35,6 +35,7 @@ vi.mock('../../../src/core/loader', () => ({
 vi.mock('../../../src/ui/multiplayer-ui', () => ({ openMultiplayerModal: vi.fn(), roomBarHtml: () => '', bindRoomBar: vi.fn() }));
 
 import { audio } from '../../../src/audio';
+import { saveHidden } from '../../../src/ui/storage';
 import { SongSelectScreen } from '../../../src/ui/song-select';
 import { resetKeyLabels } from '../../../src/arcade/keys';
 import { DEFAULT_SETTINGS, type Difficulty, type Settings } from '../../../src/types';
@@ -516,6 +517,21 @@ describe('practice: one key, then how precise to be', () => {
     s.screen.hide();
   });
 
+  it('Hidden loops the section with its arrows hidden, and is the next choice', async () => {
+    const s = open();
+    s.pick({ from: 5000, to: 20_000 });
+    await press('KeyS', 'ArrowLeft');
+    expect(focused()).toBe('hidden');
+    await press('Enter');
+    expect(s.onPlay).toHaveBeenCalledWith(s.entry, s.difficulty, false, { from: 5000, to: 20_000, hidden: true });
+    await press('KeyS');
+    expect(focused()).toBe('hidden');
+    await press('ArrowLeft', 'Enter');
+    expect(s.onPlay).toHaveBeenLastCalledWith(s.entry, s.difficulty, false, { from: 5000, to: 20_000 });
+    expect(s.onDrill).not.toHaveBeenCalled();
+    s.screen.hide();
+  });
+
   it('a click beside the cards does not change the choice', async () => {
     const s = open();
     await press('KeyS', 'ArrowDown');
@@ -548,11 +564,13 @@ describe('practice: one key, then how precise to be', () => {
   it('says what each one does, what will be played, and the longest hold so far', async () => {
     const s = open();
     localStorage.setItem('sm99.drill.v1', JSON.stringify({ [`${s.chart}::AAA`]: { best: { arrows: 200, ms: 31_000 }, last: null } }));
+    saveHidden(s.entry.id, s.difficulty, 450);
     s.pick({ from: 41_000, to: 57_000 });
     await press('KeyS');
     const cards = [...document.querySelectorAll('.practice-mode')].map((c) => [...c.children].map((x) => x.textContent));
     expect(cards).toEqual([
       ['Loop', 'No stop', 'Plays it over and over, whatever you hit.'],
+      ['Hidden', 'No stop', 'Arrows vanish sooner and sooner while you stay Perfect. Lose the beat and they come back a little.', 'Best 450 ms unseen'],
       ['Perfect', '±45 ms · AAA', 'A Great stops the song, says by how much, and takes you back.', 'Longest hold 31.0 s'],
       ['Marvelous', '±22.5 ms · AAAA', 'A Perfect stops the song, says by how much, and takes you back.'],
     ]);
@@ -560,6 +578,7 @@ describe('practice: one key, then how precise to be', () => {
     await press('Escape');
     s.screen.hide();
     localStorage.removeItem('sm99.drill.v1');
+    localStorage.removeItem('sm99.hidden.v1');
   });
 
   it('Esc closes it and starts nothing, and the list hears the keyboard again; while it is open, it does not', async () => {

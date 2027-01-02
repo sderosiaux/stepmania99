@@ -43,6 +43,12 @@ describe('music cache', () => {
     expect(fetched).toHaveLength(2);
   });
 
+  it('a song comes with what its file weighs, for who wants to know whether it is still the same one', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1234) }));
+    Object.assign(engine, { ctx: { decodeAudioData: async () => minutes(1) } });
+    expect(engine.fileOf(await engine.loadMusic('1/a'))).toEqual({ size: 1234, silenceMs: 0 });
+  });
+
   it('a song that is over is let go', () => {
     engine.setSong(minutes(3));
     expect(engine.songDurationMs).toBe(180_000);

@@ -52,11 +52,11 @@ The line of light on the rail is the music. It leaves waves behind it, over the 
 
 <img src="docs/media/results.webp" alt="Results: AA grade, timing histogram, early/late per direction, run map">
 
-The grade is the least interesting part. You get the timing spread, your early/late tendency per arrow direction, your accuracy on singles, jumps, 4ths, 8ths and 16ths, and a run map showing where the life bar dipped. If your hits lean one way consistently, the screen offers to fix your offset.
+The grade is the least interesting part. You get the timing spread, your early/late tendency per arrow direction, your accuracy on singles, jumps, 4ths, 8ths and 16ths, and a run map showing where the life bar dipped. If you are far early or late run after run, more than a habit explains, the screen offers to center the judge on you. The arrows and the music stay where they are.
 
 ## Practice
 
-`S` asks how precise you want to be, on the whole song or on the section you dragged across the graph. Loop plays it over and over, whatever you hit. Perfect and Marvelous hold you to that judgment, the way to AAA and AAAA: the first arrow below it stops everything and tells you by how many milliseconds you missed it. The chart runs back to the last checkpoint, with the combo you had there, and you play the passage again, as many times as it takes. Hold one at the first try and the next checkpoint is twice as far; get stuck and it comes closer.
+`S` asks how precise you want to be, on the whole song or on the section you dragged across the graph. Loop plays it over and over, whatever you hit. Hidden does the same with arrows that vanish before they arrive: you keep the beat in your head and finish without them. They go sooner and sooner as long as you stay Perfect, and come back a little when you lose the thread. Perfect and Marvelous hold you to that judgment, the way to AAA and AAAA: the first arrow below it stops everything and tells you by how many milliseconds you missed it. The chart runs back to the last checkpoint, with the combo you had there, and you play the passage again, as many times as it takes. Hold one at the first try and the next checkpoint is twice as far; get stuck and it comes closer.
 
 At the end you see your longest hold, how often an arrow gets away and the 8 bars where most of them do. `Enter` drills those.
 
@@ -76,11 +76,15 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 |---|---|
 | Playing | Arrows or `S` `D` `K` `L`. USB dance pads and gamepads work too. |
 | In a song | `Esc` pause, then `Enter` resume after a 3-2-1 or `R` restart from the top · `V` effects on/off |
-| Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level, most played (the songs played, once there is one) or favorites (`Shift+G` from pack) · `F` mark a favorite · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice (loop, Perfect or Marvelous) |
+| Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level, most played (the songs played, once there is one) or favorites (`Shift+G` from pack) · `F` mark a favorite · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice (loop, hidden arrows, Perfect or Marvelous) |
 | Options | `O` options panel · `-` `=` speed · `,` `.` rate · `[` `]` offset · `C` calibrate · `P` view · `T` assist clap · `N` no hands · `X` no mines · `R` receptors · `H` hit ms · `B` dance pad setup |
 | Elsewhere | `F` on the results screen marks the song a favorite · `J` jukebox · `M` multiplayer · `L` copy a link to this chart · hold `Tab` to fast-forward the menus |
 
 **Calibrate before anything else.** `C` plays a clap; tap along with your eyes closed. It measures your offset from the audio alone, since a visual cue would add display lag to the number. On Bluetooth headphones expect 100 ms or more, and calibrate again when you switch outputs.
+
+Then it shows you arrows against the claps, and you line them up by eye. The game already draws arrows a few frames ahead, by what it measures your screen to be late.
+
+**A ✓ means a song is in sync with its own audio.** Many charts are 10 or 20 ms off their music, and some are 50. The game listens to each song, and when it can tell within a millisecond where the beat really is, it moves the arrows there. The first time, the desktop app goes through your whole library behind the song list. An offset you gave a song yourself always wins.
 
 No hands (`N`) turns 3- and 4-arrow rows into jumps. No mines (`X`) takes the mines out. Runs with either still set records.
 

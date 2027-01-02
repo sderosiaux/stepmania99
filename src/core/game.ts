@@ -6,6 +6,7 @@ import { applyChartMods, type ChartMods } from './modifiers';
 import { input } from '../input';
 import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
+import { arrowLead } from '../render/display-delay';
 import { THEME } from '../render/theme';
 import { buildTimingData, type TimingData } from './timing-data';
 import { JudgeEngine, autoplayInputs, type JudgeEvent, type SyntheticInput } from './judge';
@@ -29,8 +30,10 @@ import {
   type ScoreState,
 } from './score';
 import { endHeld, loseGrades, outlasts } from './held';
+import { Blind } from './blind';
 import { Drill, type DrillGrade, type Streak } from './drill';
 import { multiplayerGameManager } from '../multiplayer/game-manager';
+import type { Hits } from '../ui/hit-log';
 
 // ============================================================================
 // Game controller — one song (or one practice section, or a hold drill), start to results.
@@ -51,10 +54,14 @@ const OUTRO_MS = 1200;
 const PRACTICE_LEAD_MS = 2000;
 /** Hold drill, real ms: the field stands still on the slip, long enough to read a number, then runs back to the checkpoint */
 const STOP_MS = 480;
+/** …and this long for the field to come back from what was drawn ahead to the press itself */
+const SETTLE_MS = 90;
 const REWIND_MS = 340;
 /** Every judgment is known this long after its arrow: the widest window, and the grace */
 const KNOWN_MS = 250;
 const CURVE_SAMPLES = 100;
+/** Hidden practice: how fast the place where arrows vanish may move, ms per second. Slower than they do, or one would come back to sight */
+const BLIND_GLIDE = 500;
 /** Rows per real second that count as full speed: 16ths at 180 BPM */
 const FULL_SPEED = 12;
 
@@ -63,8 +70,8 @@ export interface GameOptions {
   multiplayer: boolean;
   /** Autoplay run in the jukebox: no announcer, no fanfare, straight on to the next song */
   jukebox?: boolean;
-  /** Loop a section (song ms), fail off, no record. Review keeps the same musical boundaries across edits. */
-  practice?: { from: number; to: number; review?: boolean };
+  /** Loop a section (song ms), fail off, no record. Review keeps the same musical boundaries across edits. Hidden: arrows vanish (core/blind.ts) */
+  practice?: { from: number; to: number; review?: boolean; hidden?: boolean };
   /** Arcade: play a section of the chart (song ms) once, failing allowed, no loop */
   section?: { from: number; to: number };
   /** Life at the start instead of the usual 50: an arcade run carries it from one chart to the next, a drill has no use for the bar */
@@ -75,6 +82,8 @@ export interface GameOptions {
   rate?: number;
   /** Per-song sync offset in song ms (corrects a chart's #OFFSET mismatch without moving the global hardware offset) */
   songOffsetMs?: number;
+  /** The player set it: the badge says so. What was read from the audio needs no reminder */
+  ownOffset?: boolean;
   /** Arcade: what Esc on the pause card does, shown there ("abandon the run"); no R restart line */
   quitLabel?: string;
   /** Arcade: the chart is played as given, the player's No hands and No mines left out (a generated chart is its game's protocol) */
@@ -90,6 +99,8 @@ export interface GameOptions {
   showPossible?: boolean;
   /** Where the best of how far each grade was held on this chart is read and kept (core/held.ts): only when the run counts */
   heldBook?: { best: () => Held; keep: (held: Held) => void };
+  /** Hidden practice: the longest the player went without the arrows on this chart, real ms (0: never), read and kept */
+  hiddenBook?: { best: () => number; keep: (ms: number) => void };
   /** Hold this grade, back to the last checkpoint on a slip (core/drill.ts). Fail off, no record but the longest hold */
   drill?: { grade: DrillGrade; best: () => Streak | null; keep: (best: Streak) => void };
   // Arcade Run's cards (src/arcade/run/cards.ts). Absent, the chart plays by the normal rules
@@ -101,6 +112,8 @@ export interface GameOptions {
   removeMines?: boolean;
   /** A shield charge was just used; `left` remain */
   onShield?: (left: number) => void;
+  /** Every arrow judged, when the run ends or starts over, how far ahead they were drawn and how long before their time they vanished (real ms) */
+  keepHits?: (hits: Hits, leadMs: number, hiddenMs: number) => void;
 }
 
 /**
@@ -119,8 +132,11 @@ export class GameController {
   private score!: ScoreState;
   private rate = 1;
   private songOffsetMs = 0;
+  private ownOffset = false;
   /** Smoothly trails songOffsetMs during live nudges so arrows glide instead of snapping */
   private visualSongOffsetMs = 0;
+  /** How far ahead arrows are drawn, real ms. It glides too: the screen's delay can change in the middle of a song */
+  private lead = 0;
   private songBuffer: AudioBuffer | null = null;
   private musicUnavailable = false;
   private phase: Phase = 'done';
@@ -151,6 +167,8 @@ export class GameController {
   private cues: { at: number; run: () => void }[] = [];
   private offsets: number[] = [];
   private hits: HitSample[] = [];
+  /** Since the run started. `hits` starts over with each lap and each try, this does not */
+  private tape: Hits = { times: [], lanes: [], offsets: [] };
   private errors: ErrorMark[] = [];
   private lossCurve: number[] = [];
   private lifeHistory: { time: number; life: number }[] = [];
@@ -161,6 +179,11 @@ export class GameController {
   /** The last arrow judged, song ms. Null before the first, and once the run is closed */
   private judgedTo: number | null = null;
   private drill: Drill | null = null;
+  /** Hidden practice, and the vanishing time on screen: it glides to what `blind` asks for */
+  private blind: Blind | null = null;
+  private blindMs = 0;
+  /** The longest without arrows before this run */
+  private blindBefore = 0;
   /** The highest hundred of combo this drill has celebrated */
   private crossed = 0;
   /** Where and when the drill stopped: song ms, and performance.now() */
@@ -189,7 +212,9 @@ export class GameController {
     // Battles are always 1.0x
     this.rate = opts.multiplayer ? 1 : (opts.rate ?? this.settings.rate);
     this.songOffsetMs = opts.songOffsetMs ?? 0;
+    this.ownOffset = opts.ownOffset ?? false;
     this.visualSongOffsetMs = this.songOffsetMs;
+    this.lead = this.leadDue;
     this.timing = buildTimingData(chart.timing);
     const p = opts.practice;
     /** The part of the chart played: a practice loop or an arcade section */
@@ -240,12 +265,13 @@ export class GameController {
       const s = Math.floor(t / 1000 / this.rate);
       this.rowsAt[s] = (this.rowsAt[s] ?? 0) + 1;
     }
+    // Hidden practice measures the field: it has to be the one this run is played on
+    this.stage.setPerspective(this.settings.perspective, false, this.settings.scroll);
     this.openDrill();
     this.resetRun();
 
     // Visuals
     this.musicUnavailable = Boolean(musicUrl && !buffer);
-    this.stage.setPerspective(this.settings.perspective, false, this.settings.scroll);
     this.stage.playfield.setReceptorStyle(this.settings.receptorStyle);
     this.applyEffects();
     this.stage.background.setImage(assetUrl(song.basePath, song.background));
@@ -300,6 +326,7 @@ export class GameController {
     if (this.stopped || this.phase === 'done' || this.opts.multiplayer || this.opts.jukebox) return false;
     this.closeHeld();
     this.closeDrill();
+    this.closeTape();
     this.loop = 1;
     this.failed = false;
     this.lastSongTime = -Infinity;
@@ -323,6 +350,9 @@ export class GameController {
     const d = this.opts.drill;
     this.drill = d ? new Drill(this.notes, d.grade, this.timing, this.rate, d.best()) : null;
     this.crossed = 0;
+    this.blindBefore = this.opts.hiddenBook?.best() ?? 0;
+    this.blind = this.opts.practice?.hidden ? new Blind(this.stage.inSightMs(this.settings.cmod), this.blindBefore, this.rate) : null;
+    this.blindMs = this.blind?.ms ?? 0;
   }
 
   /** Fresh judge and score for a run, a practice loop, or a drill's next try from its checkpoint */
@@ -380,6 +410,7 @@ export class GameController {
   stop(): void {
     this.closeHeld();
     this.closeDrill();
+    this.closeTape();
     this.stopped = true;
     this.phase = 'done';
     cancelAnimationFrame(this.raf);
@@ -424,6 +455,7 @@ export class GameController {
   setSongOffset(offsetMs: number): void {
     if (offsetMs === this.songOffsetMs) return;
     this.songOffsetMs = offsetMs;
+    this.ownOffset = true;
     if (this.phase !== 'done') {
       if (this.phase === 'playing' && this.settings.assistTick) {
         audio.clearScheduled();
@@ -443,9 +475,9 @@ export class GameController {
     const p = this.opts.practice;
     const noBoo = !this.opts.multiplayer && !this.opts.asWritten && this.settings.noBoo;
     return [
-      this.opts.badge ?? (p ? 'PRACTICE' : this.opts.jukebox ? 'JUKEBOX' : this.opts.autoplay ? 'AUTOPLAY' : ''),
+      this.opts.badge ?? (p?.hidden ? 'HIDDEN' : p ? 'PRACTICE' : this.opts.jukebox ? 'JUKEBOX' : this.opts.autoplay ? 'AUTOPLAY' : ''),
       this.rate !== 1 ? `${this.rate}×` : '',
-      this.songOffsetMs !== 0 ? `SONG ${this.songOffsetMs > 0 ? '+' : '−'}${Math.abs(this.songOffsetMs)}ms` : '',
+      this.ownOffset ? `SONG ${this.songOffsetMs > 0 ? '+' : this.songOffsetMs < 0 ? '−' : ''}${Math.abs(this.songOffsetMs)}ms` : '',
       noBoo ? 'TIGHT' : '',
       this.handsRemoved ? 'NO HANDS' : '',
       this.minesRemoved ? 'NO MINES' : '',
@@ -480,14 +512,24 @@ export class GameController {
     return this.drill && { song: this.song, chart: this.chart, drill: this.drill };
   }
 
-  /** Life right now (an arcade run carries it to its next chart) */
+  /** Life right now (an arcade run carries it to its next chart). 0 while the song loads: there is no score yet */
   get life(): number {
-    return this.score.life;
+    return this.score?.life ?? 0;
   }
 
-  /** Total offset in song ms: global hardware delay (scaled by rate) plus this song's chart sync correction */
+  /** What separates the judge from what is heard, song ms: the delay of the output, where this player hits, this song's own sync */
   private get offset(): number {
-    return this.settings.offsetMs * this.rate + this.songOffsetMs;
+    return (this.settings.offsetMs + this.center) * this.rate + this.songOffsetMs;
+  }
+
+  /** Where this player hits, real ms from the arrow. The machine hits on it */
+  private get center(): number {
+    return this.opts.autoplay ? 0 : this.settings.judgeMs;
+  }
+
+  /** How far ahead of the judge arrows are drawn, real ms. Where the judge is centered comes off again: arrows do not move with it */
+  private get leadDue(): number {
+    return arrowLead(this.settings) + this.center;
   }
 
   pause(): void {
@@ -503,7 +545,7 @@ export class GameController {
     this.pausedAt = raw;
     // Lanes are released at the pause instant: holds drain from there if not re-pressed after resume
     input.releaseAll(now);
-    if (this.phase === 'rewinding') this.lastSongTime = raw - this.offset;
+    if (this.phase === 'rewinding') this.lastSongTime = raw - this.offset + this.lead * this.rate;
     else {
       this.processInputs(raw - this.offset);
       // Those releases may have finished the run (fail) or stopped the drill: never pause over it
@@ -547,6 +589,7 @@ export class GameController {
   private onLeave = () => {
     this.closeHeld();
     this.closeDrill();
+    this.closeTape();
   };
 
   private onVisibility = () => {
@@ -566,8 +609,7 @@ export class GameController {
 
     audio.sync();
     input.pollGamepads();
-    const rawSong = audio.songTimeAt(now);
-    const songNow = rawSong - this.offset;
+    const songNow = audio.songTimeAt(now) - this.offset;
 
     if (this.phase === 'playing') {
       this.processInputs(songNow);
@@ -580,6 +622,7 @@ export class GameController {
       }
       this.handle(this.judge.advance(songNow - INPUT_GRACE_MS * this.rate));
       if (this.phase === 'playing' && this.drill?.reach(songNow - KNOWN_MS * this.rate)) this.stage.background.hit(THEME.accent.gold, 0.8);
+      if (this.blind) this.reachHidden(this.blind, songNow);
       this.runCues(songNow);
       this.scheduleAssist();
       if (this.opts.multiplayer) {
@@ -604,14 +647,18 @@ export class GameController {
 
     if (Math.abs(this.songOffsetMs - this.visualSongOffsetMs) < 0.25) this.visualSongOffsetMs = this.songOffsetMs;
     else this.visualSongOffsetMs += (this.songOffsetMs - this.visualSongOffsetMs) * (1 - Math.exp(-dt * 12));
-    let visualNow = rawSong - (this.settings.offsetMs * this.rate + this.visualSongOffsetMs);
-    if (this.phase === 'halted') visualNow = this.halt.song;
-    else if (this.phase === 'rewinding') {
+    this.lead += (this.leadDue - this.lead) * (1 - Math.exp(-dt * 2));
+    let ahead = this.lead * this.rate;
+    let visualNow = songNow + ahead + this.songOffsetMs - this.visualSongOffsetMs;
+    if (this.phase === 'halted') {
+      ahead *= Math.max(0, 1 - (now - this.halt.at) / SETTLE_MS) ** 3;
+      visualNow = this.halt.song + ahead;
+    } else if (this.phase === 'rewinding') {
       // Into the music, which is running already: no jump where the two meet
       const k = Math.min(1, (now - this.halt.at) / REWIND_MS);
       visualNow = this.halt.song + (visualNow - this.halt.song) * k * k * (3 - 2 * k);
     }
-    this.render(visualNow, now / 1000, dt);
+    this.render(visualNow, ahead, now / 1000, dt);
   };
 
   private processInputs(songNow: number): void {
@@ -632,6 +679,12 @@ export class GameController {
     // The drill stopped on an arrow of this same frame: what came after it is not played
     if (this.phase === 'halted') return;
     for (const e of events) {
+      if (e.kind === 'tap') {
+        this.tape.times.push(e.note.time);
+        this.tape.lanes.push(e.note.lane);
+        this.tape.offsets.push(e.grade === 'miss' ? NaN : e.offset);
+      }
+      this.blind?.judge(e);
       if (this.drill) {
         const { streak, best } = this.drill;
         // A slip is not scored: the take goes on from the checkpoint as if it had not been
@@ -694,6 +747,22 @@ export class GameController {
     if (!this.drill) return;
     this.drill.end();
     this.opts.drill!.keep(this.drill.best);
+  }
+
+  private reachHidden(blind: Blind, songNow: number): void {
+    const { best } = blind;
+    blind.reach(songNow - KNOWN_MS * this.rate, songNow);
+    if (blind.best <= best) return;
+    this.opts.hiddenBook?.keep(blind.best);
+    if (best > 0) this.celebrate();
+  }
+
+  private closeTape(): void {
+    const { tape } = this;
+    // The player may also leave while the song loads, when there are no options yet
+    if (tape.times.length === 0) return;
+    this.tape = { times: [], lanes: [], offsets: [] };
+    if (!this.opts.autoplay) this.opts.keepHits?.(tape, this.lead, this.blind?.usual ?? 0);
   }
 
   /** The drill's grade is gone. Everything stands still on the arrow that cost it, and the player reads by how much */
@@ -787,9 +856,10 @@ export class GameController {
     if (this.opts.practice?.review && !this.judge.isComplete()) return;
     const pct = calculatePercentage(this.score);
     const marv = this.hits.length ? (this.hits.filter((h) => Math.abs(h.offset) <= 22.5).length / Math.max(1, this.score.totalSteps)) * 100 : 0;
-    this.hud.message(`${pct.toFixed(1)}% · ${marv.toFixed(0)}% MARV`, fullComboTier(this.score) ? 'fc-great' : 'hint', 1800);
+    this.hud.message(`${this.blind ? `HIDDEN ${this.blind.usual} MS` : `${pct.toFixed(1)}%`} · ${marv.toFixed(0)}% MARV`, fullComboTier(this.score) ? 'fc-great' : 'hint', 1800);
     if (!this.opts.practice?.review && fullComboTier(this.score)) audio.play1('milestone', { gain: 0.6 });
     this.loop++;
+    this.blind?.lap();
     this.resetRun();
     this.cues = [{ at: this.startMs + 200 * this.rate, run: () => this.hud.message(`LOOP ${this.loop}`, 'ready', 900) }];
     audio.play(this.startMs);
@@ -860,7 +930,7 @@ export class GameController {
   // Render
   // --------------------------------------------------------------------------
 
-  private render(songNow: number, time: number, dt: number): void {
+  private render(songNow: number, ahead: number, time: number, dt: number): void {
     const frozen = this.phase === 'paused' || this.phase === 'resuming' ? this.lastSongTime : songNow;
     this.lastSongTime = frozen;
     const beat = this.timing.timeToBeat(frozen);
@@ -882,8 +952,14 @@ export class GameController {
       combo: this.songBuffer ? this.score.combo : 0,
     });
     for (let l = 0; l < 4; l++) this.heldSnapshot[l] = this.judge.isHeld(l);
+    if (this.blind) {
+      const glide = BLIND_GLIDE * dt;
+      this.blindMs += Math.max(-glide, Math.min(glide, this.blind.ms - this.blindMs));
+    }
+    const visibility = this.blind ? { vanishAt: this.blindMs / this.stage.playfield.wayMs(this.settings.cmod) } : this.opts.visibility;
     this.stage.playfield.update({
       songTime: frozen,
+      ahead,
       beat,
       time,
       dt,
@@ -894,7 +970,7 @@ export class GameController {
       held: this.heldSnapshot,
       combo: this.score.combo,
       slipped: this.phase === 'halted' ? this.halt.note : null,
-      ...(this.opts.visibility ? { visibility: this.opts.visibility } : {}),
+      ...(visibility ? { visibility } : {}),
     });
     const review = this.opts.practice?.review ? this.opts.practice : undefined;
     const first = review?.from ?? this.notes[0]?.time ?? 0;
@@ -923,6 +999,7 @@ export class GameController {
       drill: this.drill
         ? { grade: this.drill.grade, ms: this.drill.streak.ms, best: this.drill.best.ms, tries: this.drill.slips.length + 1, passed: (this.drill.passed - first) / Math.max(1, last - first) }
         : null,
+      hidden: this.blind ? { ms: this.blind.ms, best: this.blind.best, beaten: this.blindBefore > 0 && this.blind.best > this.blindBefore } : null,
       possible: this.opts.showPossible && !this.failed ? { grade: possibleGrade(this.score), score: possibleScore(this.score), lost: this.held, heldTo: this.judgedTo ?? 0, best: this.heldBest, end: this.lastNoteEndMs } : null,
     });
     this.stage.render(dt);
@@ -964,6 +1041,7 @@ export class GameController {
       autoplay: this.opts.autoplay,
       handsRemoved: this.handsRemoved,
       globalOffsetMs: this.settings.offsetMs,
+      judgeMs: this.settings.judgeMs,
       songOffsetMs: this.songOffsetMs,
       ...(this.opts.heldBook ? { held: { run: this.held, best: this.heldBest } } : {}),
       ...(s.rules ? { shieldsLeft: s.shields ?? 0 } : {}),

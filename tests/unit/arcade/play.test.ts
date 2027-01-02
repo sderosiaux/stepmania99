@@ -34,8 +34,11 @@ const h = vi.hoisted(() => {
   return { FakeGame };
 });
 vi.mock('../../../src/core/game', () => ({ GameController: h.FakeGame }));
+const syncedSongs = vi.hoisted(() => ({ read: vi.fn(async () => {}) }));
+vi.mock('../../../src/ui/synced-songs', () => ({ syncedSongs }));
 
 import { makePlayChart, type PlayOptions, type PlayOutcome } from '../../../src/arcade/play';
+import { saveSongSync } from '../../../src/ui/storage';
 import { DEFAULT_SETTINGS, type Chart, type Song } from '../../../src/types';
 
 const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
@@ -52,11 +55,13 @@ describe('playChart', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("arcade defaults: 1.0x and the arcade's pause wording, even when a game passes them as undefined", () => {
+  it("arcade defaults: 1.0x and the arcade's pause wording, even when a game passes them as undefined", async () => {
     // Typed code can't pass undefined (exactOptionalPropertyTypes); an untyped spread could
     void makePlayChart(deps)(song, chart, { rate: undefined, quitLabel: undefined, badge: 'X' } as unknown as PlayOptions);
+    await Promise.resolve();
     expect(game().opts).toMatchObject({ autoplay: false, multiplayer: false, rate: 1, quitLabel: 'leave this chart', badge: 'X' });
     void makePlayChart(deps)(song, chart, { rate: 1.1, quitLabel: 'abandon' });
+    await Promise.resolve();
     expect(game().opts).toMatchObject({ rate: 1.1, quitLabel: 'abandon' });
   });
 
@@ -89,6 +94,23 @@ describe('playChart', () => {
     expect(out.kind).toBe('error');
     expect(game().stops).toBe(1);
     expect(document.body.classList.contains('in-game')).toBe(false);
+  });
+
+  it('a song is read before it is heard, and played with the offset its audio calls for', async () => {
+    syncedSongs.read.mockImplementationOnce(async () => saveSongSync('P/S', { ms: -51, sure: true, size: 1, timing: 0 }));
+    void makePlayChart(deps)({ id: 'P/S' } as Song, chart);
+    await new Promise((done) => setTimeout(done));
+    expect(game().opts).toMatchObject({ songOffsetMs: -51, ownOffset: false });
+    localStorage.clear();
+  });
+
+  it('left while its song is read, a chart never starts', async () => {
+    const abort = new AbortController();
+    const outcome = makePlayChart(deps, abort.signal)(song, chart);
+    abort.abort();
+    expect(await outcome).toMatchObject({ kind: 'quit' });
+    await new Promise((done) => setTimeout(done));
+    expect(game().opts).toBeNull();
   });
 
   it('the chart stops with its game: aborting quits it, and a chart asked after the abort never starts', async () => {

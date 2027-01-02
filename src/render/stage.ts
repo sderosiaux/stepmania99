@@ -14,6 +14,8 @@ import { Playfield, LANE_SPACING, NOTE_HEIGHT } from './playfield';
 /** Visible world height in flat mode (StepMania's 480px screen holds 7.5 arrows) */
 const FLAT_VIEW_HEIGHT = 7.5;
 const FLAT_FOV = 20;
+/** From the receptors to the near edge of the screen, flat mode, world units */
+const RECEPTOR_MARGIN = 0.85;
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -97,7 +99,7 @@ export class Stage {
       const dist = viewH / 2 / Math.tan(THREE.MathUtils.degToRad(FLAT_FOV / 2));
       this.camera.position.set(0, 0, dist);
       this.camera.lookAt(0, 0, 0);
-      const receptorOffset = viewH / 2 - 0.85;
+      const receptorOffset = viewH / 2 - RECEPTOR_MARGIN;
       const y = this.free ? 0 : this.scroll === 'down' ? -receptorOffset : receptorOffset;
       this.playfield.group.position.set(0, y, 0);
       // The arcade's fields stay as they were: an instrument's history is only comparable on the same picture
@@ -139,6 +141,11 @@ export class Stage {
     this.camera.updateMatrixWorld();
     const v = this.tmpProj.set(0, 0, 0).applyMatrix4(this.playfield.group.matrixWorld).project(this.camera);
     return (1 - v.y) / 2;
+  }
+
+  /** How long an arrow is in sight before its time, real ms: the flat field goes on past the edge of the screen */
+  inSightMs(cmod: number): number {
+    return this.playfield.wayMs(cmod, this.perspective === 'flat' ? this.viewH - RECEPTOR_MARGIN : Infinity);
   }
 
   /** Screen-space X span (0..1) of the lane panel at the receptor line */

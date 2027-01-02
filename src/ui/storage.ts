@@ -1,9 +1,11 @@
 import type { Settings, LetterGrade, ErrorMark, Held } from '../types';
 import { DEFAULT_SETTINGS, EFFECTS, PAD_DEBOUNCE_OPTIONS, RECEPTOR_STYLES, SCROLL_DIRECTIONS } from '../types';
+import { median } from '../arcade/history';
 import { WHEEL_SORTS, type PlayStat, type Plays, type WheelSort } from '../core/wheel';
 import type { RunLog } from '../core/my-level';
 import { bestHeld, HELD_GRADES } from '../core/held';
 import { PRACTICE_MODES, type DrillGrade, type PracticeMode, type Streak } from '../core/drill';
+import type { SyncReading } from '../core/sync-reading';
 import { parseKeyMapping } from '../input/key-mapping';
 import { parsePadMapping } from '../input/pad-mapping';
 
@@ -93,7 +95,7 @@ function readBook(storageKey: string): Record<string, unknown> {
 }
 
 /** Written on the way out of a song: a full storage loses the entry, it must not keep the player in */
-function writeBook(storageKey: string, book: Record<string, unknown>): void {
+function writeBook(storageKey: string, book: unknown): void {
   try {
     localStorage.setItem(storageKey, JSON.stringify(book));
   } catch (e) {
@@ -142,6 +144,18 @@ export function getDrill(songId: string, difficulty: string, grade: DrillGrade):
 
 export function saveDrill(songId: string, difficulty: string, grade: DrillGrade, r: DrillRecord): void {
   writeBook(DRILL_KEY, { ...readBook(DRILL_KEY), [drillKey(songId, difficulty, grade)]: r });
+}
+
+const HIDDEN_KEY = 'sm99.hidden.v1';
+
+/** Hidden practice: the longest the player went without the arrows on this chart, ms. 0: never */
+export function getHidden(songId: string, difficulty: string): number {
+  const ms = readBook(HIDDEN_KEY)[key(songId, difficulty)];
+  return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
+}
+
+export function saveHidden(songId: string, difficulty: string, ms: number): void {
+  writeBook(HIDDEN_KEY, { ...readBook(HIDDEN_KEY), [key(songId, difficulty)]: ms });
 }
 
 const PRACTICE_KEY = 'sm99.practice.v1';
@@ -333,9 +347,10 @@ export function toggleFavorite(songId: string): boolean {
 const SONG_OFFSETS_KEY = 'sm99.song-offsets.v1';
 export const SONG_OFFSET_LIMIT_MS = 300;
 
-const clampSongOffset = (ms: number): number => Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, Math.round(ms)));
+/** Whole ms, and never -0 */
+export const clampSongOffset = (ms: number): number => Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, Math.round(ms))) || 0;
 
-/** Per-song sync offsets (song ms, added on top of the global hardware offset) */
+/** Sync offsets the player gave to songs (song ms, on top of the global hardware offset). They win over what was read from the audio, 0 included */
 export function getSongOffsets(): Record<string, number> {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(SONG_OFFSETS_KEY) ?? '{}');
@@ -343,8 +358,7 @@ export function getSongOffsets(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
-      const clamped = clampSongOffset(v);
-      if (clamped !== 0) out[id] = clamped;
+      out[id] = clampSongOffset(v);
     }
     return out;
   } catch {
@@ -352,18 +366,91 @@ export function getSongOffsets(): Record<string, number> {
   }
 }
 
+/** The offset a song is played with: the player's, or the one its audio calls for */
 export function getSongOffset(songId: string): number {
-  return getSongOffsets()[songId] ?? 0;
+  return getSongOffsets()[songId] ?? heardOffset(songId);
 }
 
-/** Saves a per-song offset (0 removes the entry); returns the clamped value actually stored */
-export function setSongOffset(songId: string, offsetMs: number): number {
+/** Saves the player's offset for a song, null to go back to the one its audio calls for. Returns the offset in force */
+export function setSongOffset(songId: string, offsetMs: number | null): number {
   const offsets = getSongOffsets();
-  const clamped = Number.isFinite(offsetMs) ? clampSongOffset(offsetMs) : 0;
-  if (clamped === 0) delete offsets[songId];
-  else offsets[songId] = clamped;
+  const heard = heardOffset(songId);
+  const next = offsetMs === null || !Number.isFinite(offsetMs) ? heard : clampSongOffset(offsetMs);
+  if (next === heard) delete offsets[songId];
+  else offsets[songId] = next;
   localStorage.setItem(SONG_OFFSETS_KEY, JSON.stringify(offsets));
-  return clamped;
+  return next;
+}
+
+const SYNC_KEY = 'sm99.sync.v1';
+
+/** What the audio of a song says of its sync, and which recording and chart it was read from */
+export interface SongSync extends SyncReading {
+  /** Bytes of the audio file */
+  size: number;
+  /** Tells the chart's beats from others (synced-songs.ts): corrected in the simfile, the song has to be read again */
+  timing: number;
+}
+
+let syncText: string | null = null;
+let syncBook = new Map<string, SongSync>();
+
+/** Every song read so far. Asked for on each row of the wheel: parsed again only when it changed */
+function songSyncs(): Map<string, SongSync> {
+  const text = localStorage.getItem(SYNC_KEY);
+  if (text === syncText) return syncBook;
+  syncText = text;
+  syncBook = new Map();
+  try {
+    for (const [id, v] of Object.entries(JSON.parse(text ?? '{}') as Record<string, unknown>)) {
+      if (!Array.isArray(v) || v.length !== 4 || !v.every(Number.isFinite)) continue;
+      const [ms, sure, size, timing] = v as [number, number, number, number];
+      syncBook.set(id, { ms: clampSongOffset(ms), sure: sure === 1, size, timing });
+    }
+  } catch {
+    // Unreadable: the songs are read again
+  }
+  return syncBook;
+}
+
+export const getSongSync = (songId: string): SongSync | undefined => songSyncs().get(songId);
+
+export function saveSongSync(songId: string, sync: SongSync): void {
+  const book = new Map(songSyncs()).set(songId, sync);
+  writeBook(SYNC_KEY, Object.fromEntries([...book].map(([id, s]) => [id, [s.ms, s.sure ? 1 : 0, s.size, s.timing]])));
+}
+
+const heardOffset = (songId: string): number => getSongSync(songId)?.ms ?? 0;
+
+/** Whose offset a song is played with. `heard`: measured in its audio, within a millisecond */
+export function offsetFrom(songId: string): 'player' | 'heard' | null {
+  if (songId in getSongOffsets()) return 'player';
+  return getSongSync(songId)?.sure ? 'heard' : null;
+}
+
+const HAND_KEY = 'sm99.hand.v1';
+const HAND_PASSES = 5;
+
+/** The global offset the passes were tapped at, then how late each one was */
+function handPasses(offsetMs: number): number[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(HAND_KEY) ?? '[]');
+    if (!Array.isArray(raw) || !raw.every(Number.isFinite)) return [];
+    const [at, ...late] = raw as number[];
+    return at === offsetMs ? late : [];
+  } catch {
+    return [];
+  }
+}
+
+/** How long after its beats this player taps music, ms: a beat in music is not tapped like the bare claps of the calibration. Null until told */
+export const getHand = (offsetMs: number): number | null => median(handPasses(offsetMs));
+
+/** A blind pass on a song known to be in sync: all it can be off by is the hand. Returns what the last ones say */
+export function learnHand(offsetMs: number, lateMs: number): number {
+  const passes = [...handPasses(offsetMs), lateMs].slice(-HAND_PASSES);
+  writeBook(HAND_KEY, [offsetMs, ...passes]);
+  return median(passes)!;
 }
 
 const DEVICE_OFFSETS_KEY = 'sm99.device-offsets.v1';

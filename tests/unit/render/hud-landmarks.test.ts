@@ -125,6 +125,21 @@ describe('HUD', () => {
       expect([hud.root.classList.contains('drill'), q('.hud-possible-label').textContent]).toEqual([false, 'STILL POSSIBLE']);
     });
 
+    it('in hidden practice the time without arrows does, and nothing fills up beside it', () => {
+      const hidden = (over = {}) => ({ hidden: { ms: 350, best: 0, beaten: false, ...over } });
+      hud.update(frame(hidden()));
+      expect([hud.root.classList.contains('blind'), hud.root.classList.contains('drill')]).toEqual([true, false]);
+      const shown = () => ['.hud-possible-label', '.hud-possible-grade b', '.hud-possible-grade span', '.hud-held-text', '.hud-held-lost'].map((s) => q(s).textContent);
+      expect(shown()).toEqual(['HIDDEN FOR', '350 ms', '', '', '']);
+      hud.update(frame(hidden({ ms: 300, best: 450 })));
+      expect([shown()[1], shown()[3], q('.hud-held').dataset.state]).toEqual(['300 ms', 'best 450 ms', 'first']);
+      hud.update(frame(hidden({ ms: 500, best: 500, beaten: true })));
+      expect([shown()[3], q('.hud-held').dataset.state]).toEqual(['NEW BEST 500 ms', 'beaten']);
+      hud.show({ title: 'S', artist: 'A' } as Song, { difficulty: 'Hard', level: 9 } as Chart, '');
+      hud.update(frame());
+      expect([hud.root.classList.contains('blind'), q('.hud-possible').classList.contains('hidden')]).toEqual([false, true]);
+    });
+
     it('gone where a run has none, and from one song to the next', () => {
       hud.update(frame(possible()));
       hud.show({ title: 'S', artist: 'A' } as Song, { difficulty: 'Hard', level: 9 } as Chart, '');

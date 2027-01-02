@@ -32,12 +32,12 @@ interface Inner {
   score: { life: number; shields?: number };
   resetRun(): void;
   handle(events: JudgeEvent[]): void;
-  render(songNow: number, time: number, dt: number): void;
+  render(songNow: number, ahead: number, time: number, dt: number): void;
   results(): { shieldsLeft?: number; finalLife: number };
 }
 
 function controller(opts: Partial<GameOptions>, stage: object = noop) {
-  const g = new GameController(stage as Stage, noop as Hud, { ...DEFAULT_SETTINGS });
+  const g = new GameController(stage as Stage, noop as Hud, { ...DEFAULT_SETTINGS, arrowsAhead: false });
   const inner = g as unknown as Inner;
   const notes = [note(1), note(2), note(3)];
   const timing = { beat0Ms: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [], delays: [] };
@@ -99,11 +99,11 @@ describe('Run options in the game controller', () => {
     const stage = { playfield: { update: (f: PlayfieldFrame) => frames.push(f) }, background: noop, size: { width: 800, height: 600 }, render: noop };
     const plain = controller({}, stage);
     plain.inner.judge = new JudgeEngine(plain.notes);
-    plain.inner.render(0, 0, 0.016);
+    plain.inner.render(0, 0, 0, 0.016);
     expect('visibility' in frames[0]!).toBe(false);
     const sudden = controller({ visibility: { appearAt: 0.55 } }, stage);
     sudden.inner.judge = new JudgeEngine(sudden.notes);
-    sudden.inner.render(0, 0, 0.016);
+    sudden.inner.render(0, 0, 0, 0.016);
     expect(frames[1]!.visibility).toEqual({ appearAt: 0.55 });
   });
 

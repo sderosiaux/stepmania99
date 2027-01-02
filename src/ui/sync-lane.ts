@@ -5,8 +5,8 @@ import { fitCanvas } from './dom';
 // ============================================================================
 // One lane, one fixed receptor, arrows scrolling onto it: the eyes-open half of
 // both sync screens. Calibration feeds it a metronome, Sync song the song's
-// own beat grid. Both pass times taken from the gameplay clock
-// (`songTimeAt - offset`), so what lines up here lines up in a song.
+// own beat grid. Both pass times taken from the gameplay clock, ahead by what
+// the screen takes, so what lines up here lines up in a song.
 //
 // One lane instead of four: nothing to read, the eyes stay on the receptor and
 // a 22.5 ms gap is a few pixels that can be seen.

@@ -26,8 +26,12 @@ export const DRILL_JUDGMENT = {
   AAAA: { keeps: 'marvelous', loses: 'perfect' },
 } as const;
 
-/** Practice: a loop with no stop, or a grade to hold */
-export const PRACTICE_MODES = ['loop', ...DRILL_GRADES] as const;
+/** Did this judgment leave the grade standing? */
+export const keeps = (grade: DrillGrade, e: JudgeEvent): boolean =>
+  e.kind === 'hold' ? e.grade === 'ok' : e.kind === 'tap' && (e.grade === 'marvelous' || e.grade === DRILL_JUDGMENT[grade].keeps);
+
+/** Practice: a loop with no stop, the same with arrows that vanish (core/blind.ts), or a grade to hold */
+export const PRACTICE_MODES = ['loop', 'hidden', ...DRILL_GRADES] as const;
 export type PracticeMode = (typeof PRACTICE_MODES)[number];
 
 const BAR_BEATS = 4;
@@ -151,8 +155,7 @@ export class Drill {
   /** An arrow was judged. True when it cost the grade */
   judge(e: JudgeEvent): boolean {
     if (e.kind === 'tap') this.arrows++;
-    const kept = e.kind === 'hold' ? e.grade === 'ok' : e.kind === 'tap' && (e.grade === 'marvelous' || e.grade === DRILL_JUDGMENT[this.grade].keeps);
-    if (!kept) {
+    if (!keeps(this.grade, e)) {
       const { time, lane } = e.note;
       if (e.kind === 'tap' && e.grade !== 'miss') this.slips.push({ time, lane, kind: e.offset < 0 ? 'early' : 'late', ms: Math.abs(e.offset) });
       else this.slips.push({ time, lane, kind: e.kind === 'tap' ? 'missed' : e.kind === 'hold' ? 'freeze' : 'mine', ms: 0 });

@@ -4,7 +4,8 @@ import { keyLabel } from '../arcade/keys';
 import { gradeForOffset } from '../core/judge';
 import { JUDGMENT_LABEL, THEME } from '../render/theme';
 import { activeKeyMapping, DEFAULT_KEY_MAPPING, laneForKeyCode, type KeyMapping } from '../input/key-mapping';
-import { type JudgmentGrade } from '../types';
+import { arrowLead, displayDelay } from '../render/display-delay';
+import type { JudgmentGrade, Settings } from '../types';
 import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-lane';
 
 // ============================================================================
@@ -15,11 +16,11 @@ import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-
 // the measurement. Taps use event timestamps mapped through the same output
 // clock as gameplay, with IQR outlier rejection.
 //
-// Step 2 (verify): once 24 taps are collected (or when checking the current
-// offset directly via V), a single centered arrow approaches one fixed receptor
-// every 1.2 s with a sharp flash right on each clap, driven by the exact
-// gameplay clock (`songTimeAt(now) - offset`). Open your eyes to confirm sync,
-// optionally tap along to see live hit ms, nudge with [ / ], then press Enter.
+// Step 2 (verify): once 24 taps are collected (or directly via V), a single
+// centered arrow approaches one fixed receptor every 1.2 s with a sharp flash
+// right on each clap, on the exact gameplay clock. [ and ] move the arrow until
+// the eyes agree with the ears. They do not touch the offset: the hands were
+// measured with the eyes closed, and the screen is late for the eyes only.
 // ============================================================================
 
 const BPM = 100;
@@ -32,11 +33,14 @@ const TARGET_TAPS = 24;
 const MAX_DEVIATION_MS = 250;
 /** The track spans ±this around the current offset */
 const TRACK_RANGE_MS = 160;
-const OFFSET_LIMIT_MS = 300;
+const EYE_LIMIT_MS = 100;
 const MAX_TEST_TAPS = 8;
 
+/** What this screen measures: the hands by ear, then the eyes */
+export type Calibration = Pick<Settings, 'offsetMs' | 'arrowsAhead' | 'eyeMs'>;
+
 export interface CalibrationCallbacks {
-  onDone: (offsetMs: number | null) => void;
+  onDone: (result: Calibration | null) => void;
 }
 
 export function robustOffset(deviations: number[]): { offset: number; spread: number } | null {
@@ -53,7 +57,6 @@ export function robustOffset(deviations: number[]): { offset: number; spread: nu
 }
 
 const fmt = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
-const clampOffset = (ms: number): number => Math.max(-OFFSET_LIMIT_MS, Math.min(OFFSET_LIMIT_MS, Math.round(ms)));
 
 export class CalibrationScreen {
   private readonly root: HTMLElement;
@@ -63,8 +66,9 @@ export class CalibrationScreen {
   private visible = false;
   private phase: 'tap' | 'verify' = 'tap';
   private result: { offset: number; spread: number } | null = null;
-  /** Offset currently being previewed in verify mode */
+  /** Offset the visual check runs at */
   private candidate = 0;
+  private arrows: Pick<Settings, 'arrowsAhead' | 'eyeMs'> = { arrowsAhead: true, eyeMs: 0 };
   /** Live test taps made during visual verification (recent errors in ms) */
   private testTaps: { offset: number; grade: JudgmentGrade; at: number }[] = [];
   /** Offset in the settings when the screen opened: the track's middle line */
@@ -82,10 +86,11 @@ export class CalibrationScreen {
     parent.appendChild(this.root);
   }
 
-  async show(currentOffset: number, cmod = 500, keyMapping: KeyMapping | null = null): Promise<void> {
+  async show({ offsetMs: currentOffset, arrowsAhead, eyeMs }: Calibration, cmod = 500, keyMapping: KeyMapping | null = null): Promise<void> {
     this.visible = true;
     this.current = currentOffset;
     this.candidate = currentOffset;
+    this.arrows = { arrowsAhead, eyeMs };
     this.cmod = cmod;
     this.laneKeys = activeKeyMapping(keyMapping);
     this.phase = 'tap';
@@ -111,9 +116,9 @@ export class CalibrationScreen {
             </div>
           </div>
           <div class="calib-nudge">
-            <button class="btn" data-nudge="-5" title="Arrows arrive earlier (Shift+[ for −1 ms)"><kbd>[</kbd> −5 ms</button>
-            <div class="calib-nudge-val"><span>Offset</span><b>${fmt(currentOffset)}</b></div>
-            <button class="btn" data-nudge="5" title="Arrows arrive later (Shift+] for +1 ms)">+5 ms <kbd>]</kbd></button>
+            <button class="btn" data-nudge="5" title="Shift+[ for 1 ms"><kbd>[</kbd> 5 ms sooner</button>
+            <div class="calib-nudge-val"><span>Arrows drawn ahead</span><b></b></div>
+            <button class="btn" data-nudge="-5" title="Shift+] for 1 ms">5 ms later <kbd>]</kbd></button>
           </div>
           <p class="calib-verify-hint">Arrow still <b>below</b> the receptor on the clap → <kbd>[</kbd> · already <b>above</b> → <kbd>]</kbd></p>
         </div>
@@ -178,7 +183,7 @@ export class CalibrationScreen {
   /** Switch to the single-lane visual sync check on a calm 1.2 s clap cadence */
   private enterVerify(offset: number, chime: boolean): void {
     this.phase = 'verify';
-    this.candidate = clampOffset(offset);
+    this.candidate = offset;
     this.testTaps = [];
     this.syncPhaseView();
     this.renderTestTap();
@@ -187,13 +192,12 @@ export class CalibrationScreen {
     if (chime) audio.play1('ui-select');
   }
 
-  private nudge(delta: number): void {
-    const next = clampOffset(this.candidate + delta);
-    if (next === this.candidate) return;
-    this.candidate = next;
-    this.testTaps = [];
+  /** Arrows `ms` sooner */
+  private nudge(ms: number): void {
+    const eyeMs = Math.max(-EYE_LIMIT_MS, Math.min(EYE_LIMIT_MS, this.arrows.eyeMs + ms));
+    if (eyeMs === this.arrows.eyeMs) return;
+    this.arrows.eyeMs = eyeMs;
     audio.play1('ui-change', { gain: 0.6 });
-    this.renderTestTap();
     this.updateReadout();
   }
 
@@ -237,8 +241,8 @@ export class CalibrationScreen {
   }
 
   private apply(): void {
-    if (this.phase === 'verify') this.close(this.candidate);
-    else if (this.result && this.deviations.length >= TARGET_TAPS / 2) this.close(this.result.offset);
+    if (this.phase === 'verify') this.close({ offsetMs: this.candidate, ...this.arrows });
+    else if (this.result && this.deviations.length >= TARGET_TAPS / 2) this.close({ offsetMs: this.result.offset, ...this.arrows });
   }
 
   private syncPhaseView(): void {
@@ -262,8 +266,8 @@ export class CalibrationScreen {
     if (e.code === 'Escape') return !e.repeat && this.close(null);
     if (e.code === 'KeyR') return !e.repeat && this.restart();
     if (this.phase === 'verify') {
-      if (e.code === 'BracketLeft') return this.nudge(e.shiftKey ? -1 : -5);
-      if (e.code === 'BracketRight') return this.nudge(e.shiftKey ? 1 : 5);
+      if (e.code === 'BracketLeft') return this.nudge(e.shiftKey ? 1 : 5);
+      if (e.code === 'BracketRight') return this.nudge(e.shiftKey ? -1 : -5);
       if (e.code === 'Enter' && !e.repeat) return this.apply();
       if (!e.repeat && (laneForKeyCode(e.code, this.laneKeys) !== undefined || e.code === 'Space')) this.recordTestTap(e.timeStamp);
       return;
@@ -300,7 +304,8 @@ export class CalibrationScreen {
   private drawVerify(now: number): void {
     const canvas = this.root.querySelector('.calib-preview') as HTMLCanvasElement | null;
     if (!canvas) return;
-    const songNow = audio.songTimeAt(now) - this.candidate;
+    // As it will be when this frame is seen
+    const songNow = audio.songTimeAt(now) - this.candidate + arrowLead(this.arrows);
     const curBeat = Math.floor(songNow / VERIFY_BEAT_MS);
     const arrows: number[] = [];
     for (let b = Math.max(0, Math.floor((songNow - LANE_PAST_MS) / VERIFY_BEAT_MS)); b * VERIFY_BEAT_MS <= songNow + LANE_AHEAD_MS; b++) {
@@ -326,17 +331,12 @@ export class CalibrationScreen {
     const dev = activeAudioOutputName();
     const devPrefix = dev ? `Output <b>${dev.replace(/[&<>]/g, '')}</b> · ` : '';
     if (this.phase === 'verify') {
-      (this.root.querySelector('.calib-nudge-val b') as HTMLElement).textContent = fmt(this.candidate);
+      const { arrowsAhead, eyeMs } = this.arrows;
+      (this.root.querySelector('.calib-nudge-val b') as HTMLElement).textContent = `${Math.round(arrowLead(this.arrows))} ms`;
       apply.disabled = false;
-      if (this.result) {
-        const { offset, spread } = this.result;
-        const quality = spread < 12 ? 'very consistent' : spread < 25 ? 'consistent' : 'noisy';
-        const nudged = this.candidate !== offset ? ` · measured ${fmt(offset)}` : '';
-        readout.innerHTML = `${devPrefix}Sync check at <b>${fmt(this.candidate)}</b>${nudged} · spread ${spread.toFixed(0)} ms (${quality}) · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to re-tap`;
-      } else {
-        const vsCurrent = this.candidate === this.current ? 'your current offset' : `was ${fmt(this.current)}`;
-        readout.innerHTML = `${devPrefix}Sync check at <b>${fmt(this.candidate)}</b> (${vsCurrent}) · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to tap test`;
-      }
+      const hands = this.result ? `${fmt(this.candidate)}</b>, spread ${this.result.spread.toFixed(0)} ms` : `${fmt(this.candidate)}</b>`;
+      const screen = arrowsAhead ? `${Math.round(displayDelay.ms)} ms` : 'not counted';
+      readout.innerHTML = `${devPrefix}Hands <b>${hands} · screen <b>${screen}</b> · eyes <b>${fmt(eyeMs)}</b> · <kbd>Enter</kbd> to apply, <kbd>${keyLabel('KeyR')}</kbd> to tap again`;
       return;
     }
     if (!this.result) {
@@ -352,13 +352,13 @@ export class CalibrationScreen {
     apply.disabled = n < TARGET_TAPS / 2;
   }
 
-  private close(offset: number | null): void {
+  private close(result: Calibration | null): void {
     this.visible = false;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKey);
     audio.stopSong();
     this.root.classList.add('hidden');
-    audio.play1(offset === null ? 'ui-back' : 'ui-select');
-    this.cb.onDone(offset);
+    audio.play1(result === null ? 'ui-back' : 'ui-select');
+    this.cb.onDone(result);
   }
 }

@@ -75,10 +75,10 @@ export function coach(hits: HitSample[]): string[] {
   const lines: string[] = [];
   lines.push(
     `With a spread of σ ${all.sd.toFixed(1)} ms, about ${Math.round(expected * 100)}% of hits can land Marvelous` +
-      (centered - expected > 0.03 ? `; ${Math.round(centered * 100)}% if your timing were centered (offset ${all.mean >= 0 ? '+' : ''}${all.mean.toFixed(0)} ms).` : '.')
+      (centered - expected > 0.03 ? `; ${Math.round(centered * 100)}% if they were centered.` : '.')
   );
   const target = all.marvelous < 0.85 ? 0.9 : 0.97;
-  lines.push(`${Math.round(target * 100)}% Marvelous needs σ ≈ ${sdForShare(target).toFixed(1)} ms. Consistency, not the offset, is the lever.`);
+  lines.push(`${Math.round(target * 100)}% Marvelous needs σ ≈ ${sdForShare(target).toFixed(1)} ms, however well they are centered.`);
 
   const groups = breakdown(hits, 15);
   const drift = groups.filter((g) => g.label !== 'Singles').sort((a, b) => Math.abs(b.mean - all.mean) - Math.abs(a.mean - all.mean))[0];

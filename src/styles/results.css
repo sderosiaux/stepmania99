@@ -72,6 +72,7 @@
 .res-timing-head { display: flex; gap: 1.6rem; align-items: baseline; flex-wrap: wrap; color: var(--text-secondary); font-size: 0.9rem; }
 .res-timing-head h3 { font: 800 0.9rem var(--font-display); letter-spacing: 0.3em; color: var(--text-primary); text-transform: uppercase; }
 .res-timing-head b { color: var(--text-primary); font-family: var(--font-display); }
+.res-usual { color: var(--text-muted); font-size: 0.85em; }
 .res-offset-meta { display: inline-flex; align-items: center; gap: 0.45rem; }
 .res-offset-meta .res-song-off { color: var(--accent-gold); }
 .res-offset-meta .chip:hover { border-color: var(--accent-gold); color: var(--accent-gold); }

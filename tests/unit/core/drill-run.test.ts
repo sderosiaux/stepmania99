@@ -18,6 +18,7 @@ vi.mock('../../../src/multiplayer/game-manager', () => ({ multiplayerGameManager
 
 import { GameController, type GameOptions } from '../../../src/core/game';
 import type { DrillGrade } from '../../../src/core/drill';
+import { displayDelay } from '../../../src/render/display-delay';
 import { DEFAULT_SETTINGS, DIRECTIONS, type Chart, type Note, type Song } from '../../../src/types';
 import type { Stage } from '../../../src/render/stage';
 import type { Hud, HudFrame } from '../../../src/render/hud';
@@ -51,7 +52,7 @@ describe('hold drill, played', () => {
   // 120 BPM, an arrow every half second from 1 s: checkpoints 4 s apart at first, on even seconds from 0
   const note = (i: number): Note => ({ id: i, time: 1000 + i * 500, beat: 2 + i, lane: i % 4, direction: DIRECTIONS[i % 4]!, type: 'tap', quant: 4 });
   /** `freeze`: an arrow held for 2 s */
-  const start = async (count = 20, grade: DrillGrade = 'AAA', opts: Partial<GameOptions> & { assistTick?: boolean; freeze?: number } = {}) => {
+  const start = async (count = 20, grade: DrillGrade | null = 'AAA', opts: Partial<GameOptions> & { assistTick?: boolean; arrowsAhead?: boolean; freeze?: number } = {}) => {
     const best = { arrows: 2, ms: 1200 };
     const chart: Chart = { difficulty: 'Hard', level: 5, notes: Array.from({ length: count }, (_, i) => (i === opts.freeze ? { ...note(i), type: 'hold', endTime: note(i).time + 2000, endBeat: note(i).beat + 4 } : note(i))), timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [], delays: [] } };
     const song: Song = { id: 's', title: 'S', artist: 'A', bpm: 120, musicFile: '', previewStart: 0, previewLength: 0, charts: [chart], timing: chart.timing, silent: true };
@@ -59,13 +60,13 @@ describe('hold drill, played', () => {
     const shown: HudFrame[] = [];
     const [crest, slip, keep, combo] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
     const stage = fake<Stage>({
-      playfield: fake({ update: (f: PlayfieldFrame) => void field.push(f) }), background: fake({ crest }),
+      playfield: fake({ update: (f: PlayfieldFrame) => void field.push(f), wayMs: () => 700 }), inSightMs: () => 567, background: fake({ crest }),
       laneScreenSpan: () => [0.3, 0.7], receptorScreenY: () => 0.2, size: { width: 800, height: 600 },
     });
-    const { assistTick = false, freeze: _freeze, ...more } = opts;
-    const game = new GameController(stage, fake<Hud>({ update: (f: HudFrame) => void shown.push(f), slip, combo }), { ...DEFAULT_SETTINGS, assistTick });
+    const { assistTick = false, arrowsAhead = false, freeze: _freeze, ...more } = opts;
+    const game = new GameController(stage, fake<Hud>({ update: (f: HudFrame) => void shown.push(f), slip, combo }), { ...DEFAULT_SETTINGS, arrowsAhead, assistTick });
     running = game;
-    await game.start(song, chart, { autoplay: false, multiplayer: false, drill: { grade, best: () => best, keep }, ...more });
+    await game.start(song, chart, { autoplay: false, multiplayer: false, ...(grade ? { drill: { grade, best: () => best, keep } } : {}), ...more });
     const inner = game as unknown as { phase: string; judge: { getNotes(): readonly Note[]; get(n: Note): { grade?: string; hold?: { active: boolean } } } };
     /** `ms` of real time, frame by frame */
     const run = (ms: number) => {
@@ -192,6 +193,73 @@ describe('hold drill, played', () => {
     expect(r.inner.phase).toBe('halted');
   });
 
+  it('drawn ahead, the field comes back to the press within a tenth of a second, and the press is judged as before', async () => {
+    const r = await start(20, 'AAA', { arrowsAhead: true });
+    r.hit(0);
+    // 20 ms, as long as no key has told how late the screen is
+    expect(r.field.at(-1)).toMatchObject({ songTime: audio.clock.song + 20, ahead: 20 });
+    r.hit(1, 62);
+    expect(r.slip).toHaveBeenCalledWith(expect.objectContaining({ kind: 'late', ms: 62 }));
+    expect(r.field.at(-1)!.songTime).toBeGreaterThan(1562);
+    r.run(100);
+    expect(r.field.at(-1)).toMatchObject({ songTime: 1562, ahead: 0 });
+  });
+
+  it('keeps every arrow of every try, the ones that got away too, until the player leaves', async () => {
+    const keepHits = vi.fn();
+    const r = await start(20, 'AAA', { keepHits });
+    r.hit(0, -5);
+    r.hit(1, 62);
+    r.run(1500);
+    r.hit(0, 3);
+    r.to(1800);
+    expect(r.inner.phase).toBe('halted');
+    r.game.stop();
+    r.game.stop();
+    expect(keepHits.mock.calls).toEqual([[{ times: [1000, 1500, 1000, 1500], lanes: [0, 1, 0, 1], offsets: [-5, 62, 3, NaN] }, 0, 0]]);
+  });
+
+  it('starting over and closing the window keep what was played, with how far ahead it was drawn; an autoplay is nobody’s', async () => {
+    const keepHits = vi.fn();
+    const r = await start(20, 'AAA', { keepHits, arrowsAhead: true });
+    r.hit(0);
+    r.game.pause();
+    r.game.restart();
+    expect(keepHits.mock.calls).toEqual([[expect.objectContaining({ times: [1000] }), 20, 0]]);
+    r.hit(0);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(keepHits).toHaveBeenCalledTimes(2);
+    r.game.stop();
+    const machine = await start(20, null, { keepHits, autoplay: true });
+    machine.to(3000);
+    machine.game.stop();
+    expect(keepHits).toHaveBeenCalledTimes(2);
+  });
+
+  it('follows the screen when its delay changes in the middle of a song, and stands still ahead too while paused on the way back', async () => {
+    const r = await start(20, 'AAA', { arrowsAhead: true });
+    r.hit(0);
+    displayDelay.ms = 40;
+    try {
+      r.hit(1);
+      expect(r.field.at(-1)!.ahead).toBeLessThan(40);
+      for (let i = 2; i < 8; i++) r.hit(i);
+      expect(r.field.at(-1)!.ahead).toBeCloseTo(40, 0);
+      r.hit(8, 62);
+      while (r.inner.phase !== 'rewinding') r.run(FRAME);
+      r.game.pause();
+      r.run(50);
+      const [from] = audio.play.mock.lastCall!;
+      expect(r.field.at(-1)!.songTime).toBeCloseTo(from + 40, 0);
+    } finally {
+      displayDelay.ms = 20;
+    }
+  });
+
+  it('a game left while its song loads has nothing to keep', () => {
+    expect(() => new GameController(fake<Stage>({}), fake<Hud>({}), DEFAULT_SETTINGS).stop()).not.toThrow();
+  });
+
   it('Esc is heard while it is stopped: it waits at the start of the next try', async () => {
     const r = await start();
     r.hit(0, 62);
@@ -310,5 +378,60 @@ describe('hold drill, played', () => {
     for (let i = 0; i < 16; i++) r.hit(i);
     r.run(5000);
     expect(done).toHaveBeenCalledOnce();
+  });
+
+  describe('hidden practice', () => {
+    const hidden = (count: number, over: Partial<GameOptions> = {}) => {
+      const keepHidden = vi.fn();
+      return start(count, null, { practice: { from: 1000, to: note(count - 1).time, hidden: true }, hiddenBook: { best: () => 100, keep: keepHidden }, ...over }).then((r) => ({ ...r, keepHidden }));
+    };
+    const shown = (r: { shown: HudFrame[] }) => r.shown.at(-1)!.hidden!;
+    const gone = (r: { field: PlayfieldFrame[] }) => r.field.at(-1)!.visibility!.vanishAt! * 700;
+
+    it('arrows vanish sooner once the count is known to be full, without a jump, and a best that is beaten is kept', async () => {
+      const keepHits = vi.fn();
+      const r = await hidden(60, { keepHits });
+      for (let i = 0; i < 16; i++) r.hit(i);
+      expect([shown(r).ms, gone(r)]).toEqual([100, 100]);
+      r.run(FRAME * Math.ceil(250 / FRAME));
+      expect(shown(r).ms).toBe(150);
+      expect(gone(r)).toBeGreaterThan(100);
+      expect(gone(r)).toBeLessThan(150);
+      r.run(100);
+      expect(gone(r)).toBeCloseTo(150);
+      // 100 was the best already
+      expect([r.keepHidden.mock.calls.length, shown(r)]).toEqual([0, { ms: 150, best: 100, beaten: false }]);
+      for (let i = 16; i < 33; i++) r.hit(i);
+      r.run(300);
+      expect([r.keepHidden.mock.calls, shown(r), r.crest.mock.calls.length]).toEqual([[[150]], { ms: 200, best: 150, beaten: true }, 1]);
+      r.game.stop();
+      expect(keepHits).toHaveBeenCalledWith(expect.objectContaining({ times: expect.any(Array) }), 0, 150);
+    });
+
+    it('goes on from one lap to the next', async () => {
+      const r = await hidden(17);
+      for (let i = 0; i < 17; i++) r.hit(i);
+      r.run(700);
+      expect([shown(r).ms, audio.play.mock.calls.length]).toEqual([150, 2]);
+      for (let i = 0; i < 16; i++) r.hit(i);
+      r.run(300);
+      expect(shown(r).ms).toBe(200);
+    });
+
+    it('comes back at the third slip, and a new start goes back to the first step', async () => {
+      const r = await hidden(60);
+      for (let i = 0; i < 17; i++) r.hit(i);
+      expect(shown(r).ms).toBe(150);
+      r.hit(17, 62);
+      r.hit(18, 62);
+      expect(shown(r).ms).toBe(150);
+      r.hit(19, 62);
+      expect(shown(r).ms).toBe(100);
+      for (let i = 20; i < 38; i++) r.hit(i);
+      expect(shown(r).ms).toBe(150);
+      r.game.restart();
+      r.run(FRAME);
+      expect(shown(r).ms).toBe(100);
+    });
   });
 });

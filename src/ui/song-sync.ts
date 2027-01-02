@@ -1,4 +1,4 @@
-import { TIMING_WINDOWS, type Difficulty, type JudgmentGrade } from '../types';
+import { TIMING_WINDOWS, type Difficulty, type JudgmentGrade, type Settings } from '../types';
 import type { SongEntry } from '../core/manifest';
 import { assetUrl, loadSong, songDir } from '../core/loader';
 import { gradeForOffset } from '../core/judge';
@@ -7,10 +7,12 @@ import { audio } from '../audio';
 import { input } from '../input';
 import { activeKeyMapping, DEFAULT_KEY_MAPPING, type KeyMapping } from '../input/key-mapping';
 import { keyLabel } from '../arcade/keys';
+import { arrowLead, waiting } from '../render/display-delay';
 import { JUDGMENT_LABEL, THEME } from '../render/theme';
 import { robustOffset } from './calibration';
 import { escapeHtml, fitCanvas } from './dom';
-import { SONG_OFFSET_LIMIT_MS } from './storage';
+import { clampSongOffset, getHand, getSongOffset, getSongSync, learnHand } from './storage';
+import { syncedSongs } from './synced-songs';
 import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-lane';
 
 // ============================================================================
@@ -28,6 +30,9 @@ import { LANE_AHEAD_MS, LANE_PAST_MS, drawSyncLane, lanePxPerSec } from './sync-
 //   partly to it: the gap reads as a fraction of the real one, and a constant
 //   personal bias is added again on every pass. That is how the live Auto-sync
 //   ran away. The correction is proposed, never applied on its own.
+//   The hand has a lag of its own on music, which the claps of the calibration
+//   do not show: 18 ms for the player it was measured on, the same on six songs.
+//   A song known to be in sync gives it away, and it comes off the other ones.
 //
 // 3 Check: red quarter notes scroll on the gameplay clock at the new offset
 //   and are judged like in a song. This step confirms, it does not measure:
@@ -88,7 +93,6 @@ const STEPS: Record<SyncMode, { label: string; sub: string }> = {
 };
 
 const fmt = (ms: number): string => `${ms > 0 ? '+' : ''}${ms} ms`;
-const clampOffset = (ms: number): number => Math.max(-SONG_OFFSET_LIMIT_MS, Math.min(SONG_OFFSET_LIMIT_MS, Math.round(ms)));
 const fmtTime = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -174,9 +178,16 @@ export class SongSyncScreen {
   private mode: SyncMode = 'listen';
   private offset = 0;
   private initial = 0;
+  /** What the song's own audio calls for (ui/synced-songs.ts), and whether it was measured */
+  private heard = { ms: 0, sure: false };
   /** Global hardware offset (real ms): taps and arrows are read through it, as in a song */
   private globalOffset = 0;
+  /** Where the judge is centered (Settings.judgeMs): the Check step judges like a song */
+  private judgeMs = 0;
+  /** How late this hand taps music (ui/storage.ts). Null until a pass on a song in sync has told */
+  private hand: number | null = null;
   private cmod = 500;
+  private arrows: Pick<Settings, 'arrowsAhead' | 'eyeMs'> = { arrowsAhead: false, eyeMs: 0 };
   private laneKeys: KeyMapping = DEFAULT_KEY_MAPPING;
   private muted = false;
   private durationMs = 0;
@@ -211,18 +222,18 @@ export class SongSyncScreen {
   async show(
     entry: SongEntry,
     difficulty: Difficulty,
-    currentOffset: number,
-    globalOffsetMs = 0,
-    cmod = 500,
-    keyMapping: KeyMapping | null = null
+    { offsetMs, judgeMs, cmod, keyMapping, arrowsAhead, eyeMs }: Settings
   ): Promise<void> {
     const tok = ++this.token;
     this.visible = true;
     this.mode = 'listen';
-    this.offset = clampOffset(currentOffset);
-    this.initial = this.offset;
-    this.globalOffset = globalOffsetMs;
+    this.offset = this.initial = getSongOffset(entry.id);
+    this.heard = getSongSync(entry.id) ?? { ms: 0, sure: false };
+    this.globalOffset = offsetMs;
+    this.judgeMs = judgeMs;
+    this.hand = getHand(offsetMs);
     this.cmod = cmod;
+    this.arrows = { arrowsAhead, eyeMs };
     this.laneKeys = activeKeyMapping(keyMapping);
     this.muted = false;
     this.beats = [];
@@ -280,7 +291,7 @@ export class SongSyncScreen {
         <div class="calib-actions">
           <button class="btn" data-act="cancel"><kbd>Esc</kbd> Cancel</button>
           <button class="btn" data-act="mute"><kbd>Space</kbd> Mute claps</button>
-          <button class="btn" data-act="reset"><kbd>0</kbd> Reset 0 ms</button>
+          <button class="btn" data-act="reset"><kbd>0</kbd> Reset ${fmt(this.heard.ms)}</button>
           <button class="btn btn-primary" data-act="apply"><kbd>Enter</kbd> Save</button>
         </div>
       </div>`;
@@ -288,7 +299,7 @@ export class SongSyncScreen {
     this.root.querySelector('[data-act="cancel"]')!.addEventListener('click', () => this.close(null));
     this.root.querySelector('[data-act="apply"]')!.addEventListener('click', () => this.close(this.offset));
     this.root.querySelector('[data-act="mute"]')!.addEventListener('click', () => this.toggleMute());
-    this.root.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.setOffset(0));
+    this.root.querySelector('[data-act="reset"]')!.addEventListener('click', () => this.setOffset(this.heard.ms));
     this.root.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach((b) =>
       b.addEventListener('click', (e) => this.nudge(Math.sign(Number(b.dataset.nudge)) * (e.shiftKey ? 1 : 5)))
     );
@@ -309,7 +320,12 @@ export class SongSyncScreen {
       const url = assetUrl(songDir(entry), entry.musicFile);
       if (!url) throw new Error('No audio file for this song');
       const [buffer, song] = await Promise.all([audio.loadMusic(url), loadSong(entry).catch(() => null)]);
+      // What its audio calls for comes first: taps would be read as an error of the song when they are the hand
+      if (song) await syncedSongs.read(song);
       if (!this.visible || tok !== this.token) return;
+      this.heard = getSongSync(entry.id) ?? this.heard;
+      if (this.offset === this.initial) this.offset = this.initial = getSongOffset(entry.id);
+      (this.root.querySelector('[data-act="reset"]') as HTMLElement).innerHTML = `<kbd>0</kbd> Reset ${fmt(this.heard.ms)}`;
 
       const chart = song?.charts.find((c) => c.difficulty === difficulty) ?? song?.charts[0];
       const timing = buildTimingData(chart?.timing ?? entry.timing);
@@ -415,7 +431,7 @@ export class SongSyncScreen {
   /** A press from the gameplay input queue, at its own timestamp */
   private onTap(timestamp: number): void {
     const heard = audio.songTimeAt(timestamp);
-    const hit = nearestBeat(this.beats, heard - this.globalOffset - this.offset);
+    const hit = nearestBeat(this.beats, heard - this.globalOffset - this.offset - (this.mode === 'check' ? this.judgeMs : 0));
     if (!hit || Math.abs(hit.dev) > MAX_TAP_DEV_MS) return;
     if (this.mode === 'check') {
       const grade = gradeForOffset(hit.dev);
@@ -433,10 +449,18 @@ export class SongSyncScreen {
 
   private finishPass(): void {
     const stats = robustOffset(this.devs);
-    const taps = this.devs;
+    let taps = this.devs;
     this.devs = [];
     if (!stats || this.mode === 'listen') return;
-    this.passes.push({ mode: this.mode, at: this.offset, median: stats.offset, spread: stats.spread, taps });
+    let median = stats.offset;
+    if (this.mode === 'tap') {
+      // On a song in sync, counted from its beat: what is left is the hand. On another, the hand comes off
+      const off = this.heard.sure ? this.heard.ms - this.offset : Math.round(this.hand ?? 0);
+      median -= off;
+      taps = taps.map((ms) => ms - off);
+      if (this.heard.sure && stats.spread < NOISY_MS) this.hand = learnHand(this.globalOffset, median);
+    }
+    this.passes.push({ mode: this.mode, at: this.offset, median, spread: stats.spread, taps });
     if (this.passes.length > MAX_PASSES) this.passes.shift();
     // The player is looking away: the pass ends on a sound
     audio.play1('ui-select');
@@ -449,11 +473,11 @@ export class SongSyncScreen {
     return last && last.mode === this.mode && last.at === this.offset ? last : null;
   }
 
-  /** The offset the last blind pass calls for. A pass with arrows never proposes one: it reads low */
+  /** The offset the last blind pass calls for. A pass with arrows never proposes one: it reads low. Nor does one on a song in sync: it reads the hand */
   private get proposal(): number | null {
     const pass = this.freshPass;
-    if (!pass || pass.mode !== 'tap' || passVerdict(pass) !== 'off') return null;
-    const target = clampOffset(this.offset + pass.median);
+    if (!pass || pass.mode !== 'tap' || this.heard.sure || passVerdict(pass) !== 'off') return null;
+    const target = clampSongOffset(this.offset + pass.median);
     return target === this.offset ? null : target;
   }
 
@@ -469,7 +493,7 @@ export class SongSyncScreen {
   }
 
   private setOffset(value: number): void {
-    const next = clampOffset(value);
+    const next = clampSongOffset(value);
     if (next === this.offset) return;
     this.offset = next;
     // The grid moved: taps made against the old one cannot be mixed with the next ones
@@ -493,7 +517,7 @@ export class SongSyncScreen {
     if (e.code === 'BracketLeft') return this.nudge(e.shiftKey ? -1 : -5);
     if (e.code === 'BracketRight') return this.nudge(e.shiftKey ? 1 : 5);
     if (e.repeat) return;
-    if (e.code === 'Digit0' || e.code === 'Numpad0') return this.setOffset(0);
+    if (e.code === 'Digit0' || e.code === 'Numpad0') return this.setOffset(this.heard.ms);
     if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') return this.setMode(MODES[Number(e.code.slice(5)) - 1]!);
     if (e.code === 'KeyO') return this.applyProposal();
     // Past the Listen step the arrows are taps, and they come through the input queue
@@ -542,10 +566,11 @@ export class SongSyncScreen {
   private drawLane(now: number): void {
     const canvas = this.root.querySelector('.calib-preview') as HTMLCanvasElement | null;
     if (!canvas) return;
-    const songNow = audio.songTimeAt(now) - this.globalOffset - this.offset;
+    const lead = arrowLead(this.arrows);
+    const songNow = audio.songTimeAt(now) - this.globalOffset - this.offset + lead;
     const arrows: number[] = [];
     for (let i = firstBeatFrom(this.beats, songNow - LANE_PAST_MS); i < this.beats.length && this.beats[i]!.time <= songNow + LANE_AHEAD_MS; i++) {
-      if (!this.hitBeats.has(i)) arrows.push(this.beats[i]!.time - songNow);
+      if (!this.hitBeats.has(i)) arrows.push(waiting(this.beats[i]!.time - songNow, lead));
     }
     const hit = this.lastHit;
     const age = hit ? now - hit.at : Infinity;
@@ -566,26 +591,37 @@ export class SongSyncScreen {
   }
 
   private readoutHtml(): string {
-    if (this.mode === 'listen') return 'Only this song moves: the global hardware offset stays untouched.';
+    if (this.mode === 'listen') {
+      return this.heard.sure
+        ? `Measured in its own audio, this song calls for <b>${fmt(this.heard.ms)}</b>, give or take 1 ms. <kbd>0</kbd> goes back to it.`
+        : 'Only this song moves: the global hardware offset stays untouched.';
+    }
     const pass = this.freshPass;
     if (!pass) {
       // Before the first pass the row above already says what to do
-      if (this.passes.length === 0) return '';
+      if (this.passes.length === 0) return this.mode === 'tap' && !this.heard.sure && this.hand === null ? 'Hands tap music a little late. One pass on a ✓ song first, and yours is taken off this one.' : '';
       return this.mode === 'tap' ? 'No reading at this offset yet. Tap the beat until the chime.' : 'No reading at this offset yet. Play the reds until the chime.';
     }
     const spread = `spread ${pass.spread.toFixed(0)} ms`;
     const verdict = passVerdict(pass);
     if (verdict === 'noisy') return `Too scattered to trust (${spread}). Pick a section with a clear kick, or tap every other beat.`;
+    if (pass.mode === 'tap' && this.heard.sure) {
+      const back = this.offset === this.heard.ms ? '' : ` <kbd>0</kbd> puts the arrows back on its beat (${fmt(this.heard.ms)}).`;
+      return `This song is in sync with its own audio: what you tapped is your hand, <b>${side(pass.median)}</b> on music (${spread}). It is taken off when you tap other songs.${back}`;
+    }
     if (pass.mode === 'tap') {
-      if (verdict === 'centered') return `In sync by ear: your taps sit <b>${fmt(pass.median)}</b> off the grid (${spread}). <kbd>3</kbd> to check it with arrows.`;
+      const own = this.hand === null ? '' : `, your own ${fmt(Math.round(this.hand))} taken off`;
+      if (verdict === 'centered') return `In sync by ear: your taps sit <b>${fmt(pass.median)}</b> off the grid (${spread}${own}). <kbd>3</kbd> to check it with arrows.`;
       const target = this.proposal;
       if (target === null) return `Your taps sit <b>${side(pass.median)}</b> (${spread}), but the offset is at its limit.`;
-      return `<span class="sync-proposal"><span>Your taps sit <b>${side(pass.median)}</b> (${spread})</span><button class="btn" data-act="propose"><kbd>${keyLabel('KeyO')}</kbd> Set offset to ${fmt(target)}</button></span>`;
+      return `<span class="sync-proposal"><span>Your taps sit <b>${side(pass.median)}</b> (${spread}${own})</span><button class="btn" data-act="propose"><kbd>${keyLabel('KeyO')}</kbd> Set offset to ${fmt(target)}</button></span>`;
     }
     if (verdict === 'centered') return `Locked in: <b>${fmt(pass.median)}</b> with arrows (${spread}). <kbd>Enter</kbd> to save.`;
-    const blindCentered = this.passes.some((p) => p.mode === 'tap' && p.at === this.offset && passVerdict(p) === 'centered');
-    if (blindCentered) {
-      return `With arrows you hit <b>${side(pass.median)}</b>, yet your blind pass was centered at this offset. The song is in sync and the arrows pull you: that is for the global offset (calibration), not this song.`;
+    const inSync = this.heard.sure
+      ? this.offset === this.heard.ms
+      : this.passes.some((p) => p.mode === 'tap' && p.at === this.offset && passVerdict(p) === 'centered');
+    if (inSync) {
+      return `With arrows you hit <b>${side(pass.median)}</b> (${spread}), and the song is in sync: that is you, not the song.`;
     }
     return `With arrows you hit <b>${side(pass.median)}</b> (${spread}). Arrows pull taps toward the grid, so the real gap may be larger: measure it in step <kbd>2</kbd>, or nudge with <kbd>[</kbd><kbd>]</kbd>.`;
   }
@@ -594,8 +630,9 @@ export class SongSyncScreen {
     if (this.passes.length === 0) return `<span class="sync-pass-none">No pass yet: ${PASS_TAPS} taps make one, a chime ends it</span>`;
     return this.passes
       .map((p) => {
-        const verdict = passVerdict(p);
-        const word = verdict === 'noisy' ? '~ scattered' : verdict === 'centered' ? '✓ centered' : p.median < 0 ? '◂ early' : 'late ▸';
+        const own = p.mode === 'tap' && this.heard.sure;
+        const verdict = own && passVerdict(p) === 'off' ? 'centered' : passVerdict(p);
+        const word = verdict === 'noisy' ? '~ scattered' : own ? 'your hand' : verdict === 'centered' ? '✓ centered' : p.median < 0 ? '◂ early' : 'late ▸';
         const title = `${p.mode === 'tap' ? 'Blind pass' : 'Pass with arrows'} at song offset ${fmt(p.at)}, spread ${p.spread.toFixed(0)} ms`;
         return `<span class="sync-pass" data-verdict="${verdict}" title="${title}"><i>${p.mode === 'tap' ? 'Tap' : 'Check'}</i><b>${fmt(p.median)}</b><em>${word}</em></span>`;
       })
@@ -674,6 +711,7 @@ export class SongSyncScreen {
     audio.stopSong();
     this.root.classList.add('hidden');
     audio.play1(offset === null ? 'ui-back' : 'ui-select');
-    this.cb.onDone(offset);
+    // Untouched is not a choice: saved, it would outrank what the audio says from then on
+    this.cb.onDone(offset === this.initial ? null : offset);
   }
 }

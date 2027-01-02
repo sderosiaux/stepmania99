@@ -47,7 +47,7 @@ describe('GameController arcade options', () => {
 
   const start = async (notes: Note[], opts: Partial<GameOptions> = {}, settings: Partial<Settings> = {}) => {
     const stage = fake<Stage>({ background: fake({ update: background.update }), laneScreenSpan: () => [0.3, 0.7], receptorScreenY: () => 0.2, size: { width: 800, height: 600 } });
-    game = new GameController(stage, noop as Hud, { ...DEFAULT_SETTINGS, ...settings });
+    game = new GameController(stage, noop as Hud, { ...DEFAULT_SETTINGS, arrowsAhead: false, ...settings });
     const chart = chartOf(notes);
     await game.start(song(chart), chart, { autoplay: false, multiplayer: false, ...opts });
     return game as unknown as { notes: readonly Note[] };

@@ -7,8 +7,9 @@ import { audio } from '../audio';
 import { buildTimingData, type TimingData } from '../core/timing-data';
 import { multiplayerClient, type MultiplayerEvent } from '../multiplayer';
 import { chartStats, type ChartStats } from './chart-stats';
-import { getBest, getDrill, getFavorites, getHeld, getLastRunErrors, getPlays, getPracticeMode, getSongOffset, getWheelSort, setPracticeMode, setSongOffset, setWheelSort, toggleFavorite } from './storage';
+import { getBest, getDrill, getFavorites, getHeld, getHidden, getLastRunErrors, getPlays, getPracticeMode, getSongOffset, getSongSync, getWheelSort, offsetFrom, setPracticeMode, setSongOffset, setWheelSort, toggleFavorite } from './storage';
 import { myLevels } from './my-levels';
+import { syncedSongs } from './synced-songs';
 import { drawHeld } from './held-marks';
 import { heldClock, heldStory, heldUntil, shortClock } from '../core/held';
 import type { DrillGrade } from '../core/drill';
@@ -36,7 +37,7 @@ export interface PracticeRange {
 }
 
 export interface SongSelectCallbacks {
-  onPlay: (entry: SongEntry, difficulty: Difficulty, autoplay: boolean, practice?: PracticeRange) => void;
+  onPlay: (entry: SongEntry, difficulty: Difficulty, autoplay: boolean, practice?: PracticeRange & { hidden?: boolean }) => void;
   /** Hold `grade` on the chart, or on the section picked on it */
   onDrill?: (entry: SongEntry, difficulty: Difficulty, grade: DrillGrade, section?: PracticeRange) => void;
   onCalibrate: () => void;
@@ -179,6 +180,10 @@ export class SongSelectScreen {
     });
     multiplayerClient.addEventListener(this.onMultiplayer);
     myLevels.subscribe(() => this.onMyLevels());
+    syncedSongs.subscribe((songId) => {
+      // Behind the list, songs are read by the hundred: only those on screen are worth a new picture
+      if (this.visible && [...this.wheelItems.keys()].some((key) => key.split('::')[0] === songId)) this.renderSync();
+    });
   }
 
   /** Personal levels arrived or moved (library analysed, a run logged): rows ordered or filtered by them are rebuilt */
@@ -429,19 +434,23 @@ export class SongSelectScreen {
     if (!cur) return;
     const next = setSongOffset(cur.entry.id, getSongOffset(cur.entry.id) + delta);
     audio.play1('ui-change', { gain: 0.7 });
-    this.renderWheel();
-    this.renderSongOffset();
-    if (next === 0) toast(`"${cur.entry.title}" song offset reset to 0 ms`, 1800);
+    this.renderSync();
+    if (offsetFrom(cur.entry.id) !== 'player') toast(`"${cur.entry.title}" song offset back to ${next} ms`, 1800);
   }
 
+  /** The player lets go of the offset they gave: back to what the audio calls for */
   private resetSongOffset(): void {
     const cur = this.current;
-    if (!cur || getSongOffset(cur.entry.id) === 0) return;
-    setSongOffset(cur.entry.id, 0);
+    if (!cur || offsetFrom(cur.entry.id) !== 'player') return;
+    const ms = setSongOffset(cur.entry.id, null);
     audio.play1('ui-back', { gain: 0.6 });
+    this.renderSync();
+    toast(`"${cur.entry.title}" song offset back to ${ms} ms`, 1800);
+  }
+
+  private renderSync(): void {
     this.renderWheel();
     this.renderSongOffset();
-    toast(`"${cur.entry.title}" song offset reset to 0 ms`, 1800);
   }
 
   private move(delta: number): void {
@@ -591,10 +600,11 @@ export class SongSelectScreen {
     const mode = await pickPractice({
       last: getPracticeMode(),
       where: section ? `${heldClock(section.from)}–${heldClock(section.to)}` : 'The whole song. Drag across its graph to keep a section',
-      best: (grade) => {
+      held: (grade) => {
         const best = getDrill(entry.id, meta.difficulty, grade)?.best;
         return best?.ms ? shortClock(best.ms) : null;
       },
+      hiddenMs: getHidden(entry.id, meta.difficulty),
     });
     audio.muffle(false);
     if (!this.visible) return;
@@ -602,8 +612,9 @@ export class SongSelectScreen {
     if (!mode) return;
     setPracticeMode(mode);
     const whole = this.loaded?.key === key ? { from: this.loaded.stats.startMs, to: this.loaded.stats.endMs } : null;
-    if (mode !== 'loop') this.cb.onDrill?.(entry, meta.difficulty, mode, section);
-    else if (section ?? whole) this.cb.onPlay(entry, meta.difficulty, false, (section ?? whole)!);
+    const range = section ?? whole;
+    if (mode === 'AAA' || mode === 'AAAA') this.cb.onDrill?.(entry, meta.difficulty, mode, section);
+    else if (range) this.cb.onPlay(entry, meta.difficulty, false, mode === 'hidden' ? { ...range, hidden: true } : range);
     else return;
     audio.play1('ui-start');
   }
@@ -834,10 +845,12 @@ export class SongSelectScreen {
       const grade = el.querySelector('.wi-grade') as HTMLElement;
       grade.textContent = best?.grade ?? '';
       grade.dataset.grade = best?.grade ?? '';
+      const from = offsetFrom(row.entry.id);
       const off = getSongOffset(row.entry.id);
       const offEl = el.querySelector('.wi-offset') as HTMLElement;
-      offEl.textContent = off !== 0 ? ` · ${off > 0 ? '+' : ''}${off}ms` : '';
-      offEl.classList.toggle('hidden', off === 0);
+      offEl.textContent = from === 'heard' ? ' · ✓ synced' : from === 'player' ? ` · ${off > 0 ? '+' : ''}${off}ms` : '';
+      offEl.classList.toggle('heard', from === 'heard');
+      offEl.classList.toggle('hidden', from === null);
     }
     for (const [id, item] of this.wheelItems) {
       if (!keep.has(id)) {
@@ -994,19 +1007,27 @@ export class SongSelectScreen {
     const cur = this.current;
     if (!el || !cur) return;
     const off = getSongOffset(cur.entry.id);
-    el.classList.toggle('hidden', off === 0);
-    if (off === 0) {
-      el.innerHTML = '';
+    const from = offsetFrom(cur.entry.id);
+    const heard = getSongSync(cur.entry.id);
+    const fmt = (ms: number) => `${ms > 0 ? '+' : ''}${ms} ms`;
+    el.classList.toggle('heard', from === 'heard');
+    el.classList.toggle('hidden', from === null && off === 0);
+    if (from === 'heard') {
+      const gap = off === 0 ? 'its arrows already land on the sound' : `its sound comes ${Math.abs(off)} ms ${off > 0 ? 'after' : 'before'} the arrows, so they were moved`;
+      el.title = `Measured in the song’s own audio: ${gap}. Shift+[ / ] to change it`;
+      el.innerHTML = `✓ Synced <b>±1 ms</b>${off === 0 ? '' : `<span>arrows moved ${fmt(off)}</span>`}`;
       return;
     }
-    const fmt = (ms: number) => `${ms > 0 ? '+' : ''}${ms} ms`;
     const total = this.settings.offsetMs + off;
-    el.title = `Per-song chart sync offset (global ${fmt(this.settings.offsetMs)} → total ${fmt(total)}). Shift+[ / ] to adjust`;
-    el.innerHTML = `Song offset <button class="chip" data-step="-5" aria-label="Decrease song offset">−</button><b>${fmt(off)}</b><button class="chip" data-step="5" aria-label="Increase song offset">+</button><button class="chip" data-reset aria-label="Reset song offset">×</button>`;
+    const source = from === 'player' ? (heard?.sure ? `Yours. Its audio calls for ${fmt(heard.ms)}` : 'Yours') : 'From the start of its MP3: StepMania plays a silence there that Chrome skips';
+    el.title = `${source} (global ${fmt(this.settings.offsetMs)} → total ${fmt(total)}). Shift+[ / ] to adjust`;
+    // The player's own wins over what was measured. Said here: one saved long ago may be the reason a song feels off
+    const own = from === 'player' ? `${heard?.sure ? `<span>its audio says ${fmt(heard.ms)}</span>` : ''}<button class="chip" data-reset aria-label="Reset song offset">×</button>` : '';
+    el.innerHTML = `Song offset <button class="chip" data-step="-5" aria-label="Decrease song offset">−</button><b>${fmt(off)}</b><button class="chip" data-step="5" aria-label="Increase song offset">+</button>${own}`;
     el.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) =>
       b.addEventListener('click', () => this.stepSongOffset(Number(b.dataset.step)))
     );
-    el.querySelector('[data-reset]')!.addEventListener('click', () => this.resetSongOffset());
+    el.querySelector('[data-reset]')?.addEventListener('click', () => this.resetSongOffset());
   }
 
   private renderFavorite(): void {
@@ -1198,7 +1219,9 @@ export class SongSelectScreen {
       }
       const { entry } = cur;
       const playing = await audio.playPreview(assetUrl(songDir(entry), entry.musicFile)!, entry.previewStart, entry.previewLength);
-      if (playing) this.previewTiming = buildTimingData(entry.timing);
+      if (!playing) return;
+      this.previewTiming = buildTimingData(entry.timing);
+      void loadSong(entry).then((song) => syncedSongs.read(song)).catch((e) => console.warn(e));
     }, PREVIEW_DELAY_MS);
   }
 }

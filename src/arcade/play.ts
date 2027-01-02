@@ -2,7 +2,8 @@ import type { Chart, ResultsData, Settings, Song } from '../types';
 import type { Stage } from '../render/stage';
 import type { Hud } from '../render/hud';
 import { GameController, type GameOptions } from '../core/game';
-import { getSongOffset } from '../ui/storage';
+import { getSongOffset, offsetFrom } from '../ui/storage';
+import { syncedSongs } from '../ui/synced-songs';
 
 // ============================================================================
 // Play a chart from the arcade, in the game's own playfield and HUD.
@@ -66,16 +67,22 @@ export function makePlayChart(deps: { stage: Stage; hud: Hud; settings: () => Se
       document.body.classList.add('in-game');
       window.addEventListener('keydown', onKey);
       signal?.addEventListener('abort', onAbort);
-      // Defaults after the spread: an option passed as undefined must not bring back the player's rate or song select's pause card
-      const options: GameOptions = {
-        ...opts,
-        autoplay: false,
-        multiplayer: false,
-        rate: opts.rate ?? 1,
-        songOffsetMs: opts.songOffsetMs ?? getSongOffset(song.id),
-        quitLabel: opts.quitLabel ?? 'leave this chart',
+      const start = async (): Promise<void> => {
+        await syncedSongs.read(song);
+        if (settled) return;
+        // Defaults after the spread: an option passed as undefined must not bring back the player's rate or song select's pause card
+        const options: GameOptions = {
+          ...opts,
+          autoplay: false,
+          multiplayer: false,
+          rate: opts.rate ?? 1,
+          songOffsetMs: opts.songOffsetMs ?? getSongOffset(song.id),
+          ownOffset: offsetFrom(song.id) === 'player',
+          quitLabel: opts.quitLabel ?? 'leave this chart',
+        };
+        await game.start(song, chart, options);
       };
-      game.start(song, chart, options).catch((error: unknown) => {
+      start().catch((error: unknown) => {
         game.stop();
         done({ kind: 'error', error });
       });

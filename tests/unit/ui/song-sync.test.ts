@@ -39,6 +39,10 @@ vi.mock('../../../src/core/loader', () => ({
   assetUrl: (base: string, file: string) => `${base}/${file}`,
   loadSong: vi.fn(async () => null),
 }));
+const syncedSongs = vi.hoisted(() => ({ read: vi.fn(async () => {}), subscribe: vi.fn() }));
+vi.mock('../../../src/ui/synced-songs', () => ({ syncedSongs }));
+const drawn = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/ui/sync-lane', async (real) => ({ ...(await real<typeof import('../../../src/ui/sync-lane')>()), drawSyncLane: (_: unknown, lane: unknown) => drawn(lane) }));
 vi.mock('../../../src/ui/dom', async (real) => {
   const noop: object = new Proxy(() => noop, { get: () => noop, apply: () => noop });
   return { ...(await real<typeof import('../../../src/ui/dom')>()), fitCanvas: () => ({ ctx: noop, w: 400, h: 74 }), toast: vi.fn() };
@@ -46,9 +50,11 @@ vi.mock('../../../src/ui/dom', async (real) => {
 
 import { PASS_TAPS, SongSyncScreen, measureLoopMs, nearestBeat, passVerdict, waveformEnvelope } from '../../../src/ui/song-sync';
 import { SongSelectScreen } from '../../../src/ui/song-select';
+import { getHand, saveSongSync, setSongOffset } from '../../../src/ui/storage';
 import { GameController } from '../../../src/core/game';
 import { OPTIONS, PANEL_GROUPS, optionForKey } from '../../../src/ui/options';
-import { DEFAULT_SETTINGS, DIRECTIONS, type Chart, type Note, type Song } from '../../../src/types';
+import { DEFAULT_SETTINGS, DIRECTIONS, type Chart, type Note, type Settings, type Song } from '../../../src/types';
+import { loadSong } from '../../../src/core/loader';
 import type { SongEntry } from '../../../src/core/manifest';
 import type { Stage } from '../../../src/render/stage';
 import type { Hud } from '../../../src/render/hud';
@@ -125,9 +131,15 @@ describe('SongSyncScreen', () => {
   let screen: SongSyncScreen;
   let onDone: ReturnType<typeof vi.fn>;
   let rafCb: FrameRequestCallback | null = null;
+  /** Opens it on a song the player has given this offset */
+  const show = (song: SongEntry, offsetMs: number, settings: Settings) => {
+    setSongOffset(song.id, offsetMs);
+    return screen.show(song, 'Hard', settings);
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     document.body.innerHTML = '';
     rafCb = null;
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
@@ -148,7 +160,7 @@ describe('SongSyncScreen', () => {
   });
 
   it('loops from previewStart, schedules 1-2-3-4 beat claps, nudges live without stopping music, and saves on Enter', async () => {
-    await screen.show(entry, 'Hard', -50);
+    await show(entry, -50, DEFAULT_SETTINGS);
 
     expect(audio.play).toHaveBeenCalledWith(10000, 40);
     // First tick at 10000 ms (beat 20 = 10000 ms, downbeat; with -50 ms offset => 9950 < 10000 so next beat is 21 = 10500 - 50 = 10450)
@@ -188,8 +200,24 @@ describe('SongSyncScreen', () => {
     expect(audio.stopSong).toHaveBeenCalledOnce();
   });
 
+  it('untouched, it saves nothing: an offset nobody chose would outrank the one the audio calls for', async () => {
+    await show(entry, -56, DEFAULT_SETTINGS);
+    key('Enter');
+    expect(onDone).toHaveBeenCalledWith(null);
+  });
+
+  it('a song not read yet is read first, and starts from what its audio calls for', async () => {
+    vi.mocked(loadSong).mockResolvedValueOnce({ id: entry.id, charts: [], timing: entry.timing } as unknown as Song);
+    syncedSongs.read.mockImplementationOnce(async () => saveSongSync(entry.id, { ms: 9, sure: true, size: 1, timing: 0 }));
+    await screen.show(entry, 'Hard', DEFAULT_SETTINGS);
+    expect(document.querySelector('.calib-nudge-val b')!.textContent).toBe('+9 ms');
+    expect(document.querySelector('.sync-was')!.textContent).toBe('unchanged');
+    expect(document.querySelector('[data-act="reset"]')!.textContent).toBe('0 Reset +9 ms');
+    expect(document.querySelector('.calib-readout')!.textContent).toContain('this song calls for +9 ms');
+  });
+
   it('0 resets offset to 0 ms and Esc cancels without saving', async () => {
-    await screen.show(entry, 'Hard', -56);
+    await show(entry, -56, DEFAULT_SETTINGS);
     key('Digit0');
     expect(document.querySelector('.calib-nudge-val b')!.textContent).toBe('0 ms');
     expect(document.querySelector('.sync-was')!.textContent).toBe('was -56 ms');
@@ -199,7 +227,7 @@ describe('SongSyncScreen', () => {
 
   it('loops whole measures and restarts one play() lead before the end, on the scheduling clock', async () => {
     const bpm = 140;
-    await screen.show({ ...entry, bpmMin: bpm, bpmMax: bpm, timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm }], stops: [], delays: [] } }, 'Hard', 0);
+    await show({ ...entry, bpmMin: bpm, bpmMax: bpm, timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm }], stops: [], delays: [] } }, 0, DEFAULT_SETTINGS);
     expect(audio.play).toHaveBeenCalledTimes(1);
     const loopEnd = 10_000 + (20 * 60000) / bpm;
 
@@ -232,7 +260,7 @@ describe('SongSyncScreen', () => {
     };
 
     it('Tap measures blind: no claps, no arrows, no tap shown until the pass ends, then one key applies the correction', async () => {
-      await screen.show(entry, 'Hard', -50, GLOBAL);
+      await show(entry, -50, { ...DEFAULT_SETTINGS, offsetMs: GLOBAL });
       key('Digit2');
       expect($('.sync-step.on').dataset.mode).toBe('tap');
       expect($('.sync-tap').classList.contains('hidden')).toBe(false);
@@ -288,8 +316,8 @@ describe('SongSyncScreen', () => {
       expect(onDone).toHaveBeenCalledWith(-80);
     });
 
-    it('a pass with arrows never proposes an offset, and points at the global offset when the blind pass was centered', async () => {
-      await screen.show(entry, 'Hard', 0, GLOBAL);
+    it('a pass with arrows never proposes an offset, and says it is the player when the blind pass was centered', async () => {
+      await show(entry, 0, { ...DEFAULT_SETTINGS, offsetMs: GLOBAL });
       key('Digit3');
       pass(-14, 0);
       expect($('.sync-pass').dataset.verdict).toBe('off');
@@ -304,11 +332,77 @@ describe('SongSyncScreen', () => {
       expect($('.calib-readout').textContent).toContain('In sync by ear');
       key('Digit3');
       pass(-14, 0);
-      expect($('.calib-readout').textContent).toContain('global offset');
+      expect($('.calib-readout').textContent).toContain('that is you, not the song');
+    });
+
+    it('on a song in sync the taps are the hand, and it comes off the other songs', async () => {
+      const at = { ...DEFAULT_SETTINGS, offsetMs: GLOBAL };
+      const other = { ...entry, id: 'P/Other' };
+      await show(other, 0, at);
+      key('Digit2');
+      expect($('.calib-readout').textContent).toContain('One pass on a ✓ song first');
+      key('Escape');
+
+      // Played 21 ms later than its audio calls for: the taps land 3 ms early on that grid, 18 ms late on the music
+      saveSongSync(entry.id, { ms: 9, sure: true, size: 1, timing: 0 });
+      await show(entry, 30, at);
+      key('Digit2');
+      expect($('.calib-readout').textContent).toBe('');
+      // Too scattered to tell a hand
+      pass(-3, 30, 60);
+      expect(getHand(GLOBAL)).toBeNull();
+      pass(-3, 30);
+      expect(getHand(GLOBAL)).toBe(18);
+      expect($('.calib-readout').textContent).toContain('your hand, 18 ms late');
+      expect($('.calib-readout').textContent).toContain('puts the arrows back on its beat (+9 ms)');
+      expect($('.sync-pass:last-child').textContent).toBe('Tap+18 msyour hand');
+      key('Digit0');
+      pass(18, 9);
+      expect($('.calib-readout').textContent).toContain('your hand, 18 ms late');
+      expect(document.querySelector('[data-act="propose"]')).toBeNull();
+      key('KeyO');
+      expect($('.calib-nudge-val b').textContent).toBe('+9 ms');
+      key('Escape');
+
+      await show(other, 0, at);
+      key('Digit2');
+      pass(48, 0);
+      expect($('.sync-pass b').textContent).toBe('+30 ms');
+      expect($('.sync-proposal').textContent).toContain('your own +18 ms taken off');
+      expect($('[data-act="propose"]').textContent).toContain('Set offset to +30 ms');
+      key('Escape');
+
+      // Calibrated again, the hand is to be told again
+      await show(other, 0, { ...at, offsetMs: GLOBAL + 5 });
+      key('Digit2');
+      expect($('.calib-readout').textContent).toContain('One pass on a ✓ song first');
+    });
+
+    it('Check counts from the center of the judge, like a song', async () => {
+      await show(entry, 0, { ...DEFAULT_SETTINGS, offsetMs: GLOBAL, judgeMs: -11 });
+      key('Digit3');
+      pass(-11, 0);
+      expect($('.sync-pass b').textContent).toBe('0 ms');
+      key('Digit2');
+      pass(0, 0);
+      expect($('.sync-pass:last-child b').textContent).toBe('0 ms');
+    });
+
+    it('Check draws the reds ahead, and has them wait on the receptor like a song', async () => {
+      await show(entry, 0, { ...DEFAULT_SETTINGS, offsetMs: GLOBAL, eyeMs: 5 });
+      key('Digit3');
+      const nearest = (heardMs: number) => {
+        audio.songTimeAt.mockReturnValue(heardMs + GLOBAL);
+        rafCb!(0);
+        return (drawn.mock.lastCall![0] as { arrows: number[] }).arrows.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+      };
+      // 20 ms for the screen, 5 for the eyes
+      expect(nearest(11_940)).toBe(35);
+      expect([nearest(11_980), nearest(12_000), nearest(12_010)]).toEqual([0, 0, -10]);
     });
 
     it('scattered taps are not turned into a correction, and a nudge restarts the pass', async () => {
-      await screen.show(entry, 'Hard', 0, GLOBAL);
+      await show(entry, 0, { ...DEFAULT_SETTINGS, offsetMs: GLOBAL });
       key('Digit2');
       pass(-30, 0, 60);
       expect($('.sync-pass').dataset.verdict).toBe('noisy');
