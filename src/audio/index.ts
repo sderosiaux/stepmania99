@@ -49,10 +49,11 @@ const TITLE_SAMPLES = new Set([MENU_MUSIC, 'ui-title', 'vo-welcome', 'ui-select'
 
 const SCHEDULE_MARGIN_S = 0.03;
 /**
- * Decoded songs kept around (preview → play reuses the buffer). A decoded 3-minute song is ~60 MB of PCM:
- * unbounded, browsing previews or a jukebox session grows memory by one song each time.
+ * Decoded music kept around: the song just previewed starts at once. PCM weighs about 22 MB a minute, so the limit is a
+ * size and not a number of songs: four long trance tracks were 600 MB. The last two asked for stay whatever they weigh:
+ * a review goes back and forth between two mixes.
  */
-const MUSIC_CACHE_SIZE = 4;
+const MUSIC_CACHE_BYTES = 150e6;
 /** -40 dBFS: first sample louder than this is the attack */
 const ONSET_THRESHOLD = 0.01;
 /** Only codec padding is skipped; longer quiet intros are content */
@@ -82,7 +83,8 @@ export class AudioEngine {
   private moodStage: Mood | null = null;
   private meter: Levels | null = null;
 
-  private musicCache = new Map<string, Promise<AudioBuffer>>();
+  /** Oldest first. `bytes` is 0 until it is decoded */
+  private musicCache = new Map<string, { load: Promise<AudioBuffer>; bytes: number }>();
   private sfx = new Map<string, Sample>();
   private alternateNext = new Set<SfxId>();
   private voice: (Cue & { id: SfxId }) | null = null;
@@ -178,23 +180,37 @@ export class AudioEngine {
   // --------------------------------------------------------------------------
 
   loadMusic(url: string): Promise<AudioBuffer> {
-    let p = this.musicCache.get(url);
-    if (p) {
-      // LRU: move to the most recent position
-      this.musicCache.delete(url);
-    } else {
+    let song = this.musicCache.get(url);
+    // LRU: move to the most recent position
+    this.musicCache.delete(url);
+    if (!song) {
       const load = (async () => {
         await this.unlock();
         const res = await fetch(url);
         if (!res.ok) throw new Error(`Failed to load ${url} (${res.status})`);
         return this.context.decodeAudioData(await res.arrayBuffer());
       })();
-      load.catch(() => this.musicCache.get(url) === load && this.musicCache.delete(url));
-      p = load;
+      const fresh = { load, bytes: 0 };
+      load.then(
+        (b) => {
+          fresh.bytes = b.length * b.numberOfChannels * Float32Array.BYTES_PER_ELEMENT;
+          this.trimMusic();
+        },
+        () => this.musicCache.get(url) === fresh && this.musicCache.delete(url)
+      );
+      song = fresh;
     }
-    this.musicCache.set(url, p);
-    while (this.musicCache.size > MUSIC_CACHE_SIZE) this.musicCache.delete(this.musicCache.keys().next().value!);
-    return p;
+    this.musicCache.set(url, song);
+    return song.load;
+  }
+
+  private trimMusic(): void {
+    let bytes = [...this.musicCache.values()].reduce((sum, s) => sum + s.bytes, 0);
+    for (const [url, s] of this.musicCache) {
+      if (bytes <= MUSIC_CACHE_BYTES || this.musicCache.size <= 2) return;
+      this.musicCache.delete(url);
+      bytes -= s.bytes;
+    }
   }
 
   /** The poster can play the theme without waiting for every combo and grade. */
@@ -315,8 +331,10 @@ export class AudioEngine {
     this.pausedAtMs = atMs;
   }
 
+  /** The timeline is over, and the song is let go: setSong() gives the next one */
   stopSong(): void {
     this.stopSource();
+    this.song = null;
     this.pausedAtMs = null;
   }
 

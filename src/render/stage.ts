@@ -42,8 +42,8 @@ export class Stage {
   private height = 1;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    // EffectComposer renders offscreen; MSAA belongs on the composer's HalfFloat render target, not the final quad canvas
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
+    // EffectComposer renders offscreen; MSAA and depth belong on the composer's HalfFloat render target, not the final quad canvas
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, powerPreference: 'high-performance', alpha: false });
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.scene.add(this.playfield.group);
@@ -59,7 +59,10 @@ export class Stage {
     this.composer.addPass(this.bgPass);
     this.composer.addPass(this.mainPass);
     this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    const output = new OutputPass();
+    // Every pass draws on the same buffer. Swapping after the last one would only bring in the second, 280 MB on a Retina screen
+    output.needsSwap = false;
+    this.composer.addPass(output);
 
     this.resize();
   }
