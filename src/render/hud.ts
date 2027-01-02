@@ -492,7 +492,7 @@ export class Hud {
       .catch(() => node.remove());
   }
 
-  /** `quit`: what Esc does from here (song select by default; an arcade game says where it leads, and has no restart) */
+  /** `quit`: what Esc does from here when there is more to it than leaving the song. An arcade game says it, and has no restart */
   showPause(visible: boolean, multiplayer: boolean, quit?: string): void {
     let p = this.root.querySelector('.hud-pause') as HTMLElement | null;
     if (!visible) {
@@ -506,7 +506,7 @@ export class Hud {
       <h2>PAUSED</h2>
       <p><kbd>Enter</kbd> resume after a 3-2-1${multiplayer ? '' : ', right where you stopped'}</p>
       ${multiplayer || quit ? '' : '<p><kbd>R</kbd> restart from the top</p>'}
-      <p><kbd>Esc</kbd> ${quit ?? 'quit to song select'}</p>
+      <p><kbd>Esc</kbd> ${quit ?? 'quit'}</p>
     </div>`;
     this.root.appendChild(p);
   }

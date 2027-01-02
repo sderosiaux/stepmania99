@@ -49,6 +49,7 @@ export interface SongSelectCallbacks {
   onJukebox: (entries: SongEntry[], difficulty: Difficulty) => void;
   /** The arcade (physical KeyQ: A on AZERTY) */
   onArcade: () => void;
+  onProgress: () => void;
 }
 
 const WHEEL_SPAN = 6;
@@ -133,6 +134,7 @@ export class SongSelectScreen {
         <label class="search"><kbd>/</kbd><input type="search" placeholder="Search · lv:12 · my:12" aria-label="Search songs" /><span class="search-count"></span></label>
         <button class="sort-toggle" data-act="sort" title="Order the wheel by pack, level, my level, plays or favorites (Shift+G goes back)"><kbd>G</kbd><span>By</span><b></b></button>
         <div class="select-room"></div>
+        <button class="btn btn-ghost" data-act="progress" title="How precise you are, level by level, and what to work on today"><kbd>E</kbd> Progress</button>
         <button class="btn btn-ghost" data-act="arcade" title="Eight micro-games on the four arrows"><kbd>Q</kbd> Arcade</button>
         <button class="btn btn-ghost" data-act="jukebox" title="Songs play themselves, shuffled from this list"><kbd>J</kbd> Jukebox</button>
         <button class="btn btn-ghost" data-act="mp"><kbd>M</kbd> Multiplayer</button>
@@ -148,6 +150,7 @@ export class SongSelectScreen {
     this.root.querySelector('[data-act="mp"]')!.addEventListener('click', () => this.openMultiplayer());
     this.root.querySelector('[data-act="jukebox"]')!.addEventListener('click', () => this.startJukebox());
     this.root.querySelector('[data-act="arcade"]')!.addEventListener('click', () => !multiplayerClient.getRoom() && this.cb.onArcade());
+    this.root.querySelector('[data-act="progress"]')!.addEventListener('click', () => !multiplayerClient.getRoom() && this.cb.onProgress());
     this.root.querySelector('[data-act="sort"]')!.addEventListener('click', (e) => this.toggleSort((e as MouseEvent).shiftKey ? -1 : 1));
     this.root.querySelector('.wheel')!.addEventListener(
       'wheel',
@@ -208,6 +211,7 @@ export class SongSelectScreen {
     this.settings = settings;
     // Hotkeys are physical keys: print what the player's layout writes on them (KeyQ reads A on AZERTY, KeyA reads Q)
     for (const [act, code] of [
+      ['progress', 'KeyE'],
       ['arcade', 'KeyQ'],
       ['jukebox', 'KeyJ'],
       ['mp', 'KeyM'],
@@ -385,6 +389,9 @@ export class SongSelectScreen {
         break;
       case 'KeyQ':
         if (!e.repeat && solo) this.cb.onArcade();
+        break;
+      case 'KeyE':
+        if (!e.repeat && solo) this.cb.onProgress();
         break;
       case 'BracketLeft':
       case 'BracketRight':

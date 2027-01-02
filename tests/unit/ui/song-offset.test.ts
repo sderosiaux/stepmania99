@@ -320,14 +320,17 @@ describe('ResultsScreen song offset and center of the judge', () => {
     expect(onCenterJudge).toHaveBeenLastCalledWith(JUDGE_LIMIT_MS);
   });
 
-  it('nothing is offered after an autoplay, and the usual spread is told from five songs on', async () => {
-    const spread = (sd: number) => ({ ...kept(0, 0), offsets: Float32Array.from({ length: 120 }, (_, i) => (i % 2 ? 30 + sd : 30 - sd)) }) as HitRun;
-    log.runs = [spread(12), spread(14), spread(16), spread(11)];
+  it('nothing is offered after an autoplay, and the usual distance is told from five songs of about that level on', async () => {
+    const spread = (sd: number, level = 11) => ({ ...kept(0, 0), level, offsets: Float32Array.from({ length: 120 }, (_, i) => (i % 2 ? sd : -sd)) }) as HitRun;
+    // An easy song, a drill, another speed, and one of version 1.5.0, whose level was not kept
+    const { level: _, ...unknown } = spread(4);
+    log.runs = [spread(12), spread(14), spread(5, 3), { ...spread(4), mode: 'drill' }, { ...spread(4), rate: 1.1 }, unknown as HitRun, spread(16), spread(11)];
     await offer(hits(30));
     expect(document.querySelector('.res-usual')!.textContent).toBe('');
     log.runs.push(spread(20));
     await offer(hits(30));
-    expect(document.querySelector('.res-usual')!.textContent).toBe(' usually 14.0');
+    expect(document.querySelector('.res-usual')!.textContent).toBe(', usually 14.0 at this level');
+    expect(document.querySelector('.res-timing-head')!.textContent).toContain('30.0 ms from the arrow, usually');
     expect(await offer({ ...hits(30), autoplay: true })).toBe('');
   });
 });
@@ -378,6 +381,7 @@ describe('SongSelectScreen per-song offset display and Shift+[ / ]', () => {
       onSettings: vi.fn(),
       onJukebox: vi.fn(),
       onArcade: vi.fn(),
+      onProgress: vi.fn(),
     });
   });
 

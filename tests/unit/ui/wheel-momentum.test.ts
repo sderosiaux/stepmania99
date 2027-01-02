@@ -37,7 +37,7 @@ describe('song wheel', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const noop = vi.fn();
-    screen = new SongSelectScreen(document.body, DEFAULT_SETTINGS, { onPlay: noop, onCalibrate: noop, onPadSetup: noop, onSettings: noop, onJukebox: noop, onArcade: noop });
+    screen = new SongSelectScreen(document.body, DEFAULT_SETTINGS, { onPlay: noop, onCalibrate: noop, onPadSetup: noop, onSettings: noop, onJukebox: noop, onArcade: noop, onProgress: noop });
     screen.show(Array.from({ length: 40 }, (_, i) => entry(i)), DEFAULT_SETTINGS);
   });
   afterEach(() => {

@@ -1,4 +1,5 @@
-import type { Difficulty } from '../types';
+import { TIMING_WINDOWS, type Difficulty } from '../types';
+import { landed, offsetStats } from './precision';
 
 // ============================================================================
 // Every arrow of every run, kept on this machine.
@@ -26,6 +27,9 @@ export interface HitRun {
   date: number;
   songId: string;
   difficulty: Difficulty;
+  /** Level of the chart, and its arrows as played: fewer judged than that, and the song was left before its end. Version 1.5.0 did not keep them */
+  level?: number;
+  steps?: number;
   /** Hidden: a practice whose arrows vanish. The player lands elsewhere without them */
   mode: 'song' | 'practice' | 'hidden' | 'drill' | 'battle';
   rate: number;
@@ -81,6 +85,42 @@ export async function lastRuns(count: number, wanted: (run: HitRun) => boolean):
       const at = req.result;
       if (!at || runs.length === count) return done(runs);
       if (wanted(at.value as HitRun)) runs.push(at.value as HitRun);
+      at.continue();
+    };
+  });
+}
+
+/** A run in a few numbers. Progress reads months of them, and they would weigh tens of megabytes as they are */
+export interface RunSummary extends Pick<HitRun, 'date' | 'songId' | 'difficulty' | 'mode' | 'rate'> {
+  steps: number | undefined;
+  /** Arrows judged, those hit, and those hit Marvelous */
+  arrows: number;
+  hits: number;
+  marvelous: number;
+  /** Mean of the hits, and how far from the arrow they landed, ms */
+  mean: number;
+  distance: number;
+}
+
+function summarize({ date, songId, difficulty, mode, rate, steps, offsets }: HitRun): RunSummary {
+  const hits = landed(offsets);
+  const { mean, distance } = offsetStats(hits);
+  const marvelous = hits.filter((ms) => Math.abs(ms) <= TIMING_WINDOWS.marvelous).length;
+  return { date, songId, difficulty, mode, rate, steps, arrows: offsets.length, hits: hits.length, marvelous, mean, distance };
+}
+
+/** Every run, oldest first: about 80 ms for 2,000 of them */
+export async function allRuns(): Promise<RunSummary[]> {
+  const db = await open();
+  if (!db) return [];
+  return new Promise((done) => {
+    const runs: RunSummary[] = [];
+    const req = db.transaction(STORE).objectStore(STORE).openCursor();
+    req.onerror = () => done(runs);
+    req.onsuccess = () => {
+      const at = req.result;
+      if (!at) return done(runs);
+      runs.push(summarize(at.value as HitRun));
       at.continue();
     };
   });

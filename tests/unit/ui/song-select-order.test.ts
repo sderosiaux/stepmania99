@@ -71,7 +71,7 @@ const played = (plays: Record<string, number>) =>
 function open(songs = library): SongSelectScreen {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
-  const screen = new SongSelectScreen(parent, { ...DEFAULT_SETTINGS }, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn() });
+  const screen = new SongSelectScreen(parent, { ...DEFAULT_SETTINGS }, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn(), onProgress: vi.fn() });
   screen.show(songs, { ...DEFAULT_SETTINGS });
   return screen;
 }
@@ -399,13 +399,34 @@ describe('song select: the options bar', () => {
     const onSettings = vi.fn();
     const parent = document.createElement('div');
     document.body.appendChild(parent);
-    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onJukebox: vi.fn(), onArcade: vi.fn() });
+    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onJukebox: vi.fn(), onArcade: vi.fn(), onProgress: vi.fn() });
     screen.show(library, settings);
     const bar = () => [...document.querySelectorAll<HTMLElement>('.options [data-opt]')].map((b) => b.dataset.opt);
     expect(bar()).toEqual(['speed', 'rate']);
     press('KeyX');
     expect(onSettings).toHaveBeenLastCalledWith(expect.objectContaining({ noMines: false, noHands: true }));
     expect(bar()).toEqual(['speed', 'rate']);
+    screen.hide();
+  });
+});
+
+describe('song select: Progress', () => {
+  it('E or its button opens it, and a battle room does not let go of its players', () => {
+    localStorage.clear();
+    mp.room = null;
+    const parent = document.body.appendChild(document.createElement('div'));
+    const onProgress = vi.fn();
+    const screen = new SongSelectScreen(parent, DEFAULT_SETTINGS, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn(), onProgress });
+    screen.show(library, DEFAULT_SETTINGS);
+    const both = () => {
+      press('KeyE');
+      parent.querySelector<HTMLElement>('[data-act="progress"]')!.click();
+      return onProgress.mock.calls.length;
+    };
+    expect(both()).toBe(2);
+    mp.room = {};
+    expect(both()).toBe(2);
+    mp.room = null;
     screen.hide();
   });
 });
@@ -439,7 +460,7 @@ describe('a key that plays a lane never flips a setting from the list', () => {
     const parent = document.createElement('div');
     document.body.appendChild(parent);
     const settings = { ...DEFAULT_SETTINGS, keyMapping };
-    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onKeySetup, onJukebox: vi.fn(), onArcade: vi.fn() });
+    const screen = new SongSelectScreen(parent, settings, { onPlay: vi.fn(), onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings, onKeySetup, onJukebox: vi.fn(), onArcade: vi.fn(), onProgress: vi.fn() });
     screen.show(library, settings);
     const key = (c: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code: c, cancelable: true }));
     if (panel) key('KeyO');
@@ -478,7 +499,7 @@ describe('practice: one key, then how precise to be', () => {
     const [onPlay, onDrill] = [vi.fn(), vi.fn()];
     const parent = document.createElement('div');
     document.body.appendChild(parent);
-    const screen = new SongSelectScreen(parent, DEFAULT_SETTINGS, { onPlay, onDrill, onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn() });
+    const screen = new SongSelectScreen(parent, DEFAULT_SETTINGS, { onPlay, onDrill, onCalibrate: vi.fn(), onPadSetup: vi.fn(), onSettings: vi.fn(), onJukebox: vi.fn(), onArcade: vi.fn(), onProgress: vi.fn() });
     screen.show(library, DEFAULT_SETTINGS);
     screen.focusSong(song.id, song.charts[0]!.difficulty);
     const { entry, meta } = screen.current!;

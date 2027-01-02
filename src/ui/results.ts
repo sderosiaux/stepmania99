@@ -6,9 +6,10 @@ import { activeAudioOutputName } from '../audio/output-device';
 import { GRADE_COLOR, JUDGMENT_LABEL, THEME } from '../render/theme';
 import { escapeHtml, fitCanvas } from './dom';
 import { burst } from './burst';
-import { breakdown, coach } from './precision';
+import { breakdown, coach, landed, offsetStats } from './precision';
 import { drawHeld } from './held-marks';
 import { heldClock, heldStory, heldUntil } from '../core/held';
+import { bandOf } from '../core/progress';
 import { chartStats } from './chart-stats';
 import { lastRuns } from './hit-log';
 import { getFavorites, getSongOffset, offsetFrom, toggleFavorite } from './storage';
@@ -58,15 +59,9 @@ const GRADE_VO: Record<LetterGrade, SfxId | null> = {
 /** How hard each grade lands on the screen, 0..1: the shock, its sparks, its sound and the city behind it */
 const WEIGHT: Record<LetterGrade, number> = { AAAA: 1, AAA: 0.88, AA: 0.72, A: 0.56, B: 0.42, C: 0.3, D: 0.22, E: 0.45 };
 
-export function offsetStats(offsets: number[]): { mean: number; sd: number } {
-  if (offsets.length === 0) return { mean: 0, sd: 0 };
-  const mean = offsets.reduce((a, b) => a + b, 0) / offsets.length;
-  return { mean, sd: Math.sqrt(offsets.reduce((a, b) => a + (b - mean) ** 2, 0) / offsets.length) };
-}
-
 /** Fewer arrows than this say little of a player */
 const MIN_ARROWS = 100;
-/** Runs the usual spread rests on, and how many it takes to speak of one */
+/** Runs the usual distance rests on, and how many it takes to speak of one */
 const USUAL_RUNS = 20;
 const MIN_USUAL_RUNS = 5;
 /** Runs the center of the judge rests on, and how many it takes: a player gets used to a screen, and one song may be off */
@@ -75,14 +70,11 @@ const MIN_CENTER_RUNS = 3;
 /** Closer to the arrows than this it is the player's own habit. A judge that followed it would keep it for good */
 const HABIT_MS = 20;
 
-/** The arrows that were hit: a missed one says nothing of where the player lands */
-const landed = (offsets: Iterable<number>): number[] => [...offsets].filter(Number.isFinite);
-
-/** The player's spread in the middle one of their last whole songs, ms. Null when there are too few */
-async function usualSpread(): Promise<number | null> {
-  const runs = await lastRuns(USUAL_RUNS, (r) => r.mode === 'song' && r.rate === 1 && landed(r.offsets).length >= MIN_ARROWS);
+/** How far from the arrows the player lands at about this level, ms: the middle one of their last songs there. Null when there are too few */
+async function usualDistance(level: number): Promise<number | null> {
+  const runs = await lastRuns(USUAL_RUNS, (r) => r.mode === 'song' && r.rate === 1 && r.level !== undefined && bandOf(r.level) === bandOf(level) && landed(r.offsets).length >= MIN_ARROWS);
   if (runs.length < MIN_USUAL_RUNS) return null;
-  return median(runs.map((r) => offsetStats(landed(r.offsets)).sd));
+  return median(runs.map((r) => offsetStats(landed(r.offsets)).distance));
 }
 
 /** Where the player hits against the arrows on this output, ms: the middle one of the last runs, this one included. Null when there are too few */
@@ -179,8 +171,8 @@ export class ResultsScreen {
         <section class="res-timing glass">
           <div class="res-timing-head">
             <h3>Timing</h3>
+            <span><b>${stats.distance.toFixed(1)} ms</b> from the arrow<span class="res-usual"></span></span>
             <span>mean <b>${stats.mean >= 0 ? '+' : ''}${stats.mean.toFixed(1)} ms</b></span>
-            <span>σ <b>${stats.sd.toFixed(1)} ms</b><span class="res-usual"></span></span>
             <span class="res-offset-meta"></span>
             <span class="res-early-late">${stats.mean < -2 ? 'You tend to hit <b>early</b>' : stats.mean > 2 ? 'You tend to hit <b>late</b>' : 'Centered'}</span>
           </div>
@@ -225,8 +217,8 @@ export class ResultsScreen {
     window.addEventListener('keydown', this.onKey);
 
     if (!r.autoplay) {
-      void usualSpread().then((ms) => {
-        if (ms !== null) this.root.querySelector('.res-usual')!.textContent = ` usually ${ms.toFixed(1)}`;
+      void usualDistance(r.chart.level).then((ms) => {
+        if (ms !== null) this.root.querySelector('.res-usual')!.textContent = `, usually ${ms.toFixed(1)} at this level`;
       });
       void usualCenter().then((ms) => ms !== null && this.offerCenter(ms));
     }

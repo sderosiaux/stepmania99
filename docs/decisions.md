@@ -89,6 +89,26 @@ The place where arrows vanish glides to its new value more slowly than they trav
 
 Whether it makes anyone steadier with the arrows in sight, we do not know yet. The hit log keeps these runs apart, with how long the arrows were gone, to compare ordinary runs from before and after.
 
+## Progress: one number, level by level
+
+A player who wants an AAAA asks what to work on. The answer is how far from the arrow their hits land, early or late alike: the root mean square of the hits. At 6.5 ms, a song of 1000 arrows comes out all Marvelous more than one time in two. At 12 ms it never does.
+
+The number was σ at first, the spread alone. Someone who always hits 11 ms early can have a small σ and no chance of an AAAA, and the page would have told them they were there. For centered hits the two are the same.
+
+It also reaches back before the hit log. A record kept two scores, and the last run of each chart the marks of what went wrong. When both come from the same run, a single count of Marvelous, Perfect and Great adds up. That was so for 107 of the 114 records of the player of the blind test. Each judgment then stands for where such hits land, measured on 5,900 real ones. Tried on 18 passages where the truth is known, it was 0.6 ms off on average. σ cannot be told that way: 10 ms early with a spread of 17 gives the same counts as centered with a spread of 20.
+
+These older songs are written down the first time the page opens, as playing one of them again wipes the marks of its old run. They are on the curve, but they pass no step. Part of what they show is not the player's doing, as songs were not in sync with their audio before version 1.5.0.
+
+Hits land farther off on harder levels, so there is one curve per group of levels. A single one would go down on any day of easy songs. For the same reason the steps start low. On an easy chart there is nothing to read, and what is left is the beat. Hard songs alone had not helped: on levels 10 and 11 that player was 33 ms off in November, and 33 in December.
+
+From the second step on, the distance to hold comes from the length of the songs at that level: at 9 ms, 130 arrows make an AAAA one time in five. The first step is a place to start from. It also wants 64 beats held in silence on Tempo's Slow, because a player who leans on the arrows can land close to them and still have no beat of their own. We do not know how close anyone can get by training. The last steps are a goal, not a forecast.
+
+It has to be held three days in a row, as one good evening proves little. A day counts for the median of its songs, and only once it is over. Counted as it went, the first song of the third day opened the next step, and the second one closed it again. Once passed, a step is saved. It must not be lost with a pack that was removed, or in another time zone.
+
+Only whole songs count, at their own speed. Hidden and the hold drill are exercises, and the curve is there to tell what they do to ordinary play.
+
+The page picks the songs, because hardly anyone knows the easy charts of their own library. The one to learn by heart stays the same until the player asks for another. The new song beside it changes each time, as how close one lands on a song known by heart says little of the next. A step whose levels have no song to play gives way to the next one that has some. With only the songs that come with the game, that is the last one.
+
 ## Rendering: Three.js stage, DOM HUD
 
 Canvas 2D couldn't do bloom, depth or particles at 60 fps. The playfield (extruded instanced arrows, shader holds, instanced hit bursts, compacted GPU points with sub-range buffer uploads) and a beat-synced background run in WebGL with a 4x MSAA HalfFloat `EffectComposer` and `UnrealBloomPass`. "Highway" mode is a camera setting, and Classic 2D view offers both Upscroll and Downscroll.

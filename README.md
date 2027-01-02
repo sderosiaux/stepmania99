@@ -60,6 +60,12 @@ The grade is the least interesting part. You get the timing spread, your early/l
 
 At the end you see your longest hold, how often an arrow gets away and the 8 bars where most of them do. `Enter` drills those.
 
+## Progress
+
+`E` shows whether you are getting closer to the arrows. Each song you play to the end puts a dot on the curve of its level: how many milliseconds off your hits were, early or late. Songs you set a record on before are there too, worked out from their scores. Five steps go from 12 ms on easy songs to 6.5 ms on level 10–11, where an AAAA is no longer luck. Hold one for three days in a row and the next one opens. The first also wants 64 beats held in silence on Tempo, in the arcade.
+
+Under the curve are five exercises for the day. Keep a beat in silence. Take one song, learn it by heart, without its arrows and then with Marvelous or nothing, and go for its AAAA. Play one you have not learned. `Enter` starts the next one. The game picks the songs, and `C` picks another.
+
 ## Battle royale
 
 Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs show up on your field flashing red and white. Last one standing wins; if several make it to the end, the highest score does. Rooms are joined by code or by link.
@@ -78,7 +84,7 @@ Up to 8 players in a room. Every 15 combo sends an arrow to a rival, and theirs 
 | In a song | `Esc` pause, then `Enter` resume after a 3-2-1 or `R` restart from the top · `V` effects on/off |
 | Song select | `↑` `↓` song · `←` `→` difficulty · `PgUp` `PgDn` pack (level or play count, in those orders) · `G` order by pack, level, my level, most played (the songs played, once there is one) or favorites (`Shift+G` from pack) · `F` mark a favorite · `/` search, `lv:12`, `lv:10-12` or `lv:12+` for levels · `Enter` play · `A` autoplay · `S` practice (loop, hidden arrows, Perfect or Marvelous) |
 | Options | `O` options panel · `-` `=` speed · `,` `.` rate · `[` `]` offset · `C` calibrate · `P` view · `T` assist clap · `N` no hands · `X` no mines · `R` receptors · `H` hit ms · `B` dance pad setup |
-| Elsewhere | `F` on the results screen marks the song a favorite · `J` jukebox · `M` multiplayer · `L` copy a link to this chart · hold `Tab` to fast-forward the menus |
+| Elsewhere | `E` progress · `F` on the results screen marks the song a favorite · `J` jukebox · `M` multiplayer · `L` copy a link to this chart · hold `Tab` to fast-forward the menus |
 
 **Calibrate before anything else.** `C` plays a clap; tap along with your eyes closed. It measures your offset from the audio alone, since a visual cue would add display lag to the number. On Bluetooth headphones expect 100 ms or more, and calibrate again when you switch outputs.
 

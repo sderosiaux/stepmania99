@@ -12,6 +12,7 @@ import './styles/base.css';
 import './styles/hud.css';
 import './styles/select.css';
 import './styles/results.css';
+import './styles/progress.css';
 import type { Difficulty, GameScreen, ResultsData, Settings } from './types';
 import { audio } from './audio';
 import { activeAudioOutputName, AudioOutputTracker, setActiveAudioOutputName, type AudioOutputDevice } from './audio/output-device';
@@ -30,6 +31,7 @@ import { ResultsScreen, unsavedReasons } from './ui/results';
 import { DrillResultsScreen } from './ui/drill-results';
 import { CalibrationScreen } from './ui/calibration';
 import { SongSyncScreen } from './ui/song-sync';
+import { ProgressScreen } from './ui/progress';
 import { PadSetupScreen } from './ui/pad-setup';
 import { KeySetupScreen } from './ui/key-setup';
 import { ArcadeScreen } from './arcade/shell';
@@ -70,7 +72,7 @@ import { multiplayerClient, multiplayerGameManager, type MultiplayerEvent } from
 
 // ============================================================================
 // App shell: one WebGL stage behind everything, DOM screens on top.
-// title → song select ⇄ gameplay → results, plus calibration, pad setup and the arcade.
+// title → song select ⇄ gameplay → results, plus calibration, pad setup, the arcade and Progress.
 // ============================================================================
 
 const JUKEBOX_KEYS = '<span><kbd>←</kbd><kbd>→</kbd>Previous · Next</span><span><kbd>⌫</kbd>Not for me</span><span><kbd>U</kbd>Undo</span><span><kbd>F</kbd>Favorite</span><span><kbd>Esc</kbd>Exit</span>';
@@ -97,6 +99,7 @@ class App {
   private readonly padSetup: PadSetupScreen;
   private readonly keySetup: KeySetupScreen;
   private readonly arcade: ArcadeScreen;
+  private readonly progress: ProgressScreen;
   private readonly audioOutputs: AudioOutputTracker;
   private game: GameController | null = null;
 
@@ -108,6 +111,8 @@ class App {
   private last: { entry: SongEntry; difficulty: Difficulty; autoplay: boolean; practice?: GameOptions['practice']; drill?: DrillChoice | undefined } | null = null;
   private review: Review | null = null;
   private multiplayer = false;
+  /** Playing an exercise of Progress: it is where the end of it leads back to */
+  private fromProgress = false;
   private escArmedUntil = 0;
   /** Set while the jukebox runs: `dropped` is this session's ⌫ history, for U */
   private jukebox: { box: Jukebox; difficulty: Difficulty; dropped: SongEntry[]; failures: number } | null = null;
@@ -135,6 +140,7 @@ class App {
       onSettings: (s) => this.updateSettings(s),
       onJukebox: (entries, difficulty) => this.startJukebox(entries, difficulty),
       onArcade: () => this.showArcade(),
+      onProgress: () => this.showProgress(),
     });
     this.results = new ResultsScreen(this.ui, {
       onContinue: () => this.showSelect(),
@@ -177,6 +183,18 @@ class App {
       settings: () => this.settings,
       songs: () => this.songs,
       onExit: () => this.showSelect(),
+    });
+    this.progress = new ProgressScreen(this.ui, {
+      onClose: () => this.showSelect(),
+      onTempo: () => {
+        this.fromProgress = true;
+        this.showArcade('tempo', true);
+      },
+      onPlay: (how, entry, difficulty) => {
+        this.fromProgress = true;
+        const hidden = how === 'hidden' ? { from: -Infinity, to: Infinity, hidden: true } : undefined;
+        void this.play(entry, difficulty, false, false, hidden, how === 'drill' ? { grade: 'AAAA', section: undefined } : undefined);
+      },
     });
     input.setPadMapping(this.settings.padMapping);
     input.setKeyMapping(this.settings.keyMapping);
@@ -328,12 +346,13 @@ class App {
   }
 
   private showSelect(): void {
-    this.screen = 'song-select';
     this.loading.classList.add('hidden');
     this.multiplayer = false;
     this.results.hide();
     this.drillResults.hide();
     void this.audioOutputs.refresh();
+    if (this.fromProgress) return this.showProgress();
+    this.screen = 'song-select';
     this.select.show(this.songs, this.settings);
     if (this.review) {
       this.hud.setKeys(null);
@@ -378,10 +397,17 @@ class App {
     this.keySetup.show(this.settings.keyMapping);
   }
 
-  private showArcade(game?: ArcadeGameId): void {
+  private showArcade(game?: ArcadeGameId, alone = false): void {
     this.screen = 'arcade';
     this.select.hide();
-    this.arcade.show(game);
+    this.arcade.show(game, alone);
+  }
+
+  private showProgress(): void {
+    this.screen = 'progress';
+    this.fromProgress = false;
+    this.select.hide();
+    void this.progress.show(this.songs, this.settings);
   }
 
   private playReview(review: Review): void {
@@ -422,10 +448,11 @@ class App {
         jukebox: this.jukebox !== null,
         songOffsetMs: getSongOffset(song.id),
         ownOffset: offsetFrom(song.id) === 'player',
-        keepHits: (hits, leadMs, hiddenMs) =>
+        keepHits: (hits, about) =>
           void keepRun(hits, {
             songId: song.id,
             difficulty: chart.difficulty,
+            level: chart.level,
             mode,
             rate: multiplayer ? 1 : this.settings.rate,
             offsetMs: this.settings.offsetMs,
@@ -433,8 +460,7 @@ class App {
             judgeMs: this.settings.judgeMs,
             output: activeAudioOutputName(),
             screenMs: displayDelay.ms,
-            leadMs,
-            hiddenMs,
+            ...about,
           }),
         ...(practice ? { practice } : {}),
         // At another rate it is another exercise
@@ -454,7 +480,7 @@ class App {
       if (review) {
         game.stop();
         toast(e instanceof Error ? e.message : 'Could not start this passage.', 5000);
-      }
+      } else if (!this.jukebox) toast(`"${entry.title}" could not start`, 4000);
       this.game = null;
       document.body.classList.remove('in-game');
       if (this.jukebox && ++this.jukebox.failures < JUKEBOX_MAX_FAILURES) return this.jukeboxPlay(this.jukebox.box.next());
@@ -809,7 +835,7 @@ class App {
   /** Screens that render the beat-synced WebGL menu backdrop (calibration, sync, pad/key setup and gameplay stop it) */
   private get ownsMenuBackdrop(): boolean {
     if (this.screen === 'arcade') return !this.arcade.ownsStage;
-    return this.screen === 'title' || this.screen === 'poster' || this.screen === 'song-select' || this.screen === 'results';
+    return this.screen === 'title' || this.screen === 'poster' || this.screen === 'song-select' || this.screen === 'results' || this.screen === 'progress';
   }
 
   private menuLoop = () => {

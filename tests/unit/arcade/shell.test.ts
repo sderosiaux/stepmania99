@@ -153,6 +153,20 @@ describe('arcade shell', () => {
     expect(shell.ownsStage).toBe(false);
   });
 
+  it('opened for one game, leaving it leaves the arcade: the mosaic is not seen', () => {
+    shell.show('tempo', true);
+    games[3]!.calls.ctx!.exit();
+    expect(onExit).toHaveBeenCalledOnce();
+    expect(games[3]!.calls.close).toBe(1);
+    expect(audio.playMenuMusic).not.toHaveBeenCalled();
+    expect(parent.querySelector('.arcade')!.classList.contains('hidden')).toBe(true);
+    // The next visit is an ordinary one
+    shell.show('tempo');
+    games[3]!.calls.ctx!.exit();
+    expect(onExit).toHaveBeenCalledOnce();
+    expect(tiles()).toHaveLength(8);
+  });
+
   it('a game whose saved data breaks its status still gets a tile', () => {
     games[0] = fakeGame('reflex', () => {
       throw new Error('bad data');

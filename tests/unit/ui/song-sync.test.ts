@@ -435,6 +435,7 @@ describe('Sync song option & live gameplay manual nudging', () => {
       onSettings: vi.fn(),
       onJukebox: vi.fn(),
       onArcade: vi.fn(),
+      onProgress: vi.fn(),
     });
     select.show([entry], DEFAULT_SETTINGS);
     key('KeyU');

@@ -216,7 +216,7 @@ describe('hold drill, played', () => {
     expect(r.inner.phase).toBe('halted');
     r.game.stop();
     r.game.stop();
-    expect(keepHits.mock.calls).toEqual([[{ times: [1000, 1500, 1000, 1500], lanes: [0, 1, 0, 1], offsets: [-5, 62, 3, NaN] }, 0, 0]]);
+    expect(keepHits.mock.calls).toEqual([[{ times: [1000, 1500, 1000, 1500], lanes: [0, 1, 0, 1], offsets: [-5, 62, 3, NaN] }, { steps: 20, leadMs: 0, hiddenMs: 0 }]]);
   });
 
   it('starting over and closing the window keep what was played, with how far ahead it was drawn; an autoplay is nobody’s', async () => {
@@ -225,7 +225,7 @@ describe('hold drill, played', () => {
     r.hit(0);
     r.game.pause();
     r.game.restart();
-    expect(keepHits.mock.calls).toEqual([[expect.objectContaining({ times: [1000] }), 20, 0]]);
+    expect(keepHits.mock.calls).toEqual([[expect.objectContaining({ times: [1000] }), { steps: 20, leadMs: 20, hiddenMs: 0 }]]);
     r.hit(0);
     window.dispatchEvent(new Event('pagehide'));
     expect(keepHits).toHaveBeenCalledTimes(2);
@@ -405,7 +405,7 @@ describe('hold drill, played', () => {
       r.run(300);
       expect([r.keepHidden.mock.calls, shown(r), r.crest.mock.calls.length]).toEqual([[[150]], { ms: 200, best: 150, beaten: true }, 1]);
       r.game.stop();
-      expect(keepHits).toHaveBeenCalledWith(expect.objectContaining({ times: expect.any(Array) }), 0, 150);
+      expect(keepHits).toHaveBeenCalledWith(expect.objectContaining({ times: expect.any(Array) }), { steps: 60, leadMs: 0, hiddenMs: 150 });
     });
 
     it('goes on from one lap to the next', async () => {

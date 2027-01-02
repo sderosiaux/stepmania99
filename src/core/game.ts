@@ -33,7 +33,7 @@ import { endHeld, loseGrades, outlasts } from './held';
 import { Blind } from './blind';
 import { Drill, type DrillGrade, type Streak } from './drill';
 import { multiplayerGameManager } from '../multiplayer/game-manager';
-import type { Hits } from '../ui/hit-log';
+import type { HitRun, Hits } from '../ui/hit-log';
 
 // ============================================================================
 // Game controller — one song (or one practice section, or a hold drill), start to results.
@@ -112,8 +112,8 @@ export interface GameOptions {
   removeMines?: boolean;
   /** A shield charge was just used; `left` remain */
   onShield?: (left: number) => void;
-  /** Every arrow judged, when the run ends or starts over, how far ahead they were drawn and how long before their time they vanished (real ms) */
-  keepHits?: (hits: Hits, leadMs: number, hiddenMs: number) => void;
+  /** Every arrow judged, when the run ends or starts over, out of how many, and how they were shown */
+  keepHits?: (hits: Hits, about: Required<Pick<HitRun, 'steps' | 'leadMs' | 'hiddenMs'>>) => void;
 }
 
 /**
@@ -762,7 +762,7 @@ export class GameController {
     // The player may also leave while the song loads, when there are no options yet
     if (tape.times.length === 0) return;
     this.tape = { times: [], lanes: [], offsets: [] };
-    if (!this.opts.autoplay) this.opts.keepHits?.(tape, this.lead, this.blind?.usual ?? 0);
+    if (!this.opts.autoplay) this.opts.keepHits?.(tape, { steps: this.score.totalSteps, leadMs: this.lead, hiddenMs: this.blind?.usual ?? 0 });
   }
 
   /** The drill's grade is gone. Everything stands still on the arrow that cost it, and the player reads by how much */

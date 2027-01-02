@@ -73,15 +73,14 @@ export function getBest(songId: string, difficulty: string): ScoreRecord | null 
   return r && r.grade !== 'E' ? r : null;
 }
 
-/** Store if better; returns true on a new personal best */
+/** Store if better; returns true on a new personal best, once it is saved */
 export function submitScore(songId: string, difficulty: string, record: ScoreRecord): boolean {
   if (record.grade === 'E') return false;
   const book = readScores();
   const prev = book[key(songId, difficulty)];
   if (prev && prev.grade !== 'E' && prev.score >= record.score) return false;
   book[key(songId, difficulty)] = record;
-  localStorage.setItem(SCORES_KEY, JSON.stringify(book));
-  return true;
+  return writeBook(SCORES_KEY, book);
 }
 
 /** A saved book, one entry per chart; empty when it cannot be read as one */
@@ -94,12 +93,14 @@ function readBook(storageKey: string): Record<string, unknown> {
   }
 }
 
-/** Written on the way out of a song: a full storage loses the entry, it must not keep the player in */
-function writeBook(storageKey: string, book: unknown): void {
+/** Written on the way out of a song: a full storage loses the entry, it must not keep the player in. False when it did */
+function writeBook(storageKey: string, book: unknown): boolean {
   try {
     localStorage.setItem(storageKey, JSON.stringify(book));
+    return true;
   } catch (e) {
     console.warn(`${storageKey} not saved`, e);
+    return false;
   }
 }
 
@@ -158,6 +159,48 @@ export function saveHidden(songId: string, difficulty: string, ms: number): void
   writeBook(HIDDEN_KEY, { ...readBook(HIDDEN_KEY), [key(songId, difficulty)]: ms });
 }
 
+const LEARNING_KEY = 'sm99.learning.v1';
+
+/** The chart being learned by heart in a band of Progress (core/progress.ts), as `songId::difficulty`. Null until one is picked */
+export function getLearning(band: number): string | null {
+  const chart = readBook(LEARNING_KEY)[band];
+  return typeof chart === 'string' ? chart : null;
+}
+
+export function setLearning(band: number, chart: string): void {
+  writeBook(LEARNING_KEY, { ...readBook(LEARNING_KEY), [band]: chart });
+}
+
+const STEPS_KEY = 'sm99.steps.v1';
+
+/** How many steps of Progress are behind. A step stays passed, whatever becomes of its songs */
+export const getStepsPassed = (): number => Math.max(0, Math.floor(Number(localStorage.getItem(STEPS_KEY)) || 0));
+
+export function saveStepsPassed(steps: number): void {
+  writeBook(STEPS_KEY, steps);
+}
+
+const EARLIER_KEY = 'sm99.earlier.v1';
+
+/** A song played before hits were kept, as far as its record still told (ui/progress.ts) */
+export interface EarlierSong {
+  date: number;
+  /** How far from the arrow its hits landed, ms */
+  distance: number;
+  arrows: number;
+  marvelous: number;
+}
+
+/** By `songId::difficulty` */
+export function getEarlier(): Record<string, EarlierSong> {
+  const songs = Object.entries(readBook(EARLIER_KEY)).filter(([, song]) => measures(song, 'date', 'distance', 'arrows', 'marvelous'));
+  return Object.fromEntries(songs) as Record<string, EarlierSong>;
+}
+
+export function saveEarlier(songs: Record<string, EarlierSong>): void {
+  writeBook(EARLIER_KEY, songs);
+}
+
 const PRACTICE_KEY = 'sm99.practice.v1';
 
 /** What practice was last opened for. Perfect to begin with: AAA comes before AAAA */
@@ -201,7 +244,7 @@ const readLastRuns = (): LastRuns => {
 export function saveLastRunErrors(songId: string, difficulty: string, errors: ErrorMark[]): void {
   const book = readLastRuns();
   book[key(songId, difficulty)] = { errors, date: Date.now() };
-  localStorage.setItem(LAST_RUN_KEY, JSON.stringify(book));
+  writeBook(LAST_RUN_KEY, book);
 }
 
 export function getLastRunErrors(songId: string, difficulty: string): ErrorMark[] | null {
@@ -249,7 +292,7 @@ export function getRunBook(): RunBook {
 
 export function saveRunBook(book: RunBook): void {
   const runs = [...book.runs].sort((a, b) => a.date - b.date).slice(-MAX_RUNS);
-  localStorage.setItem(RUNS_KEY, JSON.stringify({ seeded: book.seeded, runs }));
+  writeBook(RUNS_KEY, { seeded: book.seeded, runs });
 }
 
 const PLAYS_KEY = 'sm99.plays.v1';
@@ -276,7 +319,7 @@ export function getPlays(): Plays {
   const raw = localStorage.getItem(PLAYS_KEY);
   if (raw === null) {
     const seeded = playsFromHistory();
-    localStorage.setItem(PLAYS_KEY, JSON.stringify(seeded));
+    writeBook(PLAYS_KEY, seeded);
     return seeded;
   }
   try {
@@ -289,7 +332,7 @@ export function getPlays(): Plays {
 export function recordPlay(songId: string): void {
   const plays = { ...getPlays() };
   plays[songId] = { count: (plays[songId]?.count ?? 0) + 1, last: Date.now() };
-  localStorage.setItem(PLAYS_KEY, JSON.stringify(plays));
+  writeBook(PLAYS_KEY, plays);
 }
 
 const WHEEL_SORT_KEY = 'sm99.wheel.sort.v1';

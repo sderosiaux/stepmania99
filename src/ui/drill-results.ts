@@ -117,7 +117,7 @@ export class DrillResultsScreen {
           <p class="drill-tip">${tendency(slips, drill.grade)}</p>
         </section>
         <footer class="res-actions">
-          <button class="btn btn-ghost" data-act="back"><kbd>Esc</kbd> Songs</button>
+          <button class="btn btn-ghost" data-act="back"><kbd>Esc</kbd> Back</button>
           ${next ? '<button class="btn" data-act="again"><kbd>R</kbd> Again</button>' : ''}
           <button class="btn btn-play" data-act="next"><kbd>Enter</kbd> ${next?.label ?? 'Again'}</button>
         </footer>

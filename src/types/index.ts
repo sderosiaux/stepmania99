@@ -215,7 +215,7 @@ export interface InputEvent {
 // Screens / results
 // ============================================================================
 
-export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'song-sync' | 'pad-setup' | 'key-setup' | 'arcade';
+export type GameScreen = 'loading' | 'song-select' | 'gameplay' | 'results' | 'calibration' | 'song-sync' | 'pad-setup' | 'key-setup' | 'arcade' | 'progress';
 
 export interface DirectionStats {
   count: number;

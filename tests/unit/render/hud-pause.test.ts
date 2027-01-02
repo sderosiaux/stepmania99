@@ -11,15 +11,14 @@ describe('pause card', () => {
     return parent.querySelector('.hud-pause-card')!.textContent!.replace(/\s+/g, ' ');
   };
 
-  it('in song select play: restart, and Esc back to song select', () => {
+  it('a song of its own: restart, and Esc leaves it', () => {
     expect(card()).toContain('R restart from the top');
-    expect(card()).toContain('Esc quit to song select');
+    expect(card()).toMatch(/Esc quit\s*$/);
   });
 
   it('an arcade chart says where Esc leads, and offers no restart', () => {
     const text = card('abandon the run (it counts as a death)');
     expect(text).toContain('Esc abandon the run (it counts as a death)');
     expect(text).not.toContain('restart');
-    expect(text).not.toContain('song select');
   });
 });

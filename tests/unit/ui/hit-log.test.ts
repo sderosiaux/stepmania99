@@ -3,7 +3,7 @@ import type { HitRun, Hits } from '../../../src/ui/hit-log';
 
 // What is kept of a run and what is read back. The database is a stand-in: one store, in order of its keys.
 
-const about: Omit<HitRun, 'date' | keyof Hits> = { songId: 'P/S', difficulty: 'Hard', mode: 'song', rate: 1, offsetMs: -4, songOffsetMs: 9, judgeMs: -11, output: null, screenMs: 21, leadMs: 25, hiddenMs: 0 };
+const about: Omit<HitRun, 'date' | keyof Hits> = { songId: 'P/S', difficulty: 'Hard', level: 11, steps: 30, mode: 'song', rate: 1, offsetMs: -4, songOffsetMs: 9, judgeMs: -11, output: null, screenMs: 21, leadMs: 25, hiddenMs: 0 };
 const hits = (n: number): Hits => ({ times: Array.from({ length: n }, (_, i) => i * 250), lanes: Array.from({ length: n }, (_, i) => i % 4), offsets: Array.from({ length: n }, (_, i) => (i === 3 ? NaN : i / 2)) });
 
 function fakeDatabase() {
@@ -19,8 +19,8 @@ function fakeDatabase() {
       if (mode !== 'readwrite') throw new DOMException('read only', 'ReadOnlyError');
       kept.push(run);
     },
-    openCursor: () => ask((req) => {
-      const order = [...kept].sort((a, b) => b.date - a.date);
+    openCursor: (_range: null, direction = 'next') => ask((req) => {
+      const order = [...kept].sort((a, b) => (direction === 'prev' ? b.date - a.date : a.date - b.date));
       const at = (i: number): void => tell(req, i < order.length ? { value: order[i], continue: () => queueMicrotask(() => at(i + 1)) } : null);
       at(0);
     }),
@@ -74,10 +74,23 @@ describe('hit log', () => {
     expect(await songs(9)).toEqual([50, 40, 30]);
   });
 
+  it('every run in a few numbers, oldest first: a missed arrow counts among the arrows, not in the distance', async () => {
+    vi.stubGlobal('indexedDB', fakeDatabase());
+    const { keepRun, allRuns } = await import('../../../src/ui/hit-log');
+    const run = (...offsets: number[]): Hits => ({ ...hits(offsets.length), offsets });
+    vi.setSystemTime(new Date(2027, 0, 1));
+    await keepRun(run(...Array.from({ length: 20 }, (_, i) => (i % 2 ? 30 : -10)), NaN, NaN), about);
+    vi.setSystemTime(new Date(2027, 0, 2));
+    await keepRun(run(...Array<number>(25).fill(22.5)), { ...about, mode: 'hidden' });
+    const first = { date: +new Date(2027, 0, 1), songId: 'P/S', difficulty: 'Hard', mode: 'song', rate: 1, steps: 30, arrows: 22, hits: 20, marvelous: 10, mean: 10, distance: Math.hypot(10, 20) };
+    expect(await allRuns()).toEqual([first, { ...first, date: +new Date(2027, 0, 2), mode: 'hidden', arrows: 25, hits: 25, marvelous: 25, mean: 22.5, distance: 22.5 }]);
+  });
+
   it('without a database nothing is kept, and nothing breaks', async () => {
     vi.stubGlobal('indexedDB', undefined);
-    const { keepRun, lastRuns } = await import('../../../src/ui/hit-log');
+    const { keepRun, lastRuns, allRuns } = await import('../../../src/ui/hit-log');
     await keepRun(hits(24), about);
     expect(await lastRuns(5, () => true)).toEqual([]);
+    expect(await allRuns()).toEqual([]);
   });
 });

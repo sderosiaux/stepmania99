@@ -25,7 +25,7 @@ export interface ArcadeDeps {
   hud: Hud;
   settings(): Settings;
   songs(): readonly SongEntry[];
-  /** Esc on the mosaic: back to song select */
+  /** Esc on the mosaic, or on a game opened alone */
   onExit(): void;
 }
 
@@ -33,6 +33,8 @@ export class ArcadeScreen {
   private readonly root: HTMLElement;
   private readonly mosaic: HTMLElement;
   private visible = false;
+  /** Opened for one game: leaving it leaves the arcade */
+  private alone = false;
   private index = 0;
   private current: { def: ArcadeGameDef; game: ArcadeGame; layer: HTMLElement; abort: AbortController } | null = null;
 
@@ -63,9 +65,10 @@ export class ArcadeScreen {
     return this.current?.def.id ?? null;
   }
 
-  /** Show the mosaic, or go straight to a game's intro card */
-  show(gameId?: ArcadeGameId): void {
+  /** Show the mosaic, or go straight to a game's intro card. `alone`: that game and nothing else, the mosaic is not seen */
+  show(gameId?: ArcadeGameId, alone = false): void {
     this.visible = true;
+    this.alone = alone;
     this.root.classList.remove('hidden');
     audio.stopPreview(300);
     window.addEventListener('keydown', this.onKey);
@@ -130,10 +133,14 @@ export class ArcadeScreen {
     } else if (e.code === 'Escape') {
       e.preventDefault();
       audio.play1('ui-back');
-      this.hide();
-      this.deps.onExit();
+      this.leave();
     }
   };
+
+  private leave(): void {
+    this.hide();
+    this.deps.onExit();
+  }
 
   private openTile(def: ArcadeGameDef): void {
     this.closeGame();
@@ -196,7 +203,7 @@ export class ArcadeScreen {
     }
   }
 
-  /** ctx.exit(): back to the mosaic, statuses refreshed */
+  /** ctx.exit(): back to the mosaic, statuses refreshed, or to where the game was opened from */
   private exitGame(): void {
     // Nothing open and no layer left: a second exit() from the same game does nothing
     const layers = this.root.querySelectorAll('.arc-game');
@@ -204,7 +211,9 @@ export class ArcadeScreen {
     this.closeGame();
     layers.forEach((l) => l.remove());
     audio.play1('ui-back');
-    if (this.visible) this.showMosaic();
+    if (!this.visible) return;
+    if (this.alone) this.leave();
+    else this.showMosaic();
   }
 }
 
