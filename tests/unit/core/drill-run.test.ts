@@ -31,6 +31,7 @@ const FRAME = 1000 / 60;
 describe('hold drill, played', () => {
   let perf = 0;
   let frame: FrameRequestCallback;
+  let running: GameController | null = null;
   beforeEach(() => {
     vi.clearAllMocks();
     perf = 1e6;
@@ -41,15 +42,18 @@ describe('hold drill, played', () => {
     vi.stubGlobal('cancelAnimationFrame', () => {});
   });
   afterEach(() => {
+    // Or a key left down in one test is still down in the next: the input manager is shared
+    running?.stop();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
   // 120 BPM, an arrow every half second from 1 s: checkpoints 4 s apart at first, on even seconds from 0
   const note = (i: number): Note => ({ id: i, time: 1000 + i * 500, beat: 2 + i, lane: i % 4, direction: DIRECTIONS[i % 4]!, type: 'tap', quant: 4 });
-  const start = async (count = 20, grade: DrillGrade = 'AAA', opts: Partial<GameOptions> & { assistTick?: boolean } = {}) => {
+  /** `freeze`: an arrow held for 2 s */
+  const start = async (count = 20, grade: DrillGrade = 'AAA', opts: Partial<GameOptions> & { assistTick?: boolean; freeze?: number } = {}) => {
     const best = { arrows: 2, ms: 1200 };
-    const chart: Chart = { difficulty: 'Hard', level: 5, notes: Array.from({ length: count }, (_, i) => note(i)), timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [], delays: [] } };
+    const chart: Chart = { difficulty: 'Hard', level: 5, notes: Array.from({ length: count }, (_, i) => (i === opts.freeze ? { ...note(i), type: 'hold', endTime: note(i).time + 2000, endBeat: note(i).beat + 4 } : note(i))), timing: { beat0Ms: 0, bpms: [{ beat: 0, bpm: 120 }], stops: [], delays: [] } };
     const song: Song = { id: 's', title: 'S', artist: 'A', bpm: 120, musicFile: '', previewStart: 0, previewLength: 0, charts: [chart], timing: chart.timing, silent: true };
     const field: PlayfieldFrame[] = [];
     const shown: HudFrame[] = [];
@@ -58,10 +62,11 @@ describe('hold drill, played', () => {
       playfield: fake({ update: (f: PlayfieldFrame) => void field.push(f) }), background: fake({ crest }),
       laneScreenSpan: () => [0.3, 0.7], receptorScreenY: () => 0.2, size: { width: 800, height: 600 },
     });
-    const { assistTick = false, ...more } = opts;
+    const { assistTick = false, freeze: _freeze, ...more } = opts;
     const game = new GameController(stage, fake<Hud>({ update: (f: HudFrame) => void shown.push(f), slip, combo }), { ...DEFAULT_SETTINGS, assistTick });
+    running = game;
     await game.start(song, chart, { autoplay: false, multiplayer: false, drill: { grade, best: () => best, keep }, ...more });
-    const inner = game as unknown as { phase: string; judge: { getNotes(): readonly Note[]; get(n: Note): { grade?: string } } };
+    const inner = game as unknown as { phase: string; judge: { getNotes(): readonly Note[]; get(n: Note): { grade?: string; hold?: { active: boolean } } } };
     /** `ms` of real time, frame by frame */
     const run = (ms: number) => {
       for (let t = 0; t < ms; t += FRAME) {
@@ -94,8 +99,7 @@ describe('hold drill, played', () => {
     r.hit(2, 62);
     expect(r.inner.phase).toBe('halted');
     expect(audio.tapeStop).toHaveBeenCalledOnce();
-    expect(r.slip).toHaveBeenCalledWith(expect.objectContaining({ kind: 'tap', lane: 2, time: 2000 }));
-    expect(r.slip.mock.calls[0]![0].offset).toBeCloseTo(62, 5);
+    expect(r.slip).toHaveBeenCalledWith({ kind: 'late', lane: 2, time: 2000, ms: expect.closeTo(62, 5) });
     r.run(200);
     // The field stands at the moment of the press, the arrow still on it, alone in full light
     expect(r.field.at(-1)).toMatchObject({ songTime: 2062, slipped: { id: 2 } });
@@ -163,10 +167,20 @@ describe('hold drill, played', () => {
     expect(r.shown.at(-1)!.drill!.tries).toBe(2);
   });
 
+  it('a freeze hit late is left where it was too, not held on its receptor', async () => {
+    const r = await start(20, 'AAA', { freeze: 2 });
+    for (const i of [0, 1]) r.hit(i);
+    r.hit(2, 69);
+    expect(r.inner.phase).toBe('halted');
+    const rt = r.inner.judge.get(note(2));
+    expect([rt.grade, rt.hold!.active]).toEqual([undefined, false]);
+    expect(r.field.at(-1)!.songTime).toBe(2069);
+  });
+
   it('an arrow never hit is shown where it should have been', async () => {
     const r = await start();
     r.to(1300);
-    expect(r.slip).toHaveBeenCalledWith(expect.objectContaining({ kind: 'miss', offset: null }));
+    expect(r.slip).toHaveBeenCalledWith(expect.objectContaining({ kind: 'missed', ms: 0 }));
     expect(r.field.at(-1)!.songTime).toBe(1000);
   });
 
@@ -227,7 +241,7 @@ describe('hold drill, played', () => {
   it('at another rate the music comes back as long before the first arrow, in real time', async () => {
     const r = await start(20, 'AAA', { rate: 1.5 });
     r.hit(0, 62 * 1.5);
-    expect(r.slip.mock.calls[0]![0].offset).toBeCloseTo(62, 5);
+    expect(r.slip.mock.calls[0]![0].ms).toBeCloseTo(62, 5);
     r.run(600);
     expect(audio.play).toHaveBeenLastCalledWith(1000 - 1250 * 1.5, 340);
   });
@@ -244,6 +258,14 @@ describe('hold drill, played', () => {
     r.run(2400);
     // Arrow 6, the first after the checkpoint, and none of those before it
     expect(claps()[before]).toBe(4000);
+    // Nor after a pause while it was stopped
+    for (const i of [6, 7]) r.hit(i);
+    r.hit(8, 62);
+    r.game.pause();
+    const paused = claps().length;
+    r.game.resume();
+    r.run(4000);
+    expect(claps()[paused]).toBe(4000);
     audio.scheduledSongTimeMs.mockImplementation(() => 0);
   });
 

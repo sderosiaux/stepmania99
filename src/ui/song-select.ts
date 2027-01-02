@@ -593,7 +593,7 @@ export class SongSelectScreen {
       where: section ? `${heldClock(section.from)}–${heldClock(section.to)}` : 'The whole song. Drag across its graph to keep a section',
       best: (grade) => {
         const best = getDrill(entry.id, meta.difficulty, grade)?.best;
-        return best ? shortClock(best.ms) : null;
+        return best?.ms ? shortClock(best.ms) : null;
       },
     });
     audio.muffle(false);

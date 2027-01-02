@@ -61,11 +61,27 @@ it('from Practice, leaving shows what it was worth, and only the hold is saved',
   expect(Object.keys(localStorage).sort()).toEqual(['sm99.drill.v1', 'sm99.practice.v1']);
   expect(JSON.parse(localStorage.getItem('sm99.drill.v1')!)).toEqual({ 'Pack/Solo::Medium::AAA': { best: { arrows: 9, ms: 4000 }, last: { arrows: 1, slips: 1 } } });
 
-  // Again, then out: back in the list
+  // Again, on the same song; leaving once more leads back to the list
   await press('KeyR');
   expect(vi.mocked(GameController.prototype.start)).toHaveBeenCalledTimes(2);
-  expect(opts().drill).toMatchObject({ grade: 'AAA' });
+  expect(opts()).toMatchObject({ drill: { grade: 'AAA' }, initialLife: 100 });
+  expect(opts().section).toBeUndefined();
+
+  // Three slips in the same bars of a longer chart: Enter drills those bars
+  const long: Note[] = Array.from({ length: 80 }, (_, i) => ({ ...notes[0]!, id: i, time: i * 500, beat: i, lane: i % 4, direction: DIRECTIONS[i % 4]! }));
+  const worst = new Drill(long, 'AAA', buildTimingData(timing), 1, { arrows: 9, ms: 4000 });
+  for (const i of [60, 61, 62]) worst.judge({ kind: 'tap', note: long[i]!, grade: 'great', offset: 60, time: 0 });
+  Object.defineProperty(GameController.prototype, 'drillReport', { value: { song: { ...library[0]!, bpm: 120, charts: [] }, chart: { ...library[0]!.charts[0]!, timing, notes: long }, drill: worst }, configurable: true });
+  const last = () => JSON.parse(localStorage.getItem('sm99.drill.v1')!)['Pack/Solo::Medium::AAA'].last;
   await press('Escape');
+  expect(document.querySelectorAll('.drill-nums small')[1]!.textContent).toBe('arrows · 1 last time');
+  expect(last()).toEqual({ arrows: 3, slips: 3 });
+  await press('Enter');
+  expect(opts().section).toEqual({ from: worst.worst!.from, to: worst.worst!.to });
+  // Its slips are those of a hard section: neither compared with the song's, nor kept for the next time
+  await press('Escape');
+  expect(document.querySelectorAll('.drill-nums small')[1]!.textContent).toBe('arrows');
+  expect(last()).toEqual({ arrows: 3, slips: 3 });
   await press('Escape');
   expect(document.querySelector('.select:not(.hidden)')).not.toBeNull();
 

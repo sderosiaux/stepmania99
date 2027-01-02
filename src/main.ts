@@ -557,10 +557,11 @@ class App {
   }
 
   /** What a hold drill needs to know and keep. At another rate it is another exercise: nothing is saved */
-  private drillOptions(songId: string, difficulty: Difficulty, { grade, section }: DrillChoice): Pick<GameOptions, 'drill' | 'section'> {
+  private drillOptions(songId: string, difficulty: Difficulty, { grade, section }: DrillChoice): Pick<GameOptions, 'drill' | 'section' | 'initialLife'> {
     const saved = () => (this.settings.rate === 1 ? getDrill(songId, difficulty, grade) : null);
     return {
       ...(section ? { section } : {}),
+      initialLife: 100,
       drill: {
         grade,
         best: () => saved()?.best ?? null,
@@ -574,10 +575,12 @@ class App {
     this.game = null;
     document.body.classList.remove('in-game');
     this.screen = 'results';
+    const section = this.last?.drill?.section;
     const saved = this.settings.rate === 1;
-    const last = saved ? (getDrill(song.id, chart.difficulty, drill.grade)?.last ?? null) : null;
-    if (saved) saveDrill(song.id, chart.difficulty, drill.grade, { best: drill.best, last: { arrows: drill.arrows, slips: drill.slips.length } });
-    this.drillResults.show({ ...report, section: this.last?.drill?.section, last, saved });
+    const last = (saved && getDrill(song.id, chart.difficulty, drill.grade)?.last) || null;
+    // How often an arrow gets away is compared from song to song: a section is easier or harder than the song it is from
+    if (saved) saveDrill(song.id, chart.difficulty, drill.grade, { best: drill.best, last: section ? last : { arrows: drill.arrows, slips: drill.slips.length } });
+    this.drillResults.show({ ...report, section, last: section ? null : last, saved });
     audio.playMenuMusic(2500);
   }
 

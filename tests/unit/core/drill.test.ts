@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Drill, type DrillGrade } from '../../../src/core/drill';
 import { buildTimingData } from '../../../src/core/timing-data';
-import { getDrill, saveDrill } from '../../../src/ui/storage';
+import { getDrill, keepHeld, saveDrill } from '../../../src/ui/storage';
 import type { JudgeEvent } from '../../../src/core/judge';
 import { DIRECTIONS, type JudgmentGrade, type Note } from '../../../src/types';
 
@@ -45,7 +45,8 @@ describe('what costs the grade', () => {
     d.judge(tap(note(2), 'miss', 180));
     d.judge({ kind: 'mine', note: note(3), time: 0 });
     d.judge({ kind: 'hold', note: note(0), grade: 'ng', time: 0 });
-    expect(d.slips.map((s) => [s.kind, s.offset])).toEqual([['tap', -52], ['miss', null], ['mine', null], ['freeze', null]]);
+    d.judge(tap(note(2), 'great', 61));
+    expect(d.slips.map((s) => [s.kind, s.ms])).toEqual([['early', 52], ['missed', 0], ['mine', 0], ['freeze', 0], ['late', 61]]);
   });
 });
 
@@ -106,6 +107,43 @@ describe('checkpoints', () => {
     expect(d.ahead.length).toBeGreaterThan(0);
   });
 
+  it('a slip on the first arrow of a passage does not cost the one before, held to its end', () => {
+    const d = new Drill(chart(40), 'AAA', timing);
+    for (const n of d.ahead.slice(0, 8)) d.judge(tap(n, 'perfect'));
+    d.reach(3750);
+    // Arrow 8 is the checkpoint itself
+    d.judge(tap(note(8), 'great', 60));
+    d.retry();
+    expect(d.ahead[0]!.id).toBe(8);
+  });
+
+  it('unless an arrow of it is still unhit: it may be a miss that is not known yet', () => {
+    const d = new Drill(chart(40), 'AAA', timing);
+    for (const n of d.ahead.slice(0, 7)) d.judge(tap(n, 'perfect'));
+    d.judge(tap(note(8), 'great', -60));
+    d.retry();
+    expect(d.ahead[0]!.id).toBe(0);
+  });
+
+  it('a freeze held across the line keeps the checkpoint from being taken: dropped after it, it has to be played again', () => {
+    // Arrow 7, half a second before the checkpoint at 4 s, is a freeze down to 7 s
+    const notes = chart(40).map((n) => (n.id === 7 ? { ...n, type: 'hold' as const, endTime: 7000, endBeat: 14 } : n));
+    const upTo = (d: Drill, last: number) => d.ahead.filter((n) => n.id <= last).forEach((n) => d.judge(tap(n, 'perfect')));
+    const dropped = new Drill(notes, 'AAA', timing);
+    upTo(dropped, 8);
+    dropped.reach(4300);
+    dropped.judge({ kind: 'hold', note: notes[7]!, grade: 'ng', time: 4700 });
+    dropped.retry();
+    expect(dropped.ahead.map((n) => n.id)).toContain(7);
+    const kept = new Drill(notes, 'AAA', timing);
+    upTo(kept, 14);
+    kept.reach(6900);
+    expect(kept.passed).toBe(0);
+    kept.judge({ kind: 'hold', note: notes[7]!, grade: 'ok', time: 7000 });
+    kept.reach(7000);
+    expect(kept.passed).toBe(4000);
+  });
+
   it('a break is not a passage held: it does not push the next checkpoint away', () => {
     const late = chart(40).map((n) => (n.id < 8 ? n : { ...n, time: n.time + 30_000, beat: n.beat + 60 }));
     const d = new Drill(late, 'AAA', timing);
@@ -126,6 +164,14 @@ describe('the streak', () => {
     expect(d.longest.arrows).toBe(7);
     expect(d.best).toEqual(d.longest);
     expect(d.arrows).toBe(11);
+  });
+
+  it('stops at an arrow that was missed, which is known only once the next ones are hit', () => {
+    const d = new Drill(chart(40), 'AAA', timing);
+    for (const i of [0, 1, 2, 3, 5, 6]) d.judge(tap(note(i), 'perfect'));
+    d.judge(tap(note(4), 'miss', 180));
+    d.end();
+    expect(d.longest).toEqual({ arrows: 4, ms: 1500 });
   });
 
   it('goes on through a checkpoint, and is whole only from the first arrow to the last', () => {
@@ -188,6 +234,18 @@ describe('kept per chart and grade', () => {
     saveDrill('P/S', 'Hard', 'AAA', record);
     expect(getDrill('P/S', 'Hard', 'AAA')).toEqual(record);
     expect([getDrill('P/S', 'Hard', 'AAAA'), getDrill('P/S', 'Easy', 'AAA')]).toEqual([null, null]);
+  });
+
+  it('a full storage loses the record and nothing else', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    expect(() => saveDrill('P/S', 'Hard', 'AAA', record)).not.toThrow();
+    expect(() => keepHeld('P/S', 'Hard', { AAA: 1000 })).not.toThrow();
+    expect(warn).toHaveBeenCalledTimes(2);
+    full.mockRestore();
+    warn.mockRestore();
   });
 
   it('damaged data is no record', () => {

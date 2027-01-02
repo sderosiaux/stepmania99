@@ -89,7 +89,7 @@ The checkpoint is a mark on the song meter. It was a gold line across the lanes 
 
 It stops dead. A first version kept the music going and looped it on the bar line, and we dropped it before it reached the game: what helps at that moment is to read by how much the press was off. The field stands still at the time of the press, so the arrow is as far from its receptor as the press was from the beat. The music starts again while the field runs back, which leaves 1.7 s between a slip and the next arrow.
 
-Only the longest hold is saved, per chart and grade (`sm99.drill.v1`), at normal speed. Records, play counts and personal levels never see a drill.
+Two things are saved, per chart and grade (`sm99.drill.v1`), at normal speed only: the longest hold, and how often an arrow got away in the last drill of the whole song, to compare the next one with. Records, play counts and personal levels never see a drill.
 
 ## Simfiles: .sm and .ssc only
 

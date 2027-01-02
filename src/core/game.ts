@@ -67,7 +67,7 @@ export interface GameOptions {
   practice?: { from: number; to: number; review?: boolean };
   /** Arcade: play a section of the chart (song ms) once, failing allowed, no loop */
   section?: { from: number; to: number };
-  /** Arcade: life at the start instead of the usual 50 (a run carries it from one chart to the next) */
+  /** Life at the start instead of the usual 50: an arcade run carries it from one chart to the next, a drill has no use for the bar */
   initialLife?: number;
   /** Arcade or review label in place of PRACTICE / JUKEBOX / AUTOPLAY */
   badge?: string;
@@ -141,6 +141,8 @@ export class GameController {
 
   private auto: SyntheticInput[] = [];
   private autoIdx = 0;
+  /** Every row of the run, and those of this try: the assist clap is for arrows that are on the field */
+  private rows: number[] = [];
   private assistRows: number[] = [];
   /** Rows in each real second of the song */
   private rowsAt: number[] = [];
@@ -232,9 +234,9 @@ export class GameController {
     else this.endMs = range ? last + 600 * this.rate : Math.max(last + OUTRO_MS * this.rate, buffer ? Math.min(audio.songDurationMs, last + 6000) : 0);
 
     this.auto = opts.autoplay ? autoplayInputs(this.notes) : [];
-    this.assistRows = [...new Set(this.notes.filter((n) => n.type !== 'mine').map((n) => n.time))].sort((a, b) => a - b);
+    this.rows = [...new Set(this.notes.filter((n) => n.type !== 'mine').map((n) => n.time))].sort((a, b) => a - b);
     this.rowsAt = [];
-    for (const t of this.assistRows) {
+    for (const t of this.rows) {
       const s = Math.floor(t / 1000 / this.rate);
       this.rowsAt[s] = (this.rowsAt[s] ?? 0) + 1;
     }
@@ -330,11 +332,12 @@ export class GameController {
     this.judge = new JudgeEngine(notes, this.rate, noBoo ? { noBoo: true } : undefined);
     this.lastNoteEndMs = computeLastNoteEnd(this.notes);
     const totals = chartTotals({ notes: this.notes });
-    this.score = createScoreState(totals.steps, totals.freezes, this.drill ? 100 : this.opts.initialLife, this.opts.rules);
+    this.score = createScoreState(totals.steps, totals.freezes, this.opts.initialLife, this.opts.rules);
     // Back at a checkpoint with the combo and the judgments it was passed with
     for (const e of this.drill?.take ?? []) this.score = applyEvent(this.score, e, false);
     this.autoIdx = 0;
-    this.assistIdx = this.assistRows.findIndex((t) => t >= (notes[0]?.time ?? 0));
+    this.assistRows = this.rows.filter((t) => t >= (notes[0]?.time ?? 0));
+    this.assistIdx = 0;
     this.offsets = [];
     this.hits = [];
     this.errors = [];
@@ -625,7 +628,7 @@ export class GameController {
   }
 
   private handle(events: JudgeEvent[]): void {
-    const canFail = !this.opts.autoplay && !this.opts.practice && !this.drill;
+    const canFail = !this.opts.autoplay && !this.opts.practice;
     // The drill stopped on an arrow of this same frame: what came after it is not played
     if (this.phase === 'halted') return;
     for (const e of events) {
@@ -700,7 +703,10 @@ export class GameController {
     // never hit stands on its receptor
     this.halt = { song: e.kind === 'tap' && e.grade === 'miss' ? e.note.time : e.time, at: performance.now(), note: e.note };
     if (e.kind === 'tap') {
-      delete this.judge.get(e.note).grade;
+      const rt = this.judge.get(e.note);
+      delete rt.grade;
+      // A freeze that is down stays on its receptor: this one shows where it was
+      if (rt.hold) rt.hold = { active: false, life: 1 };
       // For its tick on the precision bar: the words give way to the number
       this.hud.judgment(e.grade, e.offset, this.score.combo);
     }

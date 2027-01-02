@@ -332,14 +332,11 @@ export class Hud {
 
   /** Hold drill: by how much the arrow that cost the grade was off. Gone before the next one is due */
   slip(s: Slip): void {
-    const [what, side] =
-      s.offset === null
-        ? [{ tap: '', miss: 'MISSED', freeze: 'LET GO', mine: 'MINE' }[s.kind], 'off']
-        : [s.offset < 0 ? 'EARLY' : 'LATE', s.offset < 0 ? 'fast' : 'slow'];
+    const what = { late: 'LATE', early: 'EARLY', missed: 'MISSED', freeze: 'LET GO', mine: 'MINE' }[s.kind];
     const el = document.createElement('div');
     el.className = 'hud-slip';
-    el.dataset.side = side;
-    el.innerHTML = s.offset === null ? `<b>${what}</b>` : `<b>${Math.round(Math.abs(s.offset))} ms</b><span>${what}</span>`;
+    el.dataset.kind = s.kind;
+    el.innerHTML = s.ms ? `<b>${Math.round(s.ms)} ms</b><span>${what}</span>` : `<b>${what}</b>`;
     this.el.message!.appendChild(el);
     this.root.classList.add('slipped');
     const done = () => {

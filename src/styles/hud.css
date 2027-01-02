@@ -189,11 +189,10 @@
 .hud.drill .hud-possible { margin-top: 0; }
 .hud.drill .hud-possible-grade b { font-size: clamp(2.4rem, 4vw, 3.6rem); }
 .hud.slipped :is(.hud-judgment, .hud-combo) { visibility: hidden; }
-.hud-slip { grid-area: 1 / 1; display: grid; justify-items: center; gap: .1em; font: 900 clamp(1.1rem, 2.2vw, 1.8rem)/1 var(--font-display); letter-spacing: .3em; text-shadow: 0 .05em 0 #090622, 0 0 .5em #090622, 0 0 .5em #090622; }
+.hud-slip { grid-area: 1 / 1; display: grid; color: var(--accent-danger); justify-items: center; gap: .1em; font: 900 clamp(1.1rem, 2.2vw, 1.8rem)/1 var(--font-display); letter-spacing: .3em; text-shadow: 0 .05em 0 #090622, 0 0 .5em #090622, 0 0 .5em #090622; }
 .hud-slip b { font-size: 3.6em; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.hud-slip[data-side='fast'] { color: var(--accent-cyan); }
-.hud-slip[data-side='slow'] { color: #ff8a3d; }
-.hud-slip[data-side='off'] { color: var(--accent-danger); }
+.hud-slip[data-kind='early'] { color: var(--accent-cyan); }
+.hud-slip[data-kind='late'] { color: #ff8a3d; }
 
 /* Pause */
 .hud-pause { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(3, 2, 10, 0.55); backdrop-filter: blur(6px); pointer-events: auto; animation: fadein 0.15s; }
@@ -203,7 +202,15 @@
 .hud-pause-card p { color: var(--text-secondary); }
 
 /* Where the column would reach over the lanes, only the score stays */
-@media (max-width: 900px), (max-aspect-ratio: 6/5) { .hud-possible { display: none; } }
+@media (max-width: 900px), (max-aspect-ratio: 6/5) {
+  .hud-possible { display: none; }
+  /* A drill has no score to leave there: the try and the time held, in as little room */
+  .hud.drill .hud-possible { display: grid; }
+  .hud.drill .hud-possible-label, .hud.drill .hud-held-bar { display: none; }
+  .hud.drill .hud-possible-grade { display: grid; justify-items: end; gap: .2rem; }
+  .hud.drill .hud-possible-grade b { font-size: 1.8rem; }
+  .hud.drill .hud-held-text { max-width: 8.5rem; white-space: normal; text-align: right; line-height: 1.5; }
+}
 @media (max-width: 900px) {
   .hud-left .hud-counts, .hud-banner { display: none; }
   .hud-left, .hud-right { width: 30vw; }

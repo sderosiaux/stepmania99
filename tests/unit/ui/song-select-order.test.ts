@@ -525,6 +525,26 @@ describe('practice: one key, then how precise to be', () => {
     s.screen.hide();
   });
 
+  it('Tab stays on the cards: on the cross, Enter would start one', async () => {
+    const s = open();
+    await press('KeyS');
+    const tab = new KeyboardEvent('keydown', { code: 'Tab', cancelable: true });
+    window.dispatchEvent(tab);
+    expect([tab.defaultPrevented, focused()]).toEqual([true, 'AAA']);
+    await press('Escape');
+    s.screen.hide();
+  });
+
+  it('a hold of nothing is no hold to beat', async () => {
+    const s = open();
+    localStorage.setItem('sm99.drill.v1', JSON.stringify({ [`${s.chart}::AAA`]: { best: { arrows: 0, ms: 0 }, last: null } }));
+    await press('KeyS');
+    expect(document.querySelector('.practice em')).toBeNull();
+    await press('Escape');
+    s.screen.hide();
+    localStorage.removeItem('sm99.drill.v1');
+  });
+
   it('says what each one does, what will be played, and the longest hold so far', async () => {
     const s = open();
     localStorage.setItem('sm99.drill.v1', JSON.stringify({ [`${s.chart}::AAA`]: { best: { arrows: 200, ms: 31_000 }, last: null } }));

@@ -40,15 +40,14 @@ export function pickPractice(ctx: { last: PracticeMode; where: string; best: (gr
       resolve(mode);
     };
     const onKey = (e: KeyboardEvent) => {
-      // Tab moves between the cards like any dialog; everything else stays here
-      if (e.code === 'Tab') return;
       e.stopPropagation();
       // Up and down too: a narrow window stacks the cards
       if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') cards[Math.max(0, at - 1)]!.focus();
       else if (e.code === 'ArrowRight' || e.code === 'ArrowDown') cards[Math.min(cards.length - 1, at + 1)]!.focus();
       else if (e.code === 'Escape') close(null);
       else if (e.code === 'Enter' && !e.repeat) close(PRACTICE_MODES[at]!);
-      else return;
+      // Tab would walk off the cards, and Enter would start one from there
+      else if (e.code !== 'Tab') return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey, true);

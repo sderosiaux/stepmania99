@@ -7,20 +7,23 @@ import { buildTimingData } from '../../../src/core/timing-data';
 import { DrillResultsScreen, tendency, type DrillReport } from '../../../src/ui/drill-results';
 import { DIRECTIONS, type Chart, type Note, type Song } from '../../../src/types';
 
-const slip = (offset: number | null, lane = 0, time = 0): Slip => ({ offset, lane, time, kind: offset === null ? 'miss' : 'tap' });
-const many = (n: number, offset: number | null, lanes = 4) => Array.from({ length: n }, (_, i) => slip(offset, i % lanes));
+const many = (n: number, kind: Slip['kind'], ms = 0, lanes = 4): Slip[] => Array.from({ length: n }, (_, i) => ({ time: 0, lane: i % lanes, kind, ms }));
 
 describe('what the slips have in common', () => {
-  it('nothing to say about a few', () => expect(tendency(many(4, 60), 'AAA')).toBe(''));
+  it('nothing to say about a few', () => expect(tendency(many(4, 'late', 60), 'AAA')).toBe(''));
   it('mostly late: by how much past the window, and which way to aim', () => {
-    expect(tendency([...many(9, 57), ...many(3, -50)], 'AAA')).toBe('9 of 12 were late, 10 ms past the window on average. Aim a little earlier.');
-    expect(tendency([...many(8, -32.5), slip(30)], 'AAAA')).toContain('8 of 9 were early, 10 ms past');
+    expect(tendency([...many(9, 'late', 57), ...many(3, 'early', 50)], 'AAA')).toBe('9 of 12 were late, 10 ms past the window on average. Aim a little earlier.');
+    expect(tendency([...many(8, 'early', 32.5), ...many(1, 'late', 30)], 'AAAA')).toContain('8 of 9 were early, 10 ms past');
   });
-  it('both ways alike: steadiness', () => expect(tendency([...many(6, 60), ...many(6, -60)], 'AAA')).toContain('a matter of steadiness'));
-  it('not hit at all: reading, before timing', () => expect(tendency([...many(7, null), ...many(3, 60)], 'AAA')).toContain('7 of 10 were not hit at all'));
+  it('both ways alike: steadiness', () => expect(tendency([...many(6, 'late', 60), ...many(6, 'early', 60)], 'AAA')).toContain('a matter of steadiness'));
+  it('not hit at all: reading, before timing', () => expect(tendency([...many(7, 'missed'), ...many(3, 'late', 60)], 'AAA')).toContain('7 of 10 were not hit at all'));
+  it('freezes let go are not arrows missed, and mines say nothing of the timing', () => {
+    expect(tendency(many(6, 'freeze'), 'AAA')).toBe('6 of 6 were freezes let go: keep them down to the tail.');
+    expect(tendency(many(6, 'mine'), 'AAA')).toBe('');
+  });
   it('one arrow that takes half of them is named', () => {
-    expect(tendency([...many(4, 60, 1), ...many(4, 60)], 'AAA')).toContain('5 of them on ←.');
-    expect(tendency(many(8, 60), 'AAA')).not.toContain('of them on');
+    expect(tendency([...many(4, 'late', 60, 1), ...many(4, 'late', 60)], 'AAA')).toContain('5 of 8 were on ←.');
+    expect(tendency(many(8, 'late', 60), 'AAA')).not.toContain('were on');
   });
 });
 
@@ -79,8 +82,9 @@ describe('after a drill', () => {
     screen.show(report([10, 90, 92, 95]));
     key('KeyR');
     expect(onDrill).toHaveBeenLastCalledWith(undefined);
+    // Nothing stands out: the same again, once
     screen.show(report([10]));
-    expect(text('[data-act="next"]')).toBe('Enter Again');
+    expect([text('[data-act="next"]'), document.querySelector('[data-act="again"]')]).toEqual(['Enter Again', null]);
     key('Escape');
     expect(onBack).toHaveBeenCalledOnce();
     // Hidden, it hears nothing

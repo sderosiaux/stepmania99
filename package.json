@@ -1,6 +1,6 @@
 {
   "name": "stepmania99",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Browser-based multiplayer rhythm game - battle royale style!",
   "type": "module",
   "scripts": {

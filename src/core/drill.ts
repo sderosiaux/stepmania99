@@ -18,7 +18,7 @@ import type { TimingData } from './timing-data';
 // makes the next one twice as long, and three slips in the same one halve it.
 // ============================================================================
 
-export const DRILL_GRADES = ['AAA', 'AAAA'] as const;
+const DRILL_GRADES = ['AAA', 'AAAA'] as const;
 export type DrillGrade = (typeof DRILL_GRADES)[number];
 /** The least an arrow can be for the grade to hold, and the first judgment that loses it */
 export const DRILL_JUDGMENT = {
@@ -47,9 +47,9 @@ export interface Slip {
   /** Song ms of the arrow */
   time: number;
   lane: number;
-  /** Real ms, + = late. Null when it is not a matter of timing */
-  offset: number | null;
-  kind: 'tap' | 'miss' | 'freeze' | 'mine';
+  kind: 'late' | 'early' | 'missed' | 'freeze' | 'mine';
+  /** How late or early, real ms. 0 when it is not a matter of timing */
+  ms: number;
 }
 
 /** Arrows in a row, and how long that was, real ms */
@@ -59,7 +59,7 @@ export interface Streak {
 }
 
 const NONE: Streak = { arrows: 0, ms: 0 };
-export const longer = (a: Streak, b: Streak): Streak => (b.ms > a.ms ? b : a);
+const longer = (a: Streak, b: Streak): Streak => (b.ms > a.ms ? b : a);
 
 export class Drill {
   /** Held right now, and the longest before it: in this drill, and ever */
@@ -153,9 +153,12 @@ export class Drill {
     if (e.kind === 'tap') this.arrows++;
     const kept = e.kind === 'hold' ? e.grade === 'ok' : e.kind === 'tap' && (e.grade === 'marvelous' || e.grade === DRILL_JUDGMENT[this.grade].keeps);
     if (!kept) {
-      const timed = e.kind === 'tap' && e.grade !== 'miss';
-      const kind = timed ? 'tap' : e.kind === 'tap' ? 'miss' : e.kind === 'hold' ? 'freeze' : 'mine';
-      this.slips.push({ time: e.note.time, lane: e.note.lane, offset: timed ? e.offset : null, kind });
+      const { time, lane } = e.note;
+      if (e.kind === 'tap' && e.grade !== 'miss') this.slips.push({ time, lane, kind: e.offset < 0 ? 'early' : 'late', ms: Math.abs(e.offset) });
+      else this.slips.push({ time, lane, kind: e.kind === 'tap' ? 'missed' : e.kind === 'hold' ? 'freeze' : 'mine', ms: 0 });
+      this.cutStreak(e.kind === 'tap' ? time : e.time);
+      // On the first arrows of a passage, the one before is held already, though not long enough ago to have been taken
+      if (e.kind === 'tap' && this.heldUpTo(time)) this.reach(time + EPSILON_MS);
       this.slipped = true;
       return true;
     }
@@ -168,6 +171,19 @@ export class Drill {
     return false;
   }
 
+  /** Song ms. A miss is known late, when arrows after it may have been hit: they are not in the streak it ends */
+  private cutStreak(at: number): void {
+    const since = this.since ?? Infinity;
+    const times = this.take.filter((e) => e.kind === 'tap' && e.note.time >= since && e.note.time < at).map((e) => e.note.time);
+    this.streak = times.length ? { arrows: times.length, ms: (Math.max(...times) - since) / this.rate } : NONE;
+  }
+
+  /** Every arrow since the checkpoint and before `time` is in the take: none of them is still waiting to be a miss */
+  private heldUpTo(time: number): boolean {
+    const due = this.ahead.filter((n) => n.type !== 'mine' && n.time < time - EPSILON_MS);
+    return due.every((n) => this.take.some((e) => e.note.id === n.id));
+  }
+
   /** The streak is over, whatever ended it: a slip, the last arrow, the way out */
   end(): void {
     this.longest = longer(this.longest, this.streak);
@@ -178,13 +194,18 @@ export class Drill {
   reach(song: number): boolean {
     const before = this.from;
     // The last line is past the last arrow: nothing starts from there
-    while (this.from + this.span < this.lines.length - 1 && this.checkpoint <= song) {
+    while (this.from + this.span < this.lines.length - 1 && this.checkpoint <= song && !this.straddled(song)) {
       this.from += this.span;
       // Through a break there is nothing to hold
       if (this.tries === 0 && this.held > 0) this.span = Math.min(MAX_SPAN, this.span * 2);
       this.tries = this.held = 0;
     }
     return this.from > before;
+  }
+
+  /** A freeze from before the next checkpoint is still down at `song`: dropped after it, it would be missing from the next try */
+  private straddled(song: number): boolean {
+    return this.notes.some((n) => n.time < this.checkpoint - EPSILON_MS && n.endTime !== undefined && n.endTime > song);
   }
 
   /** The next try: from the last checkpoint after a slip, from the top once the end was reached */

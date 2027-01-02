@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hud, type HudFrame } from '../../../src/render/hud';
+import type { Slip } from '../../../src/core/drill';
 import type { Chart, Song } from '../../../src/types';
 
 // What sits on the lanes and against the receptors is read while playing: little of it, and none of it moves.
@@ -59,21 +60,19 @@ describe('HUD', () => {
     let end = () => {};
     HTMLElement.prototype.animate = () => ({ finished: new Promise<void>((r) => (end = r)) }) as unknown as Animation;
     try {
-      const said = (offset: number | null, kind: 'tap' | 'miss' | 'freeze' | 'mine' = 'tap') => {
-        hud.slip({ time: 0, lane: 0, offset, kind });
-        const el = q('.hud-slip');
-        const text = [...el.children].map((c) => c.textContent).join(' ');
-        return [text, el.dataset.side];
+      const said = (kind: Slip['kind'], ms = 0) => {
+        hud.slip({ time: 0, lane: 0, kind, ms });
+        return [...q('.hud-slip').children].map((c) => c.textContent).join(' ');
       };
-      expect(said(61.6)).toEqual(['62 ms LATE', 'slow']);
+      expect(said('late', 61.6)).toBe('62 ms LATE');
       expect(hud.root.classList.contains('slipped')).toBe(true);
       end();
       await Promise.resolve().then(() => {});
       expect([q('.hud-slip'), hud.root.classList.contains('slipped')]).toEqual([null, false]);
-      expect(said(-51)).toEqual(['51 ms EARLY', 'fast']);
+      expect(said('early', 51)).toBe('51 ms EARLY');
       end();
       await Promise.resolve().then(() => {});
-      expect(said(null, 'miss')).toEqual(['MISSED', 'off']);
+      expect(said('missed')).toBe('MISSED');
     } finally {
       delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
     }

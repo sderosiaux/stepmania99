@@ -92,6 +92,15 @@ function readBook(storageKey: string): Record<string, unknown> {
   }
 }
 
+/** Written on the way out of a song: a full storage loses the entry, it must not keep the player in */
+function writeBook(storageKey: string, book: Record<string, unknown>): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(book));
+  } catch (e) {
+    console.warn(`${storageKey} not saved`, e);
+  }
+}
+
 const HELD_KEY = 'sm99.held.v1';
 
 /** How far each grade was ever held on this chart */
@@ -111,12 +120,12 @@ export function getHeld(songId: string, difficulty: string): Held {
 export function keepHeld(songId: string, difficulty: string, held: Held): void {
   const before = getHeld(songId, difficulty);
   const best = bestHeld(before, held);
-  if (best !== before) localStorage.setItem(HELD_KEY, JSON.stringify({ ...readBook(HELD_KEY), [key(songId, difficulty)]: best }));
+  if (best !== before) writeBook(HELD_KEY, { ...readBook(HELD_KEY), [key(songId, difficulty)]: best });
 }
 
 const DRILL_KEY = 'sm99.drill.v1';
 
-/** Hold drills of one chart and grade: the longest streak ever, and how the last drill went, to compare the next one with */
+/** Hold drills of one chart and grade: the longest streak ever, and how the last drill of the whole song went, to compare the next one with */
 export interface DrillRecord {
   best: Streak;
   last: { arrows: number; slips: number } | null;
@@ -132,7 +141,7 @@ export function getDrill(songId: string, difficulty: string, grade: DrillGrade):
 }
 
 export function saveDrill(songId: string, difficulty: string, grade: DrillGrade, r: DrillRecord): void {
-  localStorage.setItem(DRILL_KEY, JSON.stringify({ ...readBook(DRILL_KEY), [drillKey(songId, difficulty, grade)]: r }));
+  writeBook(DRILL_KEY, { ...readBook(DRILL_KEY), [drillKey(songId, difficulty, grade)]: r });
 }
 
 const PRACTICE_KEY = 'sm99.practice.v1';

@@ -34,33 +34,37 @@ export interface DrillResultsCallbacks {
 }
 
 const LANES = ['←', '↓', '↑', '→'];
-type Side = 'late' | 'early' | 'missed';
-const sideOf = (s: Slip): Side => (s.offset === null ? 'missed' : s.offset > 0 ? 'late' : 'early');
-/** As the FAST and SLOW of the HUD */
-const SIDE_COLOR: Record<Side, string> = { late: '#ff8a3d', early: THEME.accent.cyan, missed: THEME.judgment.miss };
+/** Late and early as the SLOW and FAST of the HUD */
+const KINDS: Record<Slip['kind'], { label: string; color: string }> = {
+  late: { label: 'late', color: '#ff8a3d' },
+  early: { label: 'early', color: THEME.accent.cyan },
+  missed: { label: 'missed', color: THEME.judgment.miss },
+  freeze: { label: 'freezes let go', color: THEME.judgment.miss },
+  mine: { label: 'mines', color: THEME.mine },
+};
 const MIN_SLIPS_TO_TELL = 5;
 
-/** What the slips have in common, in a sentence or two. Nothing when they are too few to have anything */
+/** What the slips have in common, in a sentence or two. Nothing when they are too few, or too mixed, to have anything */
 export function tendency(slips: readonly Slip[], grade: DrillGrade): string {
-  if (slips.length < MIN_SLIPS_TO_TELL) return '';
-  const of = (side: Side) => slips.filter((s) => sideOf(s) === side);
-  const [late, early, missed] = [of('late'), of('early'), of('missed')];
-  const timed = [...late, ...early];
-  const limit = TIMING_WINDOWS[DRILL_JUDGMENT[grade].keeps];
-  const past = Math.round(timed.reduce((sum, s) => sum + Math.abs(s.offset!) - limit, 0) / Math.max(1, timed.length));
+  const all = slips.length;
+  if (all < MIN_SLIPS_TO_TELL) return '';
+  const count = (...kinds: Slip['kind'][]) => slips.filter((s) => kinds.includes(s.kind)).length;
+  const [late, early, missed, freezes, timed] = [count('late'), count('early'), count('missed'), count('freeze'), count('late', 'early')];
+  const past = Math.round(slips.reduce((ms, s) => ms + s.ms, 0) / Math.max(1, timed) - TIMING_WINDOWS[DRILL_JUDGMENT[grade].keeps]);
+  const more = Math.max(late, early);
   const lanes = LANES.map((_, l) => slips.filter((s) => s.lane === l).length);
   const lane = lanes.indexOf(Math.max(...lanes));
-  const [more, side] = late.length >= early.length ? [late, 'late'] : [early, 'early'];
-  return [
-    missed.length > slips.length / 2
-      ? `${missed.length} of ${slips.length} were not hit at all: read it slower first, then work on the timing.`
-      : more.length >= timed.length * 0.7
-        ? `${more.length} of ${slips.length} were ${side}, ${past} ms past the window on average. Aim a little ${side === 'late' ? 'earlier' : 'later'}.`
-        : `As many early as late, ${past} ms past the window on average: a matter of steadiness, not of offset.`,
-    lanes[lane]! >= slips.length * 0.45 ? `${lanes[lane]} of them on ${LANES[lane]}.` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const what =
+    missed > all / 2
+      ? `${missed} of ${all} were not hit at all: read it slower first, then work on the timing.`
+      : freezes > all / 2
+        ? `${freezes} of ${all} were freezes let go: keep them down to the tail.`
+        : timed <= all / 2
+          ? ''
+          : more >= timed * 0.7
+            ? `${more} of ${all} were ${late > early ? 'late' : 'early'}, ${past} ms past the window on average. Aim a little ${late > early ? 'earlier' : 'later'}.`
+            : `As many early as late, ${past} ms past the window on average: a matter of steadiness, not of offset.`;
+  return [what, lanes[lane]! >= all * 0.45 ? `${lanes[lane]} of ${all} were on ${LANES[lane]}.` : ''].filter(Boolean).join(' ');
 }
 
 const span = (s: PracticeRange): string => [s.from, s.to].map((ms) => heldClock(Math.round(ms / 1000) * 1000)).join('–');
@@ -78,12 +82,12 @@ export class DrillResultsScreen {
     parent.appendChild(this.root);
   }
 
-  /** What Enter does: the worst bars, the whole chart once a section is held, or the same again */
-  private get next(): { label: string; section: PracticeRange | undefined } {
+  /** What to do after it: the worst bars, or the whole chart once a section is held. Null when it is the same again */
+  private get next(): { label: string; section: PracticeRange | undefined } | null {
     const { drill, section } = this.report!;
     if (drill.whole && section) return { label: 'Whole song', section: undefined };
     const w = drill.worst;
-    return w ? { label: `Drill ${span(w)}`, section: w } : { label: 'Again', section };
+    return w && { label: `Drill ${span(w)}`, section: { from: w.from, to: w.to } };
   }
 
   show(r: DrillReport): void {
@@ -93,7 +97,8 @@ export class DrillResultsScreen {
     const every = slips.length ? Math.round(drill.arrows / slips.length) : null;
     const last = r.last?.slips ? Math.round(r.last.arrows / r.last.slips) : null;
     const record = r.saved && longest.ms > before.ms;
-    const side = (s: Side) => slips.filter((x) => sideOf(x) === s).length;
+    const { next } = this;
+    const legend = (Object.keys(KINDS) as Slip['kind'][]).map((kind) => ({ ...KINDS[kind], n: slips.filter((s) => s.kind === kind).length, always: kind !== 'freeze' && kind !== 'mine' }));
     this.root.innerHTML = `
       <div class="results-inner">
         <header class="res-head">
@@ -107,19 +112,19 @@ export class DrillResultsScreen {
           <div><span>Tries</span><b>${slips.length + 1}</b><small>${drill.complete ? 'to get to the end' : `${drill.arrows.toLocaleString('en-US')} arrows played`}</small></div>
         </section>
         <section class="res-timing glass">
-          <div class="res-map-head"><span>${drill.whole ? `${drill.grade} from end to end` : 'Where it got away'}</span>${(['late', 'early', 'missed'] as const).map((s) => `<i style="--c:${SIDE_COLOR[s]}">${side(s)} ${s}</i>`).join('')}</div>
+          <div class="res-map-head"><span>${drill.whole ? `${drill.grade} from end to end` : 'Where it got away'}</span>${legend.filter((k) => k.always || k.n).map((k) => `<i style="--c:${k.color}">${k.n} ${k.label}</i>`).join('')}</div>
           <canvas class="res-life drill-map"></canvas>
           <p class="drill-tip">${tendency(slips, drill.grade)}</p>
         </section>
         <footer class="res-actions">
           <button class="btn btn-ghost" data-act="back"><kbd>Esc</kbd> Songs</button>
-          <button class="btn" data-act="again"><kbd>R</kbd> Again</button>
-          <button class="btn btn-play" data-act="next"><kbd>Enter</kbd> ${this.next.label}</button>
+          ${next ? '<button class="btn" data-act="again"><kbd>R</kbd> Again</button>' : ''}
+          <button class="btn btn-play" data-act="next"><kbd>Enter</kbd> ${next?.label ?? 'Again'}</button>
         </footer>
       </div>`;
     this.root.classList.remove('hidden');
     this.root.querySelector('[data-act="back"]')!.addEventListener('click', () => this.leave('back'));
-    this.root.querySelector('[data-act="again"]')!.addEventListener('click', () => this.leave('again'));
+    this.root.querySelector('[data-act="again"]')?.addEventListener('click', () => this.leave('again'));
     this.root.querySelector('[data-act="next"]')!.addEventListener('click', () => this.leave('next'));
     window.addEventListener('keydown', this.onKey);
     this.drawMap();
@@ -139,7 +144,8 @@ export class DrillResultsScreen {
   };
 
   private leave(to: 'back' | 'again' | 'next'): void {
-    const section = to === 'next' ? this.next.section : this.report!.section;
+    const { next } = this;
+    const section = to === 'next' && next ? next.section : this.report!.section;
     audio.play1(to === 'back' ? 'ui-back' : 'ui-start');
     this.hide();
     if (to === 'back') this.cb.onBack();
@@ -166,7 +172,7 @@ export class DrillResultsScreen {
     ctx.fill();
     ctx.globalAlpha = 0.8;
     for (const s of drill.slips) {
-      ctx.fillStyle = SIDE_COLOR[sideOf(s)];
+      ctx.fillStyle = KINDS[s.kind].color;
       ctx.fillRect(Math.round(x(s.time)) - 1, h * 0.25, 2, h);
     }
     ctx.globalAlpha = 1;
